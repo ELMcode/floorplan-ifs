@@ -39,9 +39,9 @@ For a two-Core comparison with the same Cust tree on both sides, add `--previous
 - **Component map** groups relationships by component. The unfiltered overview prioritizes components with Cust artifacts and shows the strongest connections within that view. Select a component in Explore, then open the map to see its closest neighbours.
 - **Impact graph** starts with one artifact. Choose incoming, outgoing or both directions, a depth and a relationship type. The detail pane lists the full immediate relationships with pagination. Large graph slices are bounded for interaction.
 - **Findings** starts with Cust and its directly affected artifacts. Adjust the layer and finding type for inheritance, fragment collisions, deployment connections, and Oracle model findings. Review line evidence, pin a note, and dismiss or restore a finding. Notes and decisions persist outside the inputs if the optional cache directory is configured.
-- **Compare** shows added, removed, modified and confidently paired moved artifacts. It highlights newly lost dependencies, changes to captured override signatures, disappeared base members, changed overtaken implementations and new Core attributes that collide with Cust. Open **Diff** for a bounded source comparison. A risk points to source evidence and can require Developer Studio verification.
+- **Compare** shows added, removed, modified and confidently paired moved artifacts. It highlights lost dependencies, Core declarations with changed signatures or missing members still referenced through a resolved package, changed overridden views, changed overtaken implementations and new Core attributes that collide with Cust. Open **Diff** for a bounded source comparison. A contract alert includes evidence from both Core versions. A change in a captured signature calls for a compatibility review.
 - **Dependency paths** finds the shortest directed path between two resolved artifacts. Pick the endpoints by name or from an artifact's detail pane. Open the path in Floorplan for a guided flow through the links.
-- **Objects** follows individual declarations, including client commands, actions, implementation methods, calls and generated getters. **Screens & API** browses Marble pages and projection contracts. **PL/SQL trace** lets you select a control-flow scenario and follow a known called routine.
+- **Objects** follows individual declarations, including client commands, actions, implementation methods, calls, tables, views and generated getters. Use **Resolution** to follow proven Cust dispatch or inspect the original source-layer references. **Screens & API** browses Marble pages and projection contracts. **PL/SQL trace** lets you select a control-flow scenario and follow a known called routine.
 - **Upgrade replay** constructs a forecast from old Cust and target Core before reading the delivered changes for correlation. It flags inherited contracts and implementations, component findings and misplaced search anchors. Review the observed Cust changes with or without forecast alerts and open both sides of a diff.
 - **Blueprint** prepares a deployment or development change, records prerequisites and acceptance tests, checks cycles, and renders an offline Floorplan plan. To start with a known artifact, use **Add to blueprint** in its detail pane.
 
@@ -65,6 +65,31 @@ npm.cmd run ifs -- --config '..\ifs-workspace.local.json' --local-ai-port 8088
 
 The optional integration posts the question and a bounded list of indexed facts to the loopback model. Source bodies, filesystem paths and credentials stay in the workbench. The workbench uses no external inference endpoint or remote fallback. Verify that the inference service you choose runs locally. Evidence labels such as `[E2]` link back to the original line in the workbench. Floorplan's map Ask also presents indexed facts directly if no local model is configured. [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
+## Installed IFS engine diagnostics
+
+Set the optional `studio` object on a release in your local configuration. Use the Java executable supplied by Developer Studio and the standalone, release-specific build tools JAR already installed by the IFS Cloud Development Kit extension.
+
+```json
+{
+  "releases": [
+    {
+      "label": "25.2.6",
+      "core": "D:/ifs/core",
+      "cust": "D:/ifs/cust",
+      "studio": {
+        "target": "25R2-GA",
+        "java": "C:/path/to/jdk/bin/java.exe",
+        "jar": "C:/path/to/25R2-GA/ifs-dev-buildtasks.jar"
+      }
+    }
+  ]
+}
+```
+
+Select a source artifact, then choose **Run IFS validation**. The engine must report the configured target before the workbench opens the document. The workbench stages the selected file, reachable model context and available component descriptors in a temporary local directory. Diagnostics link back to the indexed source. The session communicates over standard input and output, uses no database settings and cleans up its staged files. The ZIP includes the workbench and Node runtime. Use your own licensed IFS installation for this feature.
+
+The result applies to the selected source and the staged context. An empty list means the engine published no diagnostics for this check. Complete model generation, a build of the deployed configuration, Oracle compilation and dynamic SQL execution require their respective environments. [IFS Developer Studio](https://docs.ifs.com/techdocs/26R1/060_development/050_development_tools/002_developer_studio/) · [IFS validation and generation](https://docs.ifs.com/techdocs/26R1/060_development/050_development_tools/002_developer_studio/030_reference/920_new_tool_features/)
+
 ## Interpretation
 
 The model represents physical Core and Cust artifacts, with generated names and conventional links marked as inferred. It resolves recognized Marble declarations, fragment chains, component connections, projection implementations, XML entity references, explicit package calls, common Oracle relation references and Script-A-Rest service calls in `.mkd` files. It keeps deploy.ini STATIC and DYNAMIC values as evidence. Names are resolved from the visible layers with an explicit component preferred where provided. Multiple matching artifacts are reported as ambiguous.
@@ -77,6 +102,7 @@ Dynamic SQL, full Oracle name resolution, generated inheritance, overlay merge s
 npm.cmd test
 node tools/checksums.mjs --check .
 node tools/ifs-benchmark.mjs --config '..\ifs-workspace.local.json'
+node tools/ifs-reference-audit.mjs 'path\to\ifs-dependency-map'
 ```
 
 Use the same external `--cache-dir` on two benchmark invocations to measure the first cache build and warm reuse. The benchmark emits aggregate timings and counts. The checksums list covers the plugin and the workbench.

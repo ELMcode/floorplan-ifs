@@ -153,7 +153,10 @@ async function selectObject(item, release = state.release, options = {}) {
   root.hidden = false;
   root.setAttribute('aria-busy', 'true');
   try {
-    const data = await request(url('/api/object', { ref: item.ref, direction: options.direction, limit: 16, offset: options.offset }, release));
+    const execution = state.objectExecution;
+    const data = await request(url('/api/object', {
+      ref: item.ref, direction: options.direction, execution, limit: 16, offset: options.offset,
+    }, release));
     if (serial !== state.detailRequest) return;
     item = data.item;
     const heading = el('div', undefined, 'detail-heading');
@@ -164,13 +167,18 @@ async function selectObject(item, release = state.release, options = {}) {
     const controls = el('div', undefined, 'controls');
     controls.append(button('Evidence', () => showSource(item.id, item.line, release)),
       button('Inspect file', () => selectArtifact(item.id, release)),
-      anchor('Open object map', url('/map', { ref: item.ref, direction: 'both' }, release), 'button primary'));
+      anchor('Open object map', url('/map', { ref: item.ref, direction: 'both', execution }, release), 'button primary'));
     if (executable(item)) controls.append(button('Trace routine', () => openRoutine(item, release)));
     const area = el('section');
     area.append(el('h3', 'Object relationships · ' + fmt(data.total)));
     const direction = choose('Direction', [['both', 'Both'], ['incoming', 'Used by'], ['outgoing', 'Uses']], options.direction ?? 'both');
     direction.input.addEventListener('change', () => selectObject(item, release, { direction: direction.input.value }));
-    area.append(direction.label);
+    const layer = choose('Resolution', [['effective', 'Effective with Cust'], ['source', 'Source layer']], execution);
+    layer.input.addEventListener('change', () => {
+      state.objectExecution = layer.input.value;
+      selectObject(item, release, { direction: options.direction });
+    });
+    area.append(direction.label, layer.label);
     const list = el('ul', undefined, 'detail-list');
     for (const e of data.items) {
       list.append(detailRow(button(e.other.name, () => selectObject(e.other, release), 'link'),

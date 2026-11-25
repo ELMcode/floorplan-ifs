@@ -4,13 +4,14 @@ import { parseArgs } from 'node:util';
 
 const usage = 'Usage: node ifs/query.mjs --port PORT <find|callers|callees|impact|unit|trace|findings|status|changes|replay> [NAME]\n' +
   'Options: --release INDEX --layer Core|Cust --component NAME --kind TYPE --ref OBJECT --depth N --limit N --offset N\n' +
-  'Trace accepts --id ID --line LINE or a unique Package_API.Method. Start the local workbench first.';
+  'Use --execution effective to follow resolved Cust overrides. Trace accepts --id ID --line LINE or a unique Package_API.Method.\n' +
+  'Start the local workbench first.';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   port: { type: 'string' }, release: { type: 'string' }, layer: { type: 'string' }, component: { type: 'string' },
   kind: { type: 'string' }, rule: { type: 'string' }, ref: { type: 'string' }, limit: { type: 'string' },
   offset: { type: 'string' }, depth: { type: 'string' }, id: { type: 'string' }, line: { type: 'string' },
-  help: { type: 'boolean', short: 'h' }
+  execution: { type: 'string' }, help: { type: 'boolean', short: 'h' }
 } });
 
 const port = Number(values.port);
@@ -50,7 +51,7 @@ async function main() {
   if (!state.releases.length) throw new Error('The local index is still building or was unavailable.');
   const release = values.release ?? state.releases.length - 1;
   const opts = { release, generation: state.generation, q: query, layer: values.layer, component: values.component,
-    kind: values.kind, limit: values.limit, offset: values.offset };
+    kind: values.kind, limit: values.limit, offset: values.offset, execution: values.execution };
   if (!state.releases[release]) throw new Error('Choose a release index from the status command.');
   if (command === 'status') {
     const { token, ...safe } = state;

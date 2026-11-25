@@ -40,13 +40,15 @@ export function renderIfsMap(index, release, generation, options) {
     const ids = new Map(graph.nodes.map((record, id) => [record.ref, 'n:object-' + id]));
     nodes = graph.nodes.map((record, id) => {
       const ref = ids.get(record.ref);
-      items[ref] = home + '&view=objects&object=' + encodeURIComponent(record.ref) + '&generation=' + generation;
+      items[ref] = home + '&view=objects&object=' + encodeURIComponent(record.ref) + '&generation=' + generation +
+        '&execution=' + (options.execution === 'effective' ? 'effective' : 'source');
       filesByNode[ref] = record.id;
       return node('object-' + id, record.name, front.has(record.artifactKind) ? 'ui' : database.has(record.artifactKind) ? 'data' : 'api',
         record.kind + ' · ' + record.component + ' · ' + record.layer + ' · L' + record.line, 1);
     });
     links = toLink(graph.links.map(e => ({ ...e, source: e.from, target: e.to })), id => ids.get(id));
-    summary = graph.nodes[0].name + ' · objects · ' + index.label + ' · depth ' + graph.depth +
+    summary = graph.nodes[0].name + ' · ' + (options.execution === 'effective' ? 'effective with Cust' : 'source layer') +
+      ' · ' + index.label + ' · depth ' + graph.depth +
       (graph.truncated ? ' · bounded view' : '');
     fileCount = new Set(graph.nodes.map(n => n.id)).size;
   } else if (options.id !== undefined) {
