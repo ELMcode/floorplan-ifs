@@ -2,13 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { dbName, folded, keyForMember, kindOf, parseArtifact } from './parse.mjs';
-import { cacheDirectory, contains, loadCache, stamp } from './cache.mjs';
+import { dbName, folded, keyForMember, kindOf } from './parse.mjs';
+import { cacheDirectory, contains, loadCache } from './cache.mjs';
 import { analyzeDependencies } from './diagnostics.mjs';
 import { buildOracleModel } from './oracle-model.mjs';
+import { parseRecord, readArtifact } from './reader.mjs';
+import { defaultWorkers, parseInWorkers } from './parallel.mjs';
 
 const IGNORED = new Set(['.git', '.svn', '.hg', '.idea', '.vscode', 'node_modules']);
-const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
 const codeKey = (value) => value.toUpperCase();
 const primary = { plsql: ['entity', 'utility', 'enumeration'], plsvc: ['projection', 'fragment'],
   views: ['entity', 'utility'], storage: ['entity', 'utility'], rdf: ['report'], pltst: ['plsql', 'plsvc'] };
@@ -62,30 +63,6 @@ async function discover(root, layer, stats, report) {
     }
   }
   return result.sort((a, b) => a.path.localeCompare(b.path, 'en'));
-}
-
-async function readArtifact(root, record) {
-  const file = path.join(root, record.path);
-  const resolved = await fs.realpath(file);
-  if (!contains(root, resolved)) throw Object.assign(new Error('Outside the source root'), { code: 'OUTSIDE_ROOT' });
-  const handle = await fs.open(resolved, 'r');
-  try {
-    const stats = await handle.stat();
-    if (!stats.isFile()) throw Object.assign(new Error('Not a regular file'), { code: 'NOT_A_FILE' });
-    if (stats.size > MAX_SOURCE_BYTES) throw Object.assign(new Error('File exceeds size limit'), { code: 'SIZE_LIMIT' });
-    const bytes = Buffer.allocUnsafe(stats.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, null);
-      if (!bytesRead) break;
-      offset += bytesRead;
-    }
-    const after = await handle.stat();
-    if (offset !== stats.size || after.size !== stats.size || after.mtimeMs !== stats.mtimeMs || after.ctimeMs !== stats.ctimeMs) {
-      throw Object.assign(new Error('File changed during indexing'), { code: 'SOURCE_CHANGED' });
-    }
-    return { bytes, stat: after };
-  } finally { await handle.close(); }
 }
 
 function wire(files) {
@@ -363,7 +340,7 @@ function detectFragmentCycles(files, out, issues) {
   }
 }
 
-export async function indexRelease({ label, core, cust, cacheDir }, progress = () => {}) {
+export async function indexRelease({ label, core, cust, cacheDir, workers = defaultWorkers() }, progress = () => {}) {
   const start = performance.now();
   if (typeof label !== 'string' || !label.trim()) throw new Error('Enter a release label.');
   const roots = { Core: await checkedRoot(core), ...(cust ? { Cust: await checkedRoot(cust) } : {}) };
@@ -393,23 +370,40 @@ export async function indexRelease({ label, core, cust, cacheDir }, progress = (
   }
   progress({ label, phase: 'parse', indexed: 0, total: records.length });
   const parsed = new Array(records.length);
-  for (let offset = 0; offset < records.length; offset += 32) {
-    await Promise.all(records.slice(offset, offset + 32).map(async (record, i) => {
-      const root = roots[record.layer];
-      const cache = caches.get(record.layer);
-      const cached = cache && await cache.storage.take(root, record);
-      if (cached) { parsed[offset + i] = cached; cache.reused++; stats.reused++; return; }
-      const read = await readArtifact(root, record).catch(error => {
-        report(record.layer, record.path, error.code);
+  let handled = 0;
+  const accept = ({ record, id }, result) => {
+    if (result.artifact) parsed[id] = result.artifact;
+    else report(record.layer, record.path, result.code);
+    if (++handled % 1024 === 0) progress({ label, phase: 'parse', indexed: handled, total: records.length });
+  };
+  let offset = 0;
+  async function batch(size) {
+    while (offset < records.length) {
+      const from = offset;
+      offset += size;
+      const items = records.slice(from, offset).map((record, i) => ({ record, id: from + i }));
+      if (!caches.size) return items;
+      const misses = await Promise.all(items.map(async item => {
+        const { record } = item;
+        const cache = caches.get(record.layer);
+        const artifact = await cache.storage.take(roots[record.layer], record);
+        if (!artifact) return item;
+        cache.reused++;
+        stats.reused++;
+        accept(item, { artifact });
         return null;
-      });
-      if (read) {
-        const file = parseArtifact(record.path, record.kind, record.layer, read.bytes);
-        file.stamp = stamp(read.stat);
-        parsed[offset + i] = file;
-      }
-    }));
-    if (offset > 0 && offset % 1024 === 0) progress({ label, phase: 'parse', indexed: offset, total: records.length });
+      }));
+      const pending = misses.filter(Boolean);
+      if (pending.length) return pending;
+    }
+    return null;
+  }
+  const known = [...caches.values()].reduce((sum, cache) => sum + cache.storage.count, 0);
+  const count = records.length >= 8192 && known < records.length * .8 && Number.isInteger(workers) ? Math.max(1, Math.min(4, workers)) : 1;
+  stats.workers = count;
+  if (count > 1) await parseInWorkers(roots, count, () => batch(96), accept);
+  else for (let items; (items = await batch(32));) {
+    await Promise.all(items.map(async item => accept(item, await parseRecord(roots[item.record.layer], item.record))));
   }
   const files = parsed.filter(Boolean);
   const parsedAt = performance.now();
