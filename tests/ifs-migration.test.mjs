@@ -144,3 +144,32 @@ test('forecasts a changed view declaration underneath its Cust override', async 
   assert.ok(replay.rows.some(item => item.code === 'CORE_DECLARATION_CHANGED' && item.member === 'Orders' &&
     item.beforeLine === 1 && item.afterLine === 1));
 });
+
+test('pairs multiple script call arities and catches a report fallback to a Cust package', async t => {
+  const method = type => `PROCEDURE Post(value_ IN ${type}, status_ IN NUMBER DEFAULT 0) IS
+BEGIN
+  NULL;
+END Post;
+`;
+  const previous = await input(t, { 'demo/Worker.plsql': 'layer Core;\n' + method('NUMBER') + `
+PROCEDURE Legacy IS
+BEGIN
+  NULL;
+END Legacy;
+` });
+  const target = await input(t, { 'demo/Worker.plsql': 'layer Core;\n' + method('VARCHAR2') });
+  const cust = await input(t, {
+    'demo/Install.sql': 'BEGIN\n  Worker_API.Post(1);\n  Worker_API.Post(2, 3);\nEND;',
+    'demo/OrderReport-Cust.rdf': 'BEGIN\n  Worker_API.Legacy();\nEND;',
+    'demo/Worker-Cust.plsql': 'layer Cust;\nPROCEDURE Extra IS\nBEGIN\n NULL;\nEND Extra;',
+  });
+  const config = [{ label: 'before', core: previous, cust }, { label: 'after', core: target, cust }];
+  const before = await indexRelease(config[0]), after = await indexRelease(config[1]);
+  const replay = await migrationReplay(config, before, after);
+  const script = replay.rows.filter(row => row.code === 'REFERENCED_SIGNATURE_CHANGED');
+  assert.deepEqual(script.map(row => row.line), [2, 3]);
+  assert.equal(new Set(script.map(row => row.referenceKey)).size, 2);
+  const report = replay.rows.find(row => row.code === 'REFERENCED_MEMBER_MISSING');
+  assert.equal(report?.member, 'Worker_API.Legacy');
+  assert.equal(after.files[report.newCore].layer, 'Core');
+});
