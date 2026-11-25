@@ -97,7 +97,8 @@ test('links named views, generated tables and usage-only relations with their ev
     ['view', 2, undefined], ['view', 2, undefined], ['table', 3, undefined], ['table', 6, true],
   ]);
   assert.ok(graph.links.some(edge => edge.from === nodes.get('ITEM_SUMMARY').ref && edge.to === nodes.get('ITEM_INFO').ref));
-  assert.ok(graph.links.some(edge => edge.from === nodes.get('ITEM_INFO').ref && edge.to === nodes.get('STOCK_ITEM_TAB').ref));
+  assert.ok(graph.links.some(edge => edge.from === nodes.get('ITEM_INFO').ref && edge.to === nodes.get('STOCK_ITEM_TAB').ref &&
+    edge.line === 3));
   assert.equal(symbol(index, 'ITEM_INFO', 'Core', 'view')?.ref, nodes.get('ITEM_INFO').ref);
 });
 
@@ -154,6 +155,31 @@ test('resolves a generated getter and an authored overload by known argument cou
   assert.deepEqual([mismatch?.line, mismatch?.arity], [6, 3]);
 });
 
+test('deduplicates case and folded spelling aliases for the same package artifact', async t => {
+  const index = await release(t, {
+    'source/stock/Declared.plsql': source(
+      'layer Core;', 'PACKAGE BODY Declared_API IS',
+      'FUNCTION Read_Note RETURN VARCHAR2 IS', 'BEGIN RETURN NULL; END Read_Note;', 'END Declared_API;',
+    ),
+    'source/stock/StockItem.plsql': source(
+      'layer Core;', 'PACKAGE BODY StockItem_API IS',
+      'FUNCTION Read_Note RETURN VARCHAR2 IS', 'BEGIN RETURN NULL; END Read_Note;', 'END StockItem_API;',
+    ),
+    'source/stock/Reader.plsql': source(
+      'layer Core;', 'PROCEDURE Read_Notes IS', 'BEGIN',
+      ' Log_API.Record(Declared_API.Read_Note());',
+      ' Log_API.Record(Stock__Item_API.Read_Note());',
+      'END Read_Notes;',
+    ),
+  });
+  const reader = symbol(index, 'Reader.Read_Notes', 'Core');
+  const calls = inspectObject(index, reader.ref, { direction: 'outgoing' }).items;
+  assert.deepEqual(calls.map(call => [call.other.artifact, call.other.name]), [
+    ['Declared', 'Read_Note'], ['StockItem', 'Read_Note'],
+  ]);
+  assert.ok(!index.issues[reader.id].some(issue => issue.code === 'AMBIGUOUS'));
+});
+
 test('resolves client calls against the command datasource with same-name bound operations in scope', async t => {
   const index = await release(t, {
     'model/stock/StockDashboard.client': source(
@@ -174,6 +200,26 @@ test('resolves client calls against the command datasource with same-name bound 
   assert.deepEqual(calls.map(edge => [edge.other.artifact, edge.other.scope, edge.other.line]), [
     ['StockHandling', 'entity:StockItem', 6],
   ]);
+});
+
+test('binds the entityset and datasource alias to the projection declaration when its LU has the same name', async t => {
+  const index = await release(t, {
+    'model/stock/StockItem.entity': '<ENTITY><NAME>StockItem</NAME><COMPONENT>STOCK</COMPONENT></ENTITY>',
+    'model/stock/StockHandling.projection': source(
+      'projection StockHandling;', 'component STOCK;', 'layer Core;',
+      'entityset Items for StockItem;', 'entity StockItem {', ' crud = Read;', '}',
+      'entity ItemLookup using entity StockItem {', ' crud = Read;', '}',
+    ),
+  });
+  const entity = symbol(index, 'StockHandling.StockItem', 'Core', 'entity');
+  for (const name of ['Items', 'ItemLookup']) {
+    const owner = symbol(index, 'StockHandling.' + name, 'Core');
+    const edge = inspectObject(index, owner.ref, { direction: 'outgoing' }).items.find(link => link.kind === 'entity');
+    assert.deepEqual([edge?.to, edge?.other.artifactKind, edge?.other.line], [entity.ref, 'projection', 5]);
+  }
+  const underlying = inspectObject(index, entity.ref, { direction: 'outgoing' }).items.find(edge => edge.kind === 'entity');
+  assert.equal(underlying?.other.artifactKind, 'entity');
+  assert.match(underlying?.other.path, /\/StockItem\.entity$/);
 });
 
 test('exposes local enumeration references under the consuming projection entity', async t => {

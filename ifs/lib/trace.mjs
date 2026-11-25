@@ -117,10 +117,25 @@ const relationFunctions = new Set(['DUAL', 'TABLE', 'THE', 'JSON_TABLE', 'XMLTAB
 const clauseEnds = new Set(['WHERE', 'GROUP', 'ORDER', 'HAVING', 'CONNECT', 'START', 'MODEL', 'MATCH_RECOGNIZE',
   'UNION', 'MINUS', 'INTERSECT', 'FETCH', 'OFFSET', 'FOR', 'RETURNING', 'SET', 'VALUES', 'INTO', 'WHEN']);
 
+function cteAliases(tokens, start, parens) {
+  const names = new Set();
+  for (let current = start; tokens[current]?.name;) {
+    let after = current + 1;
+    if (tokens[after]?.value === '(') after = (parens.get(after) ?? tokens.length) + 1;
+    if (tokens[after]?.value !== 'AS' || tokens[after + 1]?.value !== '(') break;
+    const end = parens.get(after + 1);
+    if (end === undefined) break;
+    names.add(upper(tokens[current].name));
+    if (tokens[end + 1]?.value !== ',') break;
+    current = end + 2;
+  }
+  return names;
+}
+
 function sqlEffects(tokens, start, parens) {
   if (start < 0 || start >= tokens.length) return [];
   const effects = [];
-  const aliases = new Set();
+  const aliases = new Map();
   const operation = tokens[start].value;
   let targetIndex = -1;
   if (operation === 'UPDATE') targetIndex = start + 1;
@@ -132,10 +147,13 @@ function sqlEffects(tokens, start, parens) {
   const from = new Set();
   const addRelation = (index, kind, verb) => {
     if (tokens[index]?.value === '&') index++;
-    const { parts } = qualifier(tokens, index);
+    const { parts, next } = qualifier(tokens, index);
     if (!parts.length || relationFunctions.has(upper(parts[0]))) return;
-    if (kind === 'read' && parts.length === 1 && aliases.has(upper(parts[0]))) return;
-    const target = parts.join('.');
+    const remote = tokens[next]?.value === '@';
+    const databaseLink = remote ? qualifier(tokens, next + 1).parts.join('.') : '';
+    if (remote && !databaseLink) return;
+    if (kind === 'read' && !remote && parts.length === 1 && aliases.size && [...aliases.values()].some(scope => scope.has(upper(parts[0])))) return;
+    const target = parts.join('.') + (remote ? '@' + databaseLink : '');
     if (kind === 'write') targets.add(index);
     effects.push({ index, order: tokens[index].start, step: stepAt(kind, tokens[index], target, { target, operation: verb }) });
   };
@@ -143,13 +161,11 @@ function sqlEffects(tokens, start, parens) {
   for (let index = start; index < tokens.length; index++) {
     const value = tokens[index].value;
     if (value === '(') depth++;
-    if (value === ')') { from.delete(depth); queries.delete(depth--); }
+    if (value === ')') { from.delete(depth); aliases.delete(depth); queries.delete(depth--); }
     if (value === 'SELECT' || (index === start && operation === 'MERGE')) queries.add(depth);
-    if (value === 'WITH' || (value === ',' && !depth && operation === 'WITH' && !from.has(depth))) {
-      const possible = tokens[index + 1];
-      let after = index + 2;
-      if (tokens[after]?.value === '(') after = (parens.get(after) ?? tokens.length) + 1;
-      if (possible?.name && tokens[after]?.value === 'AS' && tokens[after + 1]?.value === '(') aliases.add(upper(possible.name));
+    if (value === 'WITH') {
+      const names = cteAliases(tokens, index + 1, parens);
+      if (names.size) aliases.set(depth, names);
     }
     if (clauseEnds.has(value)) from.delete(depth);
     if (queries.has(depth) && (value === 'FROM' || value === 'JOIN' || (value === 'USING' && operation === 'MERGE'))) {
@@ -163,6 +179,64 @@ function sqlEffects(tokens, start, parens) {
   return effects;
 }
 
+function sqlLiteral(token) {
+  if (!token) return null;
+  const alternate = /^n?q'/i.exec(token.raw);
+  if (alternate) {
+    const delimiter = token.raw[alternate[0].length];
+    const closing = (quoteEnds[delimiter] ?? delimiter) + "'";
+    return delimiter && token.raw.endsWith(closing) ? token.raw.slice(alternate[0].length + 1, -closing.length) : null;
+  }
+  if (!/^n?'(?:''|[^'])*'$/i.test(token.raw)) return null;
+  return token.raw.slice(token.raw.indexOf("'") + 1, -1).replaceAll("''", "'");
+}
+
+const executeClauses = new Set(['INTO', 'BULK', 'USING', 'RETURNING', 'RETURN']);
+const openClauses = new Set(['USING']);
+
+function dynamicSource(tokens, start, end) {
+  if (tokens[start]?.value === '(') {
+    const parens = parentheses(tokens);
+    while (tokens[start]?.value === '(' && parens.get(start) === end - 1) { start++; end--; }
+  }
+  let text = '';
+  for (let i = start; i < end; i++) {
+    const part = sqlLiteral(tokens[i]);
+    if (part === null || part.length + text.length > 65536) return null;
+    text += part;
+    if (i + 1 === end) return text;
+    if (tokens[i + 1]?.value !== '|' || tokens[i + 2]?.value !== '|' || i + 3 >= end) return null;
+    i += 2;
+  }
+  return null;
+}
+
+function dynamicEffects(tokens) {
+  const first = tokens[0];
+  const execute = first.value === 'EXECUTE' && tokens[1]?.value === 'IMMEDIATE';
+  const cursorEnd = first.value === 'OPEN' ? qualifier(tokens, 1).next : -1;
+  const open = tokens[cursorEnd]?.value === 'FOR';
+  if (!execute && !open) return [];
+  const start = execute ? 2 : cursorEnd + 1;
+  if (open && ['SELECT', 'WITH'].includes(tokens[start]?.value)) return [];
+  const verb = execute ? 'EXECUTE IMMEDIATE' : 'OPEN FOR';
+  const end = findBoundary(tokens, start, execute ? executeClauses : openClauses);
+  const source = dynamicSource(tokens, start, end);
+  const unknown = (reason, textKnown) => [stepAt('dynamic-sql', first, `${verb} (${reason})`, { dynamic: true, textKnown })];
+  if (source === null) return unknown('SQL resolved at runtime', false);
+  const sql = tokenize(source);
+  const operation = sql[0]?.value;
+  if (!sqlKinds.has(operation) || sql.some((token, i) => token.value === ';' && i < sql.length - 1)) {
+    return unknown('SQL effects unclassified', true);
+  }
+  const readsRows = operation === 'SELECT' || operation === 'WITH';
+  if (execute && readsRows && !['INTO', 'BULK'].includes(tokens[end]?.value)) return unknown('SELECT requires INTO', true);
+  if (open && !readsRows) return unknown('SQL text does not start with a query', true);
+  const effects = sqlEffects(sql, 0, parentheses(sql));
+  if (!effects.length) return unknown('SQL text has no identified relation', true);
+  return effects.map(({ step }) => ({ ...step, id: `${step.id}:dynamic:${first.start}`, line: first.line, dynamic: true }));
+}
+
 function parentheses(tokens) {
   const opened = [];
   const closed = new Map();
@@ -171,6 +245,28 @@ function parentheses(tokens) {
     if (value === ')' && opened.length) closed.set(opened.pop(), index);
   }
   return closed;
+}
+
+function argumentCount(tokens, open, close, parens) {
+  if (close === undefined) return undefined;
+  if (open + 1 === close) return 0;
+  let argumentsSeen = 0;
+  let hasExpression = false;
+  for (let i = open + 1; i < close; i++) {
+    const value = tokens[i].value;
+    if (value === ',' || value === '(' || value.startsWith('$')) {
+      if (value === ',') {
+        if (!hasExpression) return undefined;
+        argumentsSeen++;
+        hasExpression = false;
+        continue;
+      }
+      if (value === '(') i = parens.get(i) ?? close;
+      else if (value === '$IF' || compileStops.has(value)) return undefined;
+    }
+    hasExpression = true;
+  }
+  return hasExpression ? argumentsSeen + 1 : undefined;
 }
 
 function callEffects(tokens, localNames, packageName, type, parens, relations) {
@@ -192,16 +288,19 @@ function callEffects(tokens, localNames, packageName, type, parens, relations) {
     if (!(qualified || local || oracleError) || !(parenthesized || bareStatement)) continue;
     const packageTarget = packagePart ?? (local ? packageName : null);
     const base = local && upper(method) === 'SUPER';
+    const close = parenthesized ? parens.get(next) : undefined;
+    const arity = parenthesized ? argumentCount(tokens, next, close, parens) : 0;
     const target = qualified ? parts.join('.') : [packageTarget, method].filter(Boolean).join('.');
     const ifsError = upper(packagePart ?? '') === 'ERROR_SYS' && errorMethods.has(upper(method));
     const isError = oracleError || ifsError;
     const step = stepAt(isError ? 'error' : 'call', token, target, {
       package: packageTarget, method, target,
+      ...(arity !== undefined && { arity }),
       ...(parts.length > 2 && { schema: parts.slice(0, -2).join('.') }),
       ...(local && { local: true }), ...(base && { base: true }),
       ...(isError && { terminal: oracleError || unconditionalErrors.has(upper(method)) }),
     });
-    const end = parenthesized ? tokens[parens.get(next) ?? next] : token;
+    const end = parenthesized ? tokens[close ?? next] : token;
     effects.push({ order: end.end, step });
   }
   return effects;
@@ -464,6 +563,7 @@ class TraceParser {
     const start = tokens[0];
     if (!start) return [];
     const steps = this.effects(tokens, context, 'body');
+    if (start.value === 'EXECUTE' || start.value === 'OPEN') steps.push(...dynamicEffects(tokens));
     if (start.value === 'OPEN') steps.push(...this.cursorEffects(tokens[1]?.name, start, context));
     if (['RETURN', 'RAISE', 'EXIT', 'CONTINUE'].includes(start.value)) {
       const label = this.text(tokens);

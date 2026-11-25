@@ -171,6 +171,51 @@ END;`, 1);
   ]);
 });
 
+test('suppresses all CTE aliases for insert sources and nested query blocks', () => {
+  const trace = traceRoutine(`PROCEDURE Collect IS
+BEGIN
+  INSERT INTO result_tab
+    WITH prepared AS (SELECT id FROM supply_tab),
+         chosen(id) AS (SELECT p.id FROM prepared p JOIN source_tab s ON s.id = p.id)
+    SELECT id FROM chosen;
+  SELECT COUNT(*) INTO count_ FROM result_tab, (WITH result_tab AS (SELECT id FROM details_tab),
+    final_data AS (SELECT id FROM result_tab) SELECT id FROM final_data) v;
+  WITH result_tab AS (SELECT id FROM local_tab)
+    SELECT COUNT(*) INTO count_ FROM result_tab@archive.example.net;
+END;`, 1);
+  assert.deepEqual(trace.steps.map(({ kind, target }) => [kind, target]), [
+    ['write', 'result_tab'], ['read', 'supply_tab'], ['read', 'source_tab'], ['read', 'result_tab'], ['read', 'details_tab'],
+    ['read', 'local_tab'], ['read', 'result_tab@archive.example.net'],
+  ]);
+});
+
+test('traces statically known dynamic SQL while leaving runtime SQL opaque', () => {
+  const trace = traceRoutine(`PROCEDURE Rebuild IS
+BEGIN
+  EXECUTE IMMEDIATE 'UPDATE inventory_tab SET name = :1' USING Bind_API.Get_Name();
+  EXECUTE IMMEDIATE q'[SELECT COUNT(*) FROM item_tab WHERE label = 'dash--']' INTO count_;
+  OPEN records_ FOR ('SELECT id ' || 'FROM shipping_tab') USING value_;
+  EXECUTE IMMEDIATE 'DELETE FROM ' || Resolver_API.Table_Name();
+  OPEN records_ FOR Select_API.Build_Query();
+  EXECUTE IMMEDIATE 'SELECT id FROM suppressed_tab';
+  EXECUTE IMMEDIATE 'BEGIN Hidden_API.Do_Work(); END;';
+END;`, 1);
+  assert.deepEqual(trace.steps.map(({ kind, target, line, dynamic, textKnown }) => [kind, target, line, dynamic, textKnown]), [
+    ['call', 'Bind_API.Get_Name', 3, undefined, undefined],
+    ['write', 'inventory_tab', 3, true, undefined],
+    ['read', 'item_tab', 4, true, undefined],
+    ['read', 'shipping_tab', 5, true, undefined],
+    ['call', 'Resolver_API.Table_Name', 6, undefined, undefined],
+    ['dynamic-sql', undefined, 6, true, false],
+    ['call', 'Select_API.Build_Query', 7, undefined, undefined],
+    ['dynamic-sql', undefined, 7, true, false],
+    ['dynamic-sql', undefined, 8, true, true],
+    ['dynamic-sql', undefined, 9, true, true],
+  ]);
+  assert.ok(trace.steps[8].label.endsWith('(SELECT requires INTO)'));
+  assert.equal(new Set(trace.steps.map(step => step.id)).size, trace.steps.length);
+});
+
 test('keeps earlier predicate calls in a scenario that reaches a later alternative', () => {
   const trace = traceRoutine(`PROCEDURE Execute IS
 BEGIN
