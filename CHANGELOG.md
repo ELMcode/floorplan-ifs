@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Export layer-aware review copies for installed IFS Developer Studio projects, including targets outside the standalone generator catalogue.
+- Trace newly ambiguous Core query columns back to existing Cust definitions and open surviving delivery evidence at its actual source line.
+- Flag new Core counterparts of existing Cust models and review CDB readiness separately for customers enabling Delivery Continuity.
+
 - Apply Floorplan's shared design styles and theme across the IFS workbench and graph viewer.
 - Detect installed IFS Development Kit engines by target, verify their signatures, and refresh their status without reindexing.
 - Check exact dependency targets and Cust lineage in the reference audit. Resolve projection bindings and package aliases more precisely, and surface dynamic SQL evidence in traces.

@@ -1,8 +1,17 @@
 import { keyForMember } from './parse.mjs';
 
 const contractLinks = new Set(['call', 'generated-call', 'action', 'binding']);
+const layeredKinds = new Set(['entity', 'enumeration', 'utility', 'client', 'projection', 'fragment', 'plsql', 'plsvc', 'views', 'storage']);
 const upper = value => value?.toUpperCase() ?? '';
 const refName = edge => edge.kind === 'generated-call' ? 'call' : edge.kind;
+
+export function introducedCoreCounterpart(cust, nextCore) {
+  if (!nextCore || !layeredKinds.has(cust.kind) || cust.component === 'UNASSIGNED') return undefined;
+  return { code: 'CORE_COUNTERPART_ADDED', severity: 'info', member: cust.name,
+    reason: 'Target Core now contains a layered artifact with this component and logical name. Review how the existing Cust artifact should be layered.',
+    id: cust.id, file: cust.name, kind: cust.kind, component: cust.component, layer: cust.layer, line: cust.line,
+    before: null, after: nextCore.id, afterLine: nextCore.line };
+}
 
 function declarations() {
   const cache = new Map();
@@ -90,4 +99,91 @@ export function inspectContractChanges(before, after, oldFile, file, lostReferen
     });
   }
   return findings;
+}
+
+function queryOwner(file, line) {
+  let owner;
+  for (const member of file.members) {
+    if (!['procedure', 'function', 'relation'].includes(member.kind) || member.declaration || member.endLine === undefined ||
+      member.line > line || member.endLine < line) continue;
+    if (!owner || owner.line < member.line) owner = member;
+  }
+  return owner;
+}
+
+const ownerIdentity = member => [member?.kind, upper(member?.name), upper(member?.scope)];
+const columnIdentity = (issue, owner) => JSON.stringify([upper(issue.name), ownerIdentity(owner),
+  (issue.evidence ?? []).map(evidence => upper(evidence.name)).sort()]);
+
+function existingColumnContributor(previous, current, evidence) {
+  if (!previous) return false;
+  if (previous.hash === current.hash) return true;
+  let candidates;
+  if (current.kind === 'entity') {
+    const relations = file => file.databaseRelations?.map(({kind, name, table}) => JSON.stringify([kind, name, table])).sort().join('|');
+    if (!relations(previous) || relations(previous) !== relations(current)) return false;
+    const attributes = current.members.filter(member => member.kind === 'attribute' && member.line <= evidence.line);
+    if (!attributes.length) return false;
+    const lastLine = attributes.reduce((line, member) => Math.max(line, member.line), 0);
+    candidates = attributes.filter(member => member.line === lastLine);
+  } else {
+    candidates = current.members.filter(member => member.kind === 'relation' && upper(member.name) === upper(evidence.name) &&
+      member.line <= evidence.line && member.endLine >= evidence.line);
+  }
+  if (candidates.length !== 1 || !candidates[0].fingerprint) return false;
+  const [definition] = candidates;
+  const matches = previous.members.filter(member => sameMember(member, definition));
+  return matches.length === 1 && matches[0].annotation === definition.annotation && matches[0].fingerprint === definition.fingerprint;
+}
+
+export function inspectCoreColumnChanges(before, after, oldCore, newCore, oldCust) {
+  if (oldCore.hash === newCore.hash) return [];
+  const added = after.issues[newCore.id].filter(issue => issue.code === 'COLUMN_AMBIGUOUS');
+  if (!added.length) return [];
+  const oldCounts = new Map();
+  for (const issue of before.issues[oldCore.id]) {
+    if (issue.code !== 'COLUMN_AMBIGUOUS') continue;
+    const signature = columnIdentity(issue, queryOwner(oldCore, issue.line));
+    oldCounts.set(signature, (oldCounts.get(signature) ?? 0) + 1);
+  }
+  const origins = added.map(issue => {
+    const owner = queryOwner(newCore, issue.line);
+    return { issue, owner, signature: columnIdentity(issue, owner) };
+  });
+  const totals = new Map();
+  for (const { signature } of origins) totals.set(signature, (totals.get(signature) ?? 0) + 1);
+  const unmatched = new Map(oldCounts);
+  const findings = [];
+  const reported = new Set();
+  for (const { issue, owner, signature } of origins) {
+    const previous = unmatched.get(signature) ?? 0;
+    if (previous) { unmatched.set(signature, previous - 1); continue; }
+    const beforeOwner = owner && oldCore.members.find(member => !member.declaration && sameMember(member, owner));
+    for (const contribution of issue.evidence ?? []) {
+      const cust = after.files[contribution.id];
+      if (!contribution.added || cust?.layer !== 'Cust' || !existingColumnContributor(oldCust(cust), cust, contribution)) continue;
+      const referenceKey = JSON.stringify([newCore.component, newCore.kind, upper(newCore.name), signature, upper(contribution.name)]);
+      const key = cust.id + ':' + referenceKey;
+      if (reported.has(key)) continue;
+      reported.add(key);
+      const oldCount = oldCounts.get(signature) ?? 0;
+      findings.push({ code: 'CORE_COLUMN_AMBIGUITY', check: issue.code, referenceKey, member: issue.name,
+        relatedRelation: contribution.name, coreOccurrences: totals.get(signature) - oldCount,
+        reason: oldCount ? 'The changed Core scope has additional ambiguous references to a column supplied by this existing Cust definition.' :
+          'An unqualified reference in changed Core SQL now matches a column supplied by this existing Cust definition.',
+        id: cust.id, file: cust.name, kind: cust.kind, component: cust.component, layer: cust.layer, line: contribution.line,
+        before: oldCore.id, after: newCore.id, beforeLine: beforeOwner?.line ?? oldCore.line, afterLine: issue.line });
+    }
+  }
+  return findings;
+}
+
+export function observeCoreColumnAmbiguity(projected, delivered, risk, cust, deliveredCoreIds) {
+  if (risk.code !== 'CORE_COLUMN_AMBIGUITY' || !cust) return undefined;
+  const expected = projected.files[risk.after];
+  const caller = delivered.files[deliveredCoreIds.get(expected?.path)];
+  if (!caller || caller.hash !== expected.hash) return undefined;
+  const issue = delivered.issues[caller.id].find(item => item.code === risk.check && item.line === risk.afterLine &&
+    upper(item.name) === upper(risk.member));
+  return issue?.evidence?.find(item => item.added && item.id === cust.id && upper(item.name) === upper(risk.relatedRelation));
 }

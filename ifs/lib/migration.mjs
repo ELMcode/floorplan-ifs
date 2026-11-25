@@ -1,6 +1,8 @@
 import { indexRelease } from './index.mjs';
 import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
+import { observeCoreColumnAmbiguity } from './upgrade-contracts.mjs';
+import { inspectDeliveryContinuity } from './delivery-continuity.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
 const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
@@ -23,10 +25,16 @@ function onlyUnits(files, layer) {
   return groups;
 }
 
-function correlate(projected, delivered, predictions, observed, baseline) {
+function correlate(projected, delivered, predictions, observed, baseline, deliveredCoreIds) {
   const previous = onlyUnits(baseline.files, 'Cust');
   const shipped = onlyUnits(delivered.files, 'Cust');
-  const current = new Set(observed.risks.map(r => riskKey(delivered.files[r.id], r)));
+  const current = new Map();
+  for (const risk of observed.risks) {
+    const key = riskKey(delivered.files[risk.id], risk);
+    const occurrences = current.get(key) ?? [];
+    occurrences.push(risk);
+    current.set(key, occurrences);
+  }
   const used = new Set();
   const rows = predictions.risks.map(risk => {
     const predicted = projected.files[risk.id];
@@ -35,6 +43,7 @@ function correlate(projected, delivered, predictions, observed, baseline) {
     const actual = shipped.get(key);
     const id = riskKey(predicted, risk);
     used.add(id);
+    const deliveredColumn = observeCoreColumnAmbiguity(projected, delivered, risk, actual, deliveredCoreIds);
     let state, reason;
     if (shipped.has(key) && !actual) {
       state = 'ambiguous';
@@ -45,7 +54,7 @@ function correlate(projected, delivered, predictions, observed, baseline) {
     } else if (old?.hash === actual.hash) {
       state = 'unchanged';
       reason = 'The delivered Cust artifact is byte-for-byte identical.';
-    } else if (current.has(id)) {
+    } else if (current.has(id) || deliveredColumn) {
       state = 'still-reported';
       reason = 'The delivered file changed and the same analysis still reports this risk.';
     } else if (risk.code === 'DEPENDENCY_LOST') {
@@ -59,10 +68,13 @@ function correlate(projected, delivered, predictions, observed, baseline) {
       state = 'addressed';
       reason = 'The Cust artifact was edited and the same risk no longer appears in the delivered analysis.';
     }
-    const deliveredMember = actual?.members.find(member => member.name.toUpperCase() === risk.member.toUpperCase());
+    const occurrences = current.get(id) ?? [];
+    const members = actual?.members.filter(member => member.name.toUpperCase() === risk.member.toUpperCase()) ?? [];
+    const deliveredLine = deliveredColumn?.line ?? (old && actual && old.hash === actual.hash ? risk.line :
+      occurrences.length === 1 ? occurrences[0].line : members.length === 1 ? members[0].line : null);
     return { ...risk, id: undefined, status: state, evidence: reason, path: predicted.path,
       oldCust: old?.id ?? null, newCust: actual?.id ?? null, oldCustLine: risk.line,
-      newCustLine: deliveredMember?.line ?? actual?.line ?? null,
+      newCustLine: deliveredLine,
       oldCore: fileFinding(risk) ? null : risk.before ?? null,
       newCore: fileFinding(risk) ? null : risk.after ?? null };
   });
@@ -119,25 +131,31 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
 
   // Convert projected Core IDs to delivered Core IDs by path. The two graphs index the same Core tree.
   const core = new Map(delivered.files.filter(f => f.layer === 'Core').map(f => [f.path, f.id]));
-  const replay = correlate(projected, delivered, predictions, observed, baseline);
+  const replay = correlate(projected, delivered, predictions, observed, baseline, core);
   for (const row of replay.rows) {
     if (row.newCore !== null) {
       const f = projected.files[row.newCore];
       row.newCore = f?.layer === 'Core' ? core.get(f.path) ?? null : null;
     }
   }
+  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1]);
   return replay;
 }
 
 export function listReplay(replay, options = {}) {
   const query = (options.q ?? '').trim().toLowerCase();
   const showEdits = options.view === 'edits';
-  const filtered = (showEdits ? replay.edits : replay.rows).filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
+  const selected = showEdits ? replay.edits : options.view === 'delivery-continuity' ? replay.continuity?.rows ?? [] : replay.rows;
+  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
     (!query || [r.code, r.component, r.path, r.member, r.name, r.oldPath, r.newPath]
       .filter(Boolean).join(' ').toLowerCase().includes(query)));
   const integer = (value, fallback) => Number.isSafeInteger(+value) && +value >= 0 ? +value : fallback;
   const offset = integer(options.offset, 0);
   const limit = Math.min(200, Math.max(1, integer(options.limit, 40)));
-  const { rows, edits, ...summary } = replay;
-  return { ...summary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
+  const { rows, edits, continuity, ...summary } = replay;
+  const continuitySummary = continuity ? {
+    target: continuity.target, scanned: continuity.scanned, substantive: continuity.substantive,
+    empty: continuity.empty, incomplete: continuity.incomplete, counts: continuity.counts,
+  } : null;
+  return { ...summary, continuity: continuitySummary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
 }

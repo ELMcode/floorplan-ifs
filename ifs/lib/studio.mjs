@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { studioPathParts } from './studio-sources.mjs';
 
 const maxDocuments = 512;
 const maxDocumentBytes = 2 * 1024 * 1024;
@@ -40,16 +41,8 @@ function checkAbort(signal) {
   if (signal?.aborted) throw new StudioError('STUDIO_ABORTED');
 }
 
-function portable(value) {
-  if (typeof value !== 'string' || value.length > 420) return null;
-  const parts = value.split('/');
-  if (!parts.every((part) => /^[A-Za-z0-9_.-]{1,160}$/.test(part) && !part.endsWith('.') &&
-    !/^(AUX|CON|NUL|PRN|COM[0-9]|LPT[0-9])(?:\.|$)/i.test(part))) return null;
-  return parts;
-}
-
 function sourceSet(documents, entry) {
-  const entryParts = portable(entry);
+  const entryParts = studioPathParts(entry);
   const languageId = entryParts && path.posix.extname(entry).slice(1).toLowerCase();
   if (!languages.has(languageId) || !Array.isArray(documents) || !documents.length || documents.length > maxDocuments) {
     throw new StudioError('STUDIO_INPUT');
@@ -58,7 +51,7 @@ function sourceSet(documents, entry) {
   const files = [];
   let total = 0;
   for (const document of documents) {
-    const parts = portable(document?.path);
+    const parts = studioPathParts(document?.path);
     if (!parts || typeof document.text !== 'string') throw new StudioError('STUDIO_INPUT');
     const key = document.path.toLowerCase();
     if (paths.has(key)) throw new StudioError('STUDIO_INPUT');

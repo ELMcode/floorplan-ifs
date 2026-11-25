@@ -8,12 +8,12 @@ import test from 'node:test';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 import { loadReleases } from '../ifs/lib/config.mjs';
 
-async function launch(t, studio, workbenchOptions) {
+async function launch(t, studio, workbenchOptions, label = 'demo') {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-http-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'Work.client');
   await writeFile(file, 'client Work;\ncomponent DEMO;\nlayer Core;\n-- <script>demo</script>\n');
-  const app = createWorkbench([{ label: 'demo', core: dir, studio }], workbenchOptions);
+  const app = createWorkbench([{ label, core: dir, studio }], workbenchOptions);
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   t.after(() => { app.server.close(); app.server.closeAllConnections(); });
@@ -81,6 +81,27 @@ test('IFS engine diagnostics validate the indexed copy and return only mapped so
   assert.deepEqual(data.diagnostics.map(d => [d.id, d.line, d.severity]), [[0, 3, 'error']]);
   assert.equal(data.truncated, true);
   assert.equal(await readFile(file, 'utf8'), before);
+  await writeFile(file, 'client Changed;\n');
+  assert.equal((await fetch(route, post)).status, 409);
+});
+
+test('a dated release can export a local Studio copy without a standalone generator', async t => {
+  const { origin, state, file } = await launch(t, undefined, { discoverStudio: async () => ({
+    status: { status: 'missing-engine', target: '23R2-GA' },
+  }) }, '23.2.7');
+  const query = '?release=0&id=0&generation=' + state.generation;
+  const artifact = await fetch(origin + '/api/artifact' + query).then(r => r.json());
+  assert.equal(artifact.studio, undefined);
+  assert.equal(artifact.studioReviewTarget, '23R2-GA');
+  const route = origin + '/api/studio/review' + query;
+  const post = { method: 'POST', headers: { 'x-ifs-token': state.token } };
+  assert.equal((await fetch(route, { method: 'POST' })).status, 403);
+  const download = await fetch(route, post);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('content-type'), 'application/zip');
+  assert.equal(download.headers.get('x-ifs-context-limited'), '0');
+  assert.match(download.headers.get('content-disposition'), /23R2-GA\.zip/);
+  assert.equal(Buffer.from(await download.arrayBuffer()).readUInt32LE(0), 0x04034b50);
   await writeFile(file, 'client Changed;\n');
   assert.equal((await fetch(route, post)).status, 409);
 });

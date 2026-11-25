@@ -20,6 +20,7 @@ import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
 import { discoverStudioEngine, studioTarget } from './studio-engine.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
+import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -69,7 +70,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let running;
   let asking = false;
   let validating = false;
-  let studioEngines = [], discoveringStudio;
+  let studioEngines = [], studioDesktop, discoveringStudio;
   let replay, replayRun, replayProgress, replayError;
   const supportsReplay = config.length === 2 && Boolean(config[0].cust && config[1].cust);
   let destination;
@@ -79,15 +80,17 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
 
   function refreshStudio() {
     if (!discoveringStudio) {
-      discoveringStudio = Promise.all(config.map(release => Promise.resolve().then(() => discoverStudio(release))
-        .catch(() => ({ status: { status: 'discovery-error', target: studioTarget(release) } }))))
-        .then(engines => { studioEngines = engines; }).finally(() => { discoveringStudio = undefined; });
+      const engines = config.map(release => Promise.resolve().then(() => discoverStudio(release))
+        .catch(() => ({ status: { status: 'discovery-error', target: studioTarget(release) } })));
+      discoveringStudio = Promise.all([Promise.all(engines), discoverStudioDesktop().catch(() => null)])
+        .then(results => { [studioEngines, studioDesktop] = results; }).finally(() => { discoveringStudio = undefined; });
     }
     return discoveringStudio;
   }
 
   function studioMetadata(release) {
-    return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status };
+    return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status,
+      studioReviewTarget: studioTarget(config[release]), studioDesktop };
   }
 
   async function indexedSource(index, id) {
@@ -124,8 +127,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         progress = null;
         checks = await Promise.all(saved.map(index => checkIndexedInputs(index).catch(() => ({ fresh: false }))));
         if (checks.every(result => result.fresh)) {
-          snapshot = 'current';
           if (comparison) comparison.risks.push(...await inspectPatchAnchors(...saved));
+          snapshot = 'current';
           return;
         }
         snapshot = 'refreshing';
@@ -218,7 +221,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const ask = req.method === 'POST' && route === '/api/ask';
     const editReview = req.method === 'POST' && route === '/api/review';
     const studio = req.method === 'POST' && route === '/api/studio';
-    if (req.method !== 'GET' && !ask && !editReview && !studio) return json(res, 405, { error: 'Method is unavailable.' });
+    const studioReview = req.method === 'POST' && route === '/api/studio/review';
+    if (req.method !== 'GET' && !ask && !editReview && !studio && !studioReview) return json(res, 405, { error: 'Method is unavailable.' });
     if (route === '/blueprint') {
       const plan = plans.get(url.searchParams.get('plan'));
       if (!plan) return json(res, 404, { error: 'This blueprint is no longer available.' });
@@ -253,6 +257,24 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (studioReview && indexed()) {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
+      const target = studioTarget(config[release]);
+      if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
+      const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
+      if (!copy || integer(options.generation) !== generation) {
+        return json(res, 409, { error: 'The source context changed or exceeds the copy limit. Reindex and reopen the artifact.' });
+      }
+      let bundle;
+      try { bundle = studioReviewBundle({ ...copy, target }); }
+      catch (error) {
+        if (error.code !== 'STUDIO_REVIEW_INPUT') throw error;
+        return json(res, 422, { error: 'This source layout cannot be exported to a Developer Studio review project.' });
+      }
+      res.setHeader('Content-Disposition', 'attachment; filename="floorplan-studio-' + target + '.zip"');
+      res.setHeader('X-IFS-Context-Limited', bundle.limited ? '1' : '0');
+      return send(res, 200, 'application/zip', bundle.bytes);
+    }
     if (studio && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
       const backend = studioEngines[release];

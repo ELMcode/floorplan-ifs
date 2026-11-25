@@ -6,6 +6,7 @@ const fmt = value => number.format(value);
 const initial = new URLSearchParams(location.search);
 const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: null, info: null,
   traceFrom: null, traceTo: null, offsets: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
+  replayView: ['edits', 'delivery-continuity'].includes(initial.get('report')) ? initial.get('report') : 'forecasts',
   objectExecution: initial.get('execution') === 'source' ? 'source' : 'effective' };
 const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved reference', INCLUDE_CYCLE: 'Fragment include cycle',
   LAYER_MISMATCH: 'Layer mismatch', OVERRIDE_BASE_MISSING: 'Previous base member missing',
@@ -15,6 +16,8 @@ const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved refer
   MISSING_OVERRIDE: 'Override annotation missing', OVERRIDE_NO_BASE: 'No visible base declaration',
   CONNECTION_MISSING: 'Component connection missing', DYNAMIC_NOT_GUARDED: 'Optional component needs a guard',
   COLUMN_AMBIGUOUS: 'Unqualified Oracle column became ambiguous', DATATYPE_MISMATCH: 'Derived datatype mismatch',
+  CORE_COLUMN_AMBIGUITY: 'Changed Core query conflicts with a Cust column',
+  CORE_COUNTERPART_ADDED: 'Review new Core counterpart',
   CALL_ARITY_MISMATCH: 'Call argument count does not match the declared routines',
   CORE_DECLARATION_CHANGED: 'Core declaration changed', ENTITY_MODEL_CHANGED: 'Core attributes changed',
   NEW_DIAGNOSTIC: 'New target finding', SEARCH_ANCHOR_LOST: 'Search anchor lost or ambiguous',
@@ -184,7 +187,7 @@ async function renderResults() {
       if (filters.view === 'risks') {
         columns = ['Risk', 'Cust artifact', 'Evidence'];
         row = item => {
-          const risk = el('div', labels[item.code] ?? item.code);
+          const risk = el('div', forecastLabel(item));
           risk.append(el('small', item.reason));
           const actions = el('div', undefined, 'row-actions');
           actions.append(button('Cust · L' + item.line, () => showSource(item.id, item.line, 1), 'link'));
@@ -308,6 +311,11 @@ function detailRow(title, caption, action) {
   return row;
 }
 
+function forecastLabel(item) {
+  const name = labels[item.code] ?? item.code;
+  return item.severity === 'info' ? 'Info · ' + name : name;
+}
+
 function studioPanel(file, release, target) {
   const panel = el('section');
   const status = el('p', target + ' · Validates the selected artifact with locally available dependencies.');
@@ -335,6 +343,33 @@ function studioPanel(file, release, target) {
     finally { run.disabled = false; }
   });
   panel.append(el('h3', 'IFS engine diagnostics'), status, run, results);
+  return panel;
+}
+
+function studioReviewPanel(file, release, target) {
+  const panel = el('section');
+  const status = el('p', 'Extract the source copy locally. In Developer Studio, choose ' + target +
+    ' in the project wizard and follow the included instructions. Results appear in the IDE.');
+  status.setAttribute('role', 'status');
+  const download = button('Download Studio review copy', async () => {
+    download.disabled = true;
+    try {
+      const response = await fetch(url('/api/studio/review', { id: file.id }, release), {
+        method: 'POST', headers: { 'x-ifs-token': state.info.token },
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = el('a');
+      link.href = objectUrl;
+      link.download = 'floorplan-studio-' + target + '.zip';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+      status.textContent = 'Review copy downloaded. Extract it locally, follow the included instructions and confirm ' + target + ' in the IDE.';
+      if (response.headers.get('X-IFS-Context-Limited') === '1') status.textContent += ' The source context is incomplete. See README.txt for details.';
+    } catch (error) { status.textContent = error.message; }
+    finally { download.disabled = false; }
+  });
+  panel.append(el('h3', 'Manual validation in Developer Studio'), status, download);
   return panel;
 }
 
@@ -404,6 +439,7 @@ async function loadDetail(sectionId) {
     root.replaceChildren(heading, actions, graphControls,
       ...(data.databaseRelations?.length ? [database] : []),
       ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
+      ...(data.studioReviewTarget ? [studioReviewPanel(file, release, data.studioReviewTarget)] : []),
       ...(state.info.localAi ? [askPanel(id, release)] : []),
       notePanel(id, release, data.reviewNote),
       detailSection('Dependencies', 'outOffset', data.outgoing, e => related(e, false)),
@@ -689,6 +725,12 @@ function renderEngines() {
     const engine = release.studioEngine;
     const item = el('div');
     item.append(el('dt', release.label), el('dd', engineDescription(release, engine)));
+    if (release.studioReviewTarget) {
+      const ide = release.studioDesktop;
+      const installed = ide ? 'Developer Studio ' + ide.edition + ' detected' : 'Developer Studio manual review';
+      item.append(el('dd', installed + ' · Open an artifact and choose “Download Studio review copy”. Confirm ' +
+        release.studioReviewTarget + ' in the IDE project wizard.'));
+    }
     list.append(item);
   }
   if (items.length) body.append(list);
