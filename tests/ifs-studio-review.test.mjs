@@ -36,22 +36,26 @@ test('exports a deterministic bounded Studio snapshot with separate Core and Cus
   assert.equal(result.filename, 'Floorplan-IFS-Studio-23R2-GA.zip');
   assert.equal(result.entry, `workspace/${entry}`);
   assert.equal(result.files, 2);
+  assert.equal(result.limited, true);
   const files = filesFromZip(result.bytes);
   assert.equal(files.get(`workspace/${entry}`), source);
   assert.match(files.get(`core/${coreEntry}`), /layer Core;/);
   const manifest = JSON.parse(files.get('floorplan-snapshot.json'));
   assert.equal(manifest.target, '23R2-GA');
+  assert.equal(manifest.requiresCoreFiles, true);
   assert.equal(manifest.files.find(file => file.path === result.entry).sha256, createHash('sha256').update(source).digest('hex'));
   assert.match(files.get('README.txt'), /Existing/);
   assert.match(files.get('README.txt'), /Static Code Analysis/);
   assert.match(files.get('README.txt'), /23R2-GA/);
+  assert.match(files.get('README.txt'), /Core Files to a separate, complete local copy/);
+  assert.match(files.get('README.txt'), /core\/ directory contains a bounded subset/);
   assert.deepEqual([...files.keys()].sort(), ['README.txt', `core/${coreEntry}`, 'floorplan-snapshot.json', `workspace/${entry}`].sort());
 });
 
 test('marks a Cust snapshot with missing Core context and excludes Cust code from a Core project', () => {
   const cust = studioReviewBundle({ target: '23R2-GA', entry, entryLayer: 'Cust', documents: [documents[0]] });
   assert.equal(cust.limited, true);
-  assert.match(filesFromZip(cust.bytes).get('README.txt'), /Core context is missing/);
+  assert.match(filesFromZip(cust.bytes).get('README.txt'), /Core Files to a separate, complete local copy/);
   const core = studioReviewBundle({ target: '23R2-GA', entry: coreEntry, entryLayer: 'Core', documents });
   assert.equal(core.files, 1);
   assert.equal(core.limited, true);
