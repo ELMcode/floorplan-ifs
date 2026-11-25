@@ -1,6 +1,7 @@
 import { indexRelease } from './index.mjs';
 import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
+import { observeCoreColumnAmbiguity } from './upgrade-contracts.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
 const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
@@ -23,7 +24,7 @@ function onlyUnits(files, layer) {
   return groups;
 }
 
-function correlate(projected, delivered, predictions, observed, baseline) {
+function correlate(projected, delivered, predictions, observed, baseline, deliveredCoreIds) {
   const previous = onlyUnits(baseline.files, 'Cust');
   const shipped = onlyUnits(delivered.files, 'Cust');
   const current = new Map();
@@ -41,6 +42,7 @@ function correlate(projected, delivered, predictions, observed, baseline) {
     const actual = shipped.get(key);
     const id = riskKey(predicted, risk);
     used.add(id);
+    const deliveredColumn = observeCoreColumnAmbiguity(projected, delivered, risk, actual, deliveredCoreIds);
     let state, reason;
     if (shipped.has(key) && !actual) {
       state = 'ambiguous';
@@ -51,7 +53,7 @@ function correlate(projected, delivered, predictions, observed, baseline) {
     } else if (old?.hash === actual.hash) {
       state = 'unchanged';
       reason = 'The delivered Cust artifact is byte-for-byte identical.';
-    } else if (current.has(id)) {
+    } else if (current.has(id) || deliveredColumn) {
       state = 'still-reported';
       reason = 'The delivered file changed and the same analysis still reports this risk.';
     } else if (risk.code === 'DEPENDENCY_LOST') {
@@ -67,8 +69,8 @@ function correlate(projected, delivered, predictions, observed, baseline) {
     }
     const occurrences = current.get(id) ?? [];
     const members = actual?.members.filter(member => member.name.toUpperCase() === risk.member.toUpperCase()) ?? [];
-    const deliveredLine = old && actual && old.hash === actual.hash ? risk.line :
-      occurrences.length === 1 ? occurrences[0].line : members.length === 1 ? members[0].line : null;
+    const deliveredLine = deliveredColumn?.line ?? (old && actual && old.hash === actual.hash ? risk.line :
+      occurrences.length === 1 ? occurrences[0].line : members.length === 1 ? members[0].line : null);
     return { ...risk, id: undefined, status: state, evidence: reason, path: predicted.path,
       oldCust: old?.id ?? null, newCust: actual?.id ?? null, oldCustLine: risk.line,
       newCustLine: deliveredLine,
@@ -128,7 +130,7 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
 
   // Convert projected Core IDs to delivered Core IDs by path. The two graphs index the same Core tree.
   const core = new Map(delivered.files.filter(f => f.layer === 'Core').map(f => [f.path, f.id]));
-  const replay = correlate(projected, delivered, predictions, observed, baseline);
+  const replay = correlate(projected, delivered, predictions, observed, baseline, core);
   for (const row of replay.rows) {
     if (row.newCore !== null) {
       const f = projected.files[row.newCore];

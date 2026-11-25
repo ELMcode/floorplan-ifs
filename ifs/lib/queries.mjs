@@ -1,5 +1,5 @@
 import { keyForMember } from './parse.mjs';
-import { inspectContractChanges } from './upgrade-contracts.mjs';
+import { inspectContractChanges, inspectCoreColumnChanges, introducedCoreCounterpart } from './upgrade-contracts.mjs';
 
 const bounded = (value, fallback, min, max) => {
   const n = Number.parseInt(value, 10);
@@ -230,9 +230,17 @@ export function compareReleases(before, after) {
       if (status !== 'unchanged') items.push({ status, component: file.component, name: file.name,
         kind: file.kind, layer: file.layer, before: oldFile?.id ?? null, after: newFile?.id ?? null,
         oldPath: oldFile?.path, newPath: newFile?.path });
+      if (file.layer === 'Core' && status === 'modified') {
+        risks.push(...inspectCoreColumnChanges(before, after, oldFile, newFile, target => only(left.get(keyOf(target)))));
+      }
       if (file.layer !== 'Cust' || !newFile) continue;
-      const previousBase = only(left.get(key.replace(/^Cust:/, 'Core:')));
-      const nextBase = only(right.get(key.replace(/^Cust:/, 'Core:')));
+      const coreKey = key.replace(/^Cust:/, 'Core:');
+      const previousBase = only(left.get(coreKey));
+      const nextBase = only(right.get(coreKey));
+      if (oldFile && !left.has(coreKey) && only(left.get(key)) && only(right.get(key))) {
+        const counterpart = introducedCoreCounterpart(file, nextBase);
+        if (counterpart) risks.push(counterpart);
+      }
       overrideRisks(file, previousBase, nextBase, oldFile, before, after, risks);
       if (oldFile) {
         const lostReferences = new Set();

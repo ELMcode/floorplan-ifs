@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { indexRelease } from '../ifs/lib/index.mjs';
 import { listReplay, migrationReplay } from '../ifs/lib/migration.mjs';
+import { compareReleases } from '../ifs/lib/queries.mjs';
 
 async function input(t, files) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-migration-'));
@@ -145,6 +146,101 @@ test('forecasts a changed view declaration underneath its Cust override', async 
   const replay = await migrationReplay(config, before, after);
   assert.ok(replay.rows.some(item => item.code === 'CORE_DECLARATION_CHANGED' && item.member === 'Orders' &&
     item.beforeLine === 1 && item.afterLine === 1));
+});
+
+test('forecasts a new Core SQL ambiguity against the existing Cust column definition', async t => {
+  const entity = (name, attribute) => `<ENTITY><NAME>${name}</NAME><COMPONENT>DEMO</COMPONENT>
+<ATTRIBUTES><ATTRIBUTE>
+<NAME>${attribute}</NAME><DATATYPE>TEXT</DATATYPE>
+</ATTRIBUTE></ATTRIBUTES></ENTITY>`;
+  const read = from => `layer Core;
+PROCEDURE Read_Bin IS
+  value_ VARCHAR2(40);
+BEGIN
+  SELECT label_code INTO value_
+    FROM ${from};
+END Read_Bin;`;
+  const base = {
+    'demo/Bin.entity': entity('Bin', 'BinId'),
+    'demo/Label.entity': entity('Label', 'LabelCode'),
+  };
+  const oldCore = await input(t, { ...base, 'demo/Dispatch.plsql': read('label_tab l') });
+  const newCore = await input(t, { ...base, 'demo/Dispatch.plsql': read('label_tab l, bin_tab b') });
+  const oldCust = await input(t, { 'demo/Bin-Cust.entity': entity('Bin', 'LabelCode') });
+  const delivered = await input(t, { 'demo/Bin-Cust.entity': entity('Bin', 'LocalLabel') });
+  const config = [{ label: 'old', core: oldCore, cust: oldCust }, { label: 'new', core: newCore, cust: delivered }];
+  const [before, after] = await Promise.all(config.map(release => indexRelease(release)));
+  const replay = await migrationReplay(config, before, after);
+  const found = replay.rows.filter(row => row.code === 'CORE_COLUMN_AMBIGUITY');
+  assert.deepEqual(found.map(row => [row.member, row.path, row.oldCustLine, row.beforeLine, row.afterLine, row.status]), [
+    ['LABEL_CODE', 'demo/Bin-Cust.entity', 3, 2, 5, 'addressed'],
+  ]);
+  assert.equal(after.files[found[0].newCore].name, 'Dispatch');
+  assert.equal(replay.changedCustWithAlarm, 1);
+  for (const placement of ['outside', 'inside']) {
+    const current = entity('Bin', 'LabelCode');
+    const edit = placement === 'outside' ? '<!-- document edit -->\n' + current : current.replace('<NAME>LabelCode', '<!-- review note -->\n<NAME>LabelCode');
+    const incidental = await input(t, { 'demo/Bin-Cust.entity': edit });
+    const target = { ...config[1], cust: incidental };
+    const afterEdit = await indexRelease(target);
+    if (placement === 'outside') {
+      assert.ok(compareReleases(before, afterEdit).risks.some(risk => risk.code === 'CORE_COLUMN_AMBIGUITY' && risk.line === 4));
+    }
+    const still = await migrationReplay([config[0], target], before, afterEdit);
+    const active = still.rows.find(risk => risk.code === 'CORE_COLUMN_AMBIGUITY');
+    assert.deepEqual([active?.status, active?.oldCustLine, active?.newCustLine], ['still-reported', 3, 4]);
+  }
+});
+
+test('keeps an existing Core ambiguity out of upgrade forecasts after it moves to another line', async t => {
+  const entity = (name, attr) => `<ENTITY><NAME>${name}</NAME><COMPONENT>DEMO</COMPONENT>
+<ATTRIBUTES><ATTRIBUTE><NAME>${attr}</NAME><DATATYPE>NUMBER</DATATYPE></ATTRIBUTE></ATTRIBUTES></ENTITY>`;
+  const query = 'PROCEDURE Read_Bin IS\nBEGIN\nSELECT label_code FROM label_tab l, bin_tab b;\nEND;';
+  const models = { 'demo/Bin.entity': entity('Bin', 'BinId'), 'demo/Label.entity': entity('Label', 'LabelCode') };
+  const before = await input(t, { ...models, 'demo/Dispatch.plsql': query });
+  const after = await input(t, { ...models, 'demo/Dispatch.plsql': '-- moved source\n' + query });
+  const cust = await input(t, { 'demo/Bin-Cust.entity': entity('Bin', 'LabelCode') });
+  const config = [{ label: 'before', core: before, cust }, { label: 'after', core: after, cust }];
+  const [oldGraph, targetGraph] = await Promise.all(config.map(release => indexRelease(release)));
+  assert.ok(targetGraph.issues.flat().some(issue => issue.code === 'COLUMN_AMBIGUOUS'));
+  const replay = await migrationReplay(config, oldGraph, targetGraph);
+  assert.ok(!replay.rows.some(row => row.code === 'CORE_COLUMN_AMBIGUITY'));
+  const twice = query.replace('\nEND;', '\nSELECT label_code FROM label_tab l, bin_tab b;\nEND;');
+  const repeated = await input(t, { ...models, 'demo/Dispatch.plsql': twice });
+  const repeatedGraph = await indexRelease({ label: 'repeated', core: repeated, cust });
+  const additional = compareReleases(oldGraph, repeatedGraph).risks.filter(row => row.code === 'CORE_COLUMN_AMBIGUITY');
+  assert.deepEqual(additional.map(risk => [risk.afterLine, risk.coreOccurrences]), [[4, 1]]);
+});
+
+test('reviews a newly paired layered Core artifact only when both identities are unique', async t => {
+  const original = await input(t, { 'demo/AlreadyPaired.storage': 'layer Core;\n-- baseline Core counterpart' });
+  const target = await input(t, {
+    'demo/Introduced.storage': 'layer Core;\n-- target Core definition',
+    'demo/AlreadyPaired.storage': 'layer Core;\n-- still paired',
+    'demo/model/demo/Ambiguous.storage': 'layer Core;\n-- first target',
+    'demo/source/demo/Ambiguous.storage': 'layer Core;\n-- second target',
+    'other/Elsewhere.storage': 'layer Core;\n-- outside the Cust component',
+    'demo/History.sql': 'BEGIN NULL; END;',
+  });
+  const customization = {
+    'demo/Introduced-Cust.storage': 'layer Cust;\n-- existing Cust definition',
+    'demo/AlreadyPaired-Cust.storage': 'layer Cust;',
+    'demo/Ambiguous-Cust.storage': 'layer Cust;',
+    'demo/Elsewhere-Cust.storage': 'layer Cust;',
+    'demo/History.sql': 'BEGIN NULL; END;',
+  };
+  const beforeCust = await input(t, customization);
+  const afterCust = await input(t, { ...customization, 'demo/Introduced-Cust.storage': 'layer Cust;\n-- delivered edit' });
+  const releases = [{ label: 'old', core: original, cust: beforeCust }, { label: 'new', core: target, cust: afterCust }];
+  const [before, after] = await Promise.all(releases.map(release => indexRelease(release)));
+  const comparison = compareReleases(before, after);
+  const findings = comparison.risks.filter(risk => risk.code === 'CORE_COUNTERPART_ADDED');
+  assert.deepEqual(findings.map(risk => [risk.file, risk.severity, risk.before, after.files[risk.after].path]), [
+    ['Introduced', 'info', null, 'demo/Introduced.storage'],
+  ]);
+  const replay = await migrationReplay(releases, before, after);
+  const reviews = replay.rows.filter(row => row.code === 'CORE_COUNTERPART_ADDED');
+  assert.deepEqual(reviews.map(row => [row.oldCore, after.files[row.newCore].path, row.status]), [[null, 'demo/Introduced.storage', 'still-reported']]);
 });
 
 test('pairs multiple script call arities and catches a report fallback to a Cust package', async t => {
