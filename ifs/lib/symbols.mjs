@@ -132,29 +132,32 @@ export function objectImpact(index, reference, options = {}) {
   const seen = new Set([first.ref]);
   const links = new Map();
   let truncated = false;
-  function admit(edge, distance) {
+  function admit(edge, origin, distance) {
     if (!seen.has(edge.other.ref)) {
       if (nodes.length >= max) { truncated = true; return; }
       seen.add(edge.other.ref);
       nodes.push({ ...edge.other, distance });
     }
-    const key = [edge.from, edge.to, edge.kind, edge.name, edge.line].join('|');
-    if (links.size < max * 5) links.set(key, edge);
+    const from = edge.direction === 'incoming' ? edge.other.ref : origin;
+    const to = edge.direction === 'incoming' ? origin : edge.other.ref;
+    const key = [from, to, edge.kind, edge.name, edge.line].join('|');
+    if (links.size < max * 5) links.set(key, from === edge.from && to === edge.to ? edge : { ...edge, from, to });
     else if (!links.has(key)) truncated = true;
   }
   for (let firstInWave = 0, distance = 1; firstInWave < nodes.length && distance <= depth; distance++) {
     const boundary = nodes.length;
     const supporting = [];
     for (; firstInWave < boundary; firstInWave++) {
-      const edges = objectEdges(index, nodes[firstInWave].ref, options.direction, options.execution)?.edges ?? [];
+      const origin = nodes[firstInWave].ref;
+      const edges = objectEdges(index, origin, options.direction, options.execution)?.edges ?? [];
       for (const edge of edges) {
         if (options.kind && options.kind !== edge.kind) continue;
         // A wide datasource at this depth must not crowd out executable paths from adjacent nodes.
-        if (flowKinds.has(edge.kind)) admit(edge, distance);
-        else supporting.push(edge);
+        if (flowKinds.has(edge.kind)) admit(edge, origin, distance);
+        else supporting.push([edge, origin]);
       }
     }
-    for (const edge of supporting) admit(edge, distance);
+    for (const [edge, origin] of supporting) admit(edge, origin, distance);
   }
   return { nodes, links: [...links.values()], depth, truncated };
 }

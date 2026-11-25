@@ -60,4 +60,8 @@ test('a wide datasource does not hide a service routine in a bounded command gra
   assert.equal(graph.nodes.length, 5);
   assert.equal(graph.truncated, true);
   assert.equal(graph.nodes.find(node => node.name === 'Release_Order___')?.distance, 2);
+  const artifact = objectImpact(index, symbolRef(0), { direction: 'outgoing', limit: 5, depth: 2 });
+  const displayed = new Set(artifact.nodes.map(node => node.ref));
+  assert.ok(artifact.links.some(link => link.from === symbolRef(0) && link.sourceMember === keyForMember(command)));
+  assert.ok(artifact.links.every(link => displayed.has(link.from) && displayed.has(link.to)));
 });
