@@ -1,18 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
 import { decode } from './parse.mjs';
-import { compareReleases, componentSummary, describeArtifact, impact, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
+import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
 import { sourceDiff } from './diff.mjs';
 import { askArtifact } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
-import { projectTrace, traceRoutine } from './trace.mjs';
-import { dbName, keyForMember } from './parse.mjs';
+import { indexedTrace } from './indexed-trace.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
@@ -21,13 +21,21 @@ import { studioDiagnostics } from './studio.mjs';
 import { discoverStudioEngine, studioTarget } from './studio-engine.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
 import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
+import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
+import { componentDirectory } from './components.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
+  ['/graph-exchange', ['graph-exchange.html', 'text/html; charset=utf-8']],
+  ['/graph-exchange.css', ['graph-exchange.css', 'text/css; charset=utf-8']],
+  ['/graph-exchange.js', ['graph-exchange.js', 'text/javascript; charset=utf-8']],
+  ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
+  ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
+  ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
   ['/floorplan/theme.js', [new URL('theme.js', floorplanAssets), 'text/javascript; charset=utf-8']],
   ...['logo', 'favicon'].map(name => ['/floorplan/' + name + '.png', [new URL(name + '.png', floorplanAssets), 'image/png']]),
@@ -51,13 +59,24 @@ function json(res, status, payload) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
 }
 
+function revealFolder(folder) {
+  const command = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'explorer.exe') :
+    process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open';
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [folder], { detached: true, windowsHide: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
 function serviceError(error) {
   const codes = ['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EISDIR', 'OUTSIDE_ROOT', 'SOURCE_CHANGED', 'SIZE_LIMIT', 'CACHE_OVERLAP'];
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, validateStudio = studioDiagnostics,
-  discoverStudio = discoverStudioEngine } = {}) {
+export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
+  discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
+  openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory() } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -68,29 +87,34 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let progress = null;
   let failure = null;
   let running;
+  let scanController;
   let asking = false;
   let validating = false;
   let studioEngines = [], studioDesktop, discoveringStudio;
+  let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
-  const supportsReplay = config.length === 2 && Boolean(config[0].cust && config[1].cust);
+  const supportsReplay = config.length === 2 && config.every(release => release.core && release.cust);
   let destination;
   let initialized = false, snapshot;
   const plans = new Map();
+  const directories = new WeakMap();
   let reviews;
 
   function refreshStudio() {
     if (!discoveringStudio) {
       const engines = config.map(release => Promise.resolve().then(() => discoverStudio(release))
         .catch(() => ({ status: { status: 'discovery-error', target: studioTarget(release) } })));
-      discoveringStudio = Promise.all([Promise.all(engines), discoverStudioDesktop().catch(() => null)])
+      discoveringStudio = Promise.all([Promise.all(engines), Promise.resolve().then(discoverDesktopStudio).catch(() => null)])
         .then(results => { [studioEngines, studioDesktop] = results; }).finally(() => { discoveringStudio = undefined; });
     }
     return discoveringStudio;
   }
 
   function studioMetadata(release) {
+    const { launcher, ...desktop } = studioDesktop ?? {};
     return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status,
-      studioReviewTarget: studioTarget(config[release]), studioDesktop };
+      studioReviewTarget: studioTarget(config[release]),
+      studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher) } : null };
   }
 
   async function indexedSource(index, id) {
@@ -104,6 +128,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   function refresh() {
     if (running) return running;
     failure = null;
+    scanController = new AbortController();
+    const { signal } = scanController;
     // A fresh scan can be as large as the previous generation. Release it before rebuilding.
     indexes = [];
     comparison = undefined;
@@ -118,6 +144,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       reviews ??= await reviewStore(destination);
       const store = destination ? await snapshotStore(destination, config) : null;
       let saved = !initialized && store ? await store.read() : null;
+      signal.throwIfAborted();
       initialized = true;
       let checks;
       if (saved) {
@@ -125,9 +152,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         if (saved.length === 2) comparison = compareReleases(...saved);
         snapshot = 'checking';
         progress = null;
-        checks = await Promise.all(saved.map(index => checkIndexedInputs(index).catch(() => ({ fresh: false }))));
+        checks = await Promise.all(saved.map(index => checkIndexedInputs(index, signal).catch(() => ({ fresh: false }))));
+        signal.throwIfAborted();
         if (checks.every(result => result.fresh)) {
           if (comparison) comparison.risks.push(...await inspectPatchAnchors(...saved));
+          signal.throwIfAborted();
           snapshot = 'current';
           return;
         }
@@ -137,7 +166,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         if (checks?.[i].fresh) { next.push(saved[i]); continue; }
         progress = { phase: 'discover', label: release.label };
         onProgress(progress);
-        next.push(await indexRelease({ ...release, cacheDir: destination }, value => { progress = value; onProgress(value); }));
+        next.push(await indexRelease({ ...release, cacheDir: destination, signal }, value => { progress = value; onProgress(value); }));
       }
       let updated;
       if (next.length === 2) {
@@ -145,6 +174,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         updated = compareReleases(next[0], next[1]);
         updated.risks.push(...await inspectPatchAnchors(next[0], next[1]));
       }
+      signal.throwIfAborted();
       if (saved) generation++;
       indexes = next;
       comparison = updated;
@@ -152,15 +182,23 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         saved = null;
         snapshot = 'writing';
         progress = null;
-        try { await store.save(next); snapshot = 'current'; }
+        try { snapshot = await store.save(next) ? 'current' : 'write-failed'; }
         catch { snapshot = 'write-failed'; }
       }
     })().catch(error => {
+      if (signal.aborted) {
+        initialized = false;
+        snapshot = 'cancelled';
+        comparison = undefined;
+        indexes = [];
+        return;
+      }
       failure = serviceError(error);
       onProgress({ phase: 'error', code: failure });
     }).finally(() => {
       progress = null;
       running = null;
+      scanController = undefined;
     });
     return running;
   }
@@ -207,6 +245,19 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       refresh();
       return json(res, 202, { accepted: true });
     }
+    if (req.method === 'POST' && route === '/api/cancel-scan') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid reindex token.' });
+      if (!scanController || snapshot === 'writing') return json(res, 409, { error: 'There is no cancellable scan.' });
+      scanController.abort();
+      return json(res, 202, { accepted: true });
+    }
+    if (req.method === 'POST' && route === '/api/reveal-cache') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid workbench token.' });
+      if (!destination) return json(res, 409, { error: 'This workspace has no saved index folder.' });
+      try { await revealCache(destination); }
+      catch { return json(res, 503, { error: 'The system file manager could not open the index folder.' }); }
+      return json(res, 202, { accepted: true });
+    }
     if (req.method === 'POST' && route === '/api/studio/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
       await refreshStudio();
@@ -222,7 +273,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const editReview = req.method === 'POST' && route === '/api/review';
     const studio = req.method === 'POST' && route === '/api/studio';
     const studioReview = req.method === 'POST' && route === '/api/studio/review';
-    if (req.method !== 'GET' && !ask && !editReview && !studio && !studioReview) return json(res, 405, { error: 'Method is unavailable.' });
+    const studioOpen = req.method === 'POST' && route === '/api/studio/open';
+    if (req.method !== 'GET' && !ask && !editReview && !studio && !studioReview && !studioOpen) {
+      return json(res, 405, { error: 'Method is unavailable.' });
+    }
+    if (studioOpen && req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
     if (route === '/blueprint') {
       const plan = plans.get(url.searchParams.get('plan'));
       if (!plan) return json(res, 404, { error: 'This blueprint is no longer available.' });
@@ -238,9 +293,9 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
-        snapshot, persistentReview: Boolean(reviews?.persistent),
+        snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
-        releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, ...studioMetadata(i),
+        releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots), ...studioMetadata(i),
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
@@ -257,6 +312,37 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (studioOpen && indexed()) {
+      const target = studioTarget(config[release]);
+      if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
+      const launcher = studioDesktop?.launcher;
+      if (!launcher) return json(res, 409, { code: 'STUDIO_DESKTOP_UNAVAILABLE', error: 'The installed Developer Studio launcher is unavailable.' });
+      const expectedGeneration = generation;
+      const key = `${expectedGeneration}:${release}:${id}`;
+      let handoff = activeStudioReview?.key === key ? activeStudioReview.handoff : undefined;
+      if (!handoff) {
+        if (activeStudioReview) return json(res, 429, { error: 'Another Studio review copy is being prepared.' });
+        const isCurrent = () => expectedGeneration === generation;
+        const roots = indexes.flatMap(item => Object.values(item.roots));
+        handoff = (async () => {
+          const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
+          if (!copy || !isCurrent()) throw Object.assign(new Error(), { code: 'STUDIO_REVIEW_STALE' });
+          return openStudioReview({ context: { ...copy, target }, launcher, directory: studioReviewDir, roots, isCurrent });
+        })().finally(() => { activeStudioReview = undefined; });
+        activeStudioReview = { key, handoff };
+      }
+      try { return json(res, 200, await handoff); }
+      catch (error) {
+        if (error.code === 'STUDIO_REVIEW_STALE') {
+          return json(res, 409, { error: 'The source context changed or exceeds the copy limit. Reindex and reopen the artifact.' });
+        }
+        if (error.code === 'STUDIO_REVIEW_INPUT') return json(res, 422, { error: 'This source layout cannot be staged for Developer Studio.' });
+        if (error.code === 'STUDIO_REVIEW_LOCATION' || error.code === 'CACHE_OVERLAP') {
+          return json(res, 409, { code: 'STUDIO_REVIEW_LOCATION', error: 'A local review folder outside the indexed repositories is unavailable.' });
+        }
+        return json(res, 502, { error: 'The local Studio review copy could not be prepared.' });
+      }
+    }
     if (studioReview && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
       const target = studioTarget(config[release]);
@@ -352,6 +438,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       } finally { asking = false; }
     }
     if (route === '/api/components') payload = componentSummary(index);
+    if (route === '/api/component-directory') {
+      if (!directories.has(index)) directories.set(index, componentDirectory(index, indexedSource)
+        .catch(error => { directories.delete(index); throw error; }));
+      payload = await directories.get(index);
+    }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/symbols') payload = searchSymbols(index, options);
     if (route === '/api/object' && integer(options.generation) === generation) payload = inspectObject(index, options.ref, options);
@@ -373,6 +464,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         before: before === undefined ? null : oldIndex.files[before].path,
         after: after === undefined ? null : newIndex.files[after].path });
     }
+    if (route === '/api/link-occurrences' && indexed()) payload = linkOccurrences(index, id, integer(options.peer), options);
     if (route === '/api/artifact' && indexed()) {
       payload = describeArtifact(index, id, options);
       if (studioSupports(index.files[id])) Object.assign(payload, studioMetadata(release));
@@ -388,45 +480,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       payload = trace ? { ...trace, names: trace.nodes.map(node => index.files[node].name) } : { found: false };
     }
     if (route === '/api/routine' && indexed()) {
-      const file = index.files[id];
       const source = await indexedSource(index, id);
       if (source === null || integer(options.generation) !== generation) return json(res, 409, { error: 'The indexed source changed.' });
-      const packageName = file.packages?.[0] ?? dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API');
-      const trace = traceRoutine(source, integer(options.line), { packageName, methodName: options.method, maxSteps: 700 });
-      if (trace) {
-        let selections = {};
-        try { selections = JSON.parse(options.select || '{}') ?? {}; } catch { /* The default scenario is still usable. */ }
-        const rows = projectTrace(trace.steps, selections);
-        const routine = keyForMember(trace.routine);
-        const outgoing = [...index.out[id], ...(index.objectOut?.[id] ?? [])].filter(edge =>
-          !edge.effectiveOnly && (!edge.sourceMember || edge.sourceMember === routine));
-        for (const row of rows) {
-          if (row.kind !== 'call') continue;
-          const name = (row.local ? row.method : `${row.package}.${row.method}`).toUpperCase();
-          const edges = outgoing.filter(edge => {
-            if (row.base) return edge.kind === 'overrides' && edge.sourceMember === routine;
-            const kind = row.local ? edge.kind === 'local-call' : ['call', 'generated-call'].includes(edge.kind);
-            return kind && edge.name.toUpperCase() === name && (edge.sourceMember || edge.line === row.line) &&
-              (row.arity === undefined || edge.arity === undefined || edge.arity === row.arity);
-          });
-          const exact = edges.filter(edge => edge.line === row.line);
-          const targets = new Map();
-          for (const edge of exact.length ? exact : edges) {
-            const target = index.files[edge.target];
-            const keys = edge.targetMember ? [edge.targetMember] : edge.targetMembers ?? [];
-            for (const key of keys.length ? keys : edge.inferred ? [''] : []) {
-              const member = key ? target.members.find(candidate => keyForMember(candidate) === key) : undefined;
-              if (key && !member) continue;
-              const executable = member && !member.declaration && ['procedure', 'function'].includes(member.kind);
-              targets.set(target.id + '/' + key, { id: target.id, line: member?.line ?? target.line,
-                name: member?.name ?? target.name, layer: target.layer, kind: member?.kind ?? target.kind,
-                action: executable ? 'trace' : 'source', inferred: Boolean(member?.inferred || edge.inferred) });
-            }
-          }
-          row.targets = [...targets.values()].slice(0, 12);
-        }
-        payload = { routine: trace.routine, rows, truncated: trace.truncated };
-      }
+      let selections = {};
+      try { selections = JSON.parse(options.select || '{}') ?? {}; } catch { /* The default scenario is still usable. */ }
+      payload = indexedTrace(index, id, source, { line: integer(options.line), method: options.method, selections, execution: options.execution });
     }
     if (route === '/api/source' && indexed()) {
       const source = await indexedSource(index, id);

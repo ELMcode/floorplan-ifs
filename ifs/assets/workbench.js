@@ -5,7 +5,7 @@ const number = new Intl.NumberFormat();
 const fmt = value => number.format(value);
 const initial = new URLSearchParams(location.search);
 const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: null, info: null,
-  traceFrom: null, traceTo: null, offsets: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
+  traceFrom: null, traceTo: null, offsets: {}, searches: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
   replayView: ['edits', 'delivery-continuity'].includes(initial.get('report')) ? initial.get('report') : 'forecasts',
   objectExecution: initial.get('execution') === 'source' ? 'source' : 'effective' };
 const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved reference', INCLUDE_CYCLE: 'Fragment include cycle',
@@ -26,7 +26,7 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS',
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
-const viewTitles = { explore: 'Artifacts', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
+const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
   changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', blueprint: 'Blueprint' };
 const kitUrl = 'https://marketplace.visualstudio.com/items?itemName=IFS.ifsclouddevelopmentkit';
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
@@ -133,11 +133,12 @@ function fillTable(columns, rows) {
 function artifactName(file, line) {
   const label = file.path.split('/').at(-1);
   const box = el('div');
-  const entry = button(label, () => selectArtifact(file.id, state.release, line), 'link');
+  const entry = button(label, () => selectArtifact(file.id), 'link');
   entry.classList.add('file-link');
   entry.prepend(icon(['client', 'app'].includes(file.kind) ? 'screen' : ['plsql', 'plsvc'].includes(file.kind) ? 'trace' : 'files'));
-  box.append(entry,
-    el('small', file.path + (file.match ? ' · ' + file.match.name + ' L' + file.match.line : '')));
+  const path = el('small', file.path);
+  if (line && file.match) path.append(' · ', button(file.match.name + ' · L' + line, () => showSource(file.id, line), 'link'));
+  box.append(entry, path);
   return box;
 }
 
@@ -146,7 +147,18 @@ function statusLayer(layer) {
 }
 
 function findingLabel(item) {
-  const main = el('div', (labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : ''));
+  const caption = (labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : '');
+  const main = el('div');
+  const release = state.release;
+  if (Number.isSafeInteger(item.issueIndex) && item.issueIndex >= 0) {
+    const link = anchor(caption, url('/', { view: 'issues', id: item.id, finding: item.issueIndex }, release), 'link');
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      selectFinding(item.id, item.issueIndex, release);
+    });
+    main.append(link);
+  } else main.textContent = caption;
   if (item.severity) main.append(el('span', item.severity, 'severity ' + item.severity));
   return main;
 }
@@ -157,6 +169,7 @@ async function renderResults() {
   const root = $('results');
   root.setAttribute('aria-busy', 'true');
   try {
+    if (state.view === 'components') { await renderComponents(current); return; }
     if (state.view === 'trace') {
       await renderTrace(current);
       return;
@@ -175,6 +188,8 @@ async function renderResults() {
       filters.layer ||= 'all';
       filters.component = $('component').value;
       filters.code = $('status-filter').value;
+      filters.severity = $('severity-filter').value;
+      filters.withIssueIndex = '1';
       filters.dismissed = $('dismissed').checked ? '1' : undefined;
       columns = ['Finding', 'Artifact', 'Layer', 'Evidence'];
       row = item => ({ cells: [findingLabel(item), button(item.file, () => selectArtifact(item.id), 'link'),
@@ -236,7 +251,44 @@ async function renderResults() {
   }
 }
 
+async function renderComponents(current) {
+  const directory = await request(url('/api/component-directory'));
+  if (current !== state.resultRequest) return;
+  const search = $('search').value.trim().toLowerCase();
+  const entries = directory.filter(item => [item.name, item.description].join(' ').toLowerCase().includes(search));
+  const groups = { cust: 'Cust components', customized: 'Core with customizations', linked: 'Referenced by Cust', core: 'Other Core components' };
+  const result = document.createDocumentFragment();
+  for (const [key, label] of Object.entries(groups)) {
+    const items = entries.filter(item => item.group === key);
+    if (!items.length) continue;
+    const section = el('section', undefined, 'component-group');
+    section.append(el('h3', label + ' · ' + fmt(items.length)));
+    section.append(fillTable(['Component', 'Core files', 'Cust files', 'Map'], items.map(item => {
+      const name = el('div');
+      name.append(button(item.name, () => {
+        $('component').value = item.name;
+        state.searches.explore = '';
+        $('kind').value = '';
+        updateMap();
+        setView('explore');
+      }, 'link'));
+      if (item.description) name.append(el('small', item.description));
+      const map = anchor('View connections', url('/map', { component: item.name }), 'link');
+      return { cells: [name, fmt(item.core), fmt(item.cust), map] };
+    })));
+    result.append(section);
+  }
+  if (!entries.length) result.append(el('p', 'No components match this search.', 'empty'));
+  updateViewCount(entries.length, 'components');
+  $('results').replaceChildren(result);
+}
+
 function setView(view) {
+  closeDetail();
+  if (view !== state.view) {
+    state.searches[state.view] = $('search').value;
+    $('search').value = state.searches[view] ?? '';
+  }
   state.view = view;
   state.offset = 0;
   $('view-title').textContent = viewTitles[view];
@@ -248,12 +300,14 @@ function setView(view) {
   mobile.value = view;
   $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view);
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
+  $('layer-control').hidden = view === 'components';
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
   $('dismissed-control').hidden = view !== 'issues';
+  $('severity-control').hidden = view !== 'issues';
   $('compare-control').hidden = view !== 'changes';
   $('search').placeholder = ({ issues: 'Search findings', changes: 'Search changes', objects: 'Search declarations',
-    screens: 'Search screens and API', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
+    screens: 'Search screens and API', components: 'Search component names or descriptions', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
   $('layer').value = view === 'issues' ? 'touched' : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
@@ -269,28 +323,123 @@ function updateStatuses() {
   $('status-filter').replaceChildren(option('', 'All results'), ...items.map(value => option(value, labels[value] ?? value)));
 }
 
-function closeDetail() {
+let inspectionSession, inspectionFrames = [], inspectionIndex = -1, inspectionOrigin;
+
+function hideInspection(restore) {
   state.detailRequest++;
   state.focus = null;
+  inspectionIndex = -1;
+  document.body.classList.remove('inspecting');
   $('detail').hidden = true;
+  $('detail').replaceChildren();
   for (const row of $('results').querySelectorAll('[data-active]')) delete row.dataset.active;
+  if (restore && inspectionOrigin) {
+    const focus = inspectionOrigin.element?.isConnected ? inspectionOrigin.element : $('workspace');
+    focus.focus({ preventScroll: true });
+    window.scrollTo(0, inspectionOrigin.y);
+  }
+}
+
+function closeDetail() {
+  hideInspection(false);
+  inspectionSession = undefined;
+  inspectionFrames = [];
+}
+
+function beginInspection(next) {
+  const prior = state.focus;
+  if (prior && prior.release === next.release && prior.id === next.id && prior.ref === next.ref && prior.finding === next.finding) return prior;
+  if (!prior) {
+    inspectionOrigin = { element: document.activeElement, y: window.scrollY };
+    inspectionSession = crypto.randomUUID();
+    history.replaceState({ inspectionSession, position: -1 }, '');
+    inspectionFrames = [];
+  }
+  inspectionFrames.splice(++inspectionIndex);
+  const frame = { ...next, offsets: {} };
+  inspectionFrames.push(frame);
+  history.pushState({ inspectionSession, position: inspectionIndex }, '');
+  state.focus = frame;
+  state.offsets = frame.offsets;
+  document.body.classList.add('inspecting');
+  const panel = $('detail');
+  panel.hidden = false;
+  panel.replaceChildren(el('p', 'Opening source details…', 'empty'));
+  panel.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  return frame;
+}
+
+function backToResults() {
+  if (inspectionIndex >= 0) history.go(-(inspectionIndex + 1));
+}
+
+function inspectorNavigation() {
+  const nav = el('nav', undefined, 'inspection-trail');
+  nav.setAttribute('aria-label', 'Inspector navigation');
+  const results = button('Back to ' + viewTitles[state.view].toLowerCase(), backToResults, 'link');
+  nav.append(results);
+  if (inspectionIndex > 0) {
+    const previous = inspectionFrames[inspectionIndex - 1];
+    nav.append(el('span', '/', 'trail-separator'), button('Back to ' + (previous.title || 'previous item'), () => history.back(), 'link'));
+  }
+  return nav;
+}
+
+window.addEventListener('popstate', event => {
+  if (!inspectionSession || event.state?.inspectionSession !== inspectionSession) {
+    if (state.focus) closeDetail();
+    return;
+  }
+  if ($('source').open) $('source').close();
+  const pos = event.state.position;
+  if (pos === -1) { hideInspection(true); return; }
+  const frame = inspectionFrames[pos];
+  if (!frame) return;
+  inspectionIndex = pos;
+  state.focus = frame;
+  state.offsets = frame.offsets;
+  document.body.classList.add('inspecting');
+  $('detail').hidden = false;
+  $('detail').focus({ preventScroll: true });
+  if (frame.kind === 'object') selectObject(frame, frame.release, frame.options);
+  else loadDetail();
+});
+
+function inspectorHeading(name, file, release, kind) {
+  state.focus.title = name;
+  const header = el('header', undefined, 'inspection-heading');
+  const meta = el('div', undefined, 'inspection-meta');
+  meta.append(statusLayer(file.layer), el('span', file.component), el('span', state.info.releases[release].label));
+  if (kind) meta.append(el('span', kind));
+  header.append(meta, el('h2', name), el('p', file.path, 'inspection-path'));
+  return header;
 }
 
 async function selectArtifact(id, release = state.release, line) {
-  state.focus = { id, release };
-  state.offsets = {};
+  const frame = beginInspection({ id, release, kind: 'artifact' });
   if (state.view === 'explore') for (const row of $('results').querySelectorAll('[data-artifact]')) {
     row.dataset.active = String(Number(row.dataset.artifact) === id && release === state.release);
   }
   await loadDetail();
-  if (line !== undefined) showSource(id, line, release);
-  else if (matchMedia('(max-width: 1060px)').matches) $('detail').scrollIntoView({ block: 'nearest' });
+  if (line !== undefined && state.focus === frame) showSource(id, line, release);
+}
+
+async function selectFinding(id, finding, release = state.release) {
+  const frame = beginInspection({ id, release, kind: 'artifact', finding, tab: 'Findings' });
+  frame.tab = 'Findings';
+  frame.offsets.issueOffset = Math.floor(finding / 10) * 10;
+  await loadDetail();
+  if (state.focus === frame) $('selected-finding')?.focus();
 }
 
 function detailSection(title, key, data, row) {
   const section = el('section');
-  section.append(el('h3', title + ' · ' + fmt(data.total)));
-  if (!data.total) return section;
+  section.id = key;
+  if (!data.total) {
+    section.append(el('p', 'No ' + title.toLowerCase() + ' recorded for this file.', 'inspection-empty'));
+    return section;
+  }
   const list = el('ul', undefined, 'detail-list');
   list.append(...data.items.map(row));
   const page = el('div', undefined, 'row-actions more');
@@ -299,15 +448,102 @@ function detailSection(title, key, data, row) {
     state.offsets[key] = data.offset + data.items.length;
     loadDetail(key);
   }));
-  section.id = key;
   section.append(list, page);
   return section;
+}
+
+function inspectionTabs(groups, frame) {
+  const container = el('div', undefined, 'inspection-tabs');
+  const list = el('div', undefined, 'inspection-tablist');
+  list.setAttribute('role', 'tablist');
+  list.setAttribute('aria-label', 'File details');
+  const buttons = [];
+  function activate(value, focus) {
+    frame.tab = value;
+    for (const [i, group] of groups.entries()) {
+      const active = group.name === value;
+      buttons[i].setAttribute('aria-selected', String(active));
+      buttons[i].tabIndex = active ? 0 : -1;
+      group.panel.hidden = !active;
+      if (focus && active) buttons[i].focus();
+    }
+  }
+  container.append(list);
+  for (const [i, group] of groups.entries()) {
+    const tab = button(group.name, () => activate(group.name, false), 'link');
+    tab.id = 'inspection-tab-' + i;
+    const panel = group.panel;
+    panel.id ||= 'inspection-panel-' + i;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', panel.id);
+    if (group.count !== undefined) tab.append(el('span', fmt(group.count), 'tab-count'));
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.tabIndex = 0;
+    tab.addEventListener('keydown', event => {
+      const target = { ArrowRight: (i + 1) % groups.length, ArrowLeft: (i + groups.length - 1) % groups.length,
+        Home: 0, End: groups.length - 1 }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      activate(groups[target].name, true);
+    });
+    buttons.push(tab);
+    list.append(tab);
+    container.append(panel);
+  }
+  activate(frame.tab ?? (state.view === 'issues' ? 'Findings' : groups[0].name), false);
+  return container;
 }
 
 function detailRow(title, caption, action) {
   const row = el('li'), a = el('div');
   a.append(title, el('small', caption));
   row.append(a, action);
+  return row;
+}
+
+function relationshipRow(group, direction, id, release) {
+  const file = group.file;
+  const name = file.path.split('/').at(-1);
+  const heading = file.id === id ? el('strong', 'Within this file') :
+    button(name, () => selectArtifact(file.id, release), 'link');
+  const lineLink = edge => {
+    const link = button('Line ' + edge.line, () => showSource(edge.source, edge.line, release), 'link');
+    link.setAttribute('aria-label', 'Open ' + edge.name + ' at line ' + edge.line);
+    return link;
+  };
+  const caption = [file.component, file.layer, ...group.kinds].join(' · ');
+  if (group.count === 1) return detailRow(heading, caption + ' · ' + group.first.name, lineLink(group.first));
+  const references = el('details', undefined, 'reference-group');
+  references.append(el('summary', fmt(group.count) + ' references'));
+  const content = el('div');
+  const list = el('ul');
+  let offset = 0, loading = false;
+  const more = button('Show more references', () => load());
+  const status = el('span');
+  status.setAttribute('role', 'status');
+  async function load() {
+    if (loading) return;
+    loading = true;
+    more.disabled = true;
+    try {
+      const result = await request(url('/api/link-occurrences', { id, peer: file.id, direction, offset, limit: 10 }, release));
+      for (const edge of result.items) {
+        const row = el('li');
+        row.append(el('span', edge.name + ' · ' + edge.kind + (edge.inferred ? ' · inferred' : '')), lineLink(edge));
+        list.append(row);
+      }
+      offset += result.items.length;
+      more.hidden = offset >= result.total;
+      status.textContent = '';
+    } catch (error) { status.textContent = error.message; }
+    finally { more.disabled = false; loading = false; }
+  }
+  references.addEventListener('toggle', () => { if (references.open && !offset) load(); });
+  content.append(list, more, status);
+  references.append(content);
+  const row = detailRow(heading, caption, references);
+  row.classList.add('reference-row');
   return row;
 }
 
@@ -348,10 +584,40 @@ function studioPanel(file, release, target) {
 
 function studioReviewPanel(file, release, target) {
   const panel = el('section');
-  const status = el('p', 'Extract the source copy locally. In Developer Studio, choose ' + target +
-    ' in the project wizard and follow the included instructions. Results appear in the IDE.');
-  if (file.layer === 'Cust') status.append(' For the Cust project, supply a separate full Core checkout of the matching release.');
+  const installed = state.info.releases[release].studioDesktop?.launchAvailable;
+  const instructions = el('p', installed ? 'Prepare a local copy and open Studio with its setup guide. Choose ' + target +
+    ' in your offline project, then run Static Code Analysis in the IDE.' : 'Extract the review ZIP locally and select ' +
+    target + ' in your offline Studio project. Run Static Code Analysis in the IDE.');
+  if (file.layer === 'Cust') instructions.append(' The Cust project requires a separate full Core checkout of the matching release.');
+  const status = el('p');
   status.setAttribute('role', 'status');
+  const location = el('div', undefined, 'studio-location');
+  const controls = el('div', undefined, 'controls');
+  if (installed) {
+    const open = button('Prepare copy and open Studio', async () => {
+      open.disabled = true;
+      status.textContent = 'Preparing a local review folder…';
+      try {
+        const data = await request(url('/api/studio/open', { id: file.id }, release), {
+          method: 'POST', headers: { 'x-ifs-token': state.info.token },
+        });
+        status.textContent = ({ opened: 'The Studio guide is open.', 'already-open': 'Studio is already open.',
+          'not-opened': 'Your copy is ready. Open Developer Studio manually.' })[data.launchStatus] +
+          ' Use the review folder for ' + data.target + '.' + (data.limited ? ' See README.txt for context requirements.' : '');
+        const folder = el('input');
+        folder.type = 'text'; folder.readOnly = true; folder.value = data.folder;
+        const label = el('label', 'Review folder');
+        label.append(folder);
+        const copy = button('Copy path', async () => {
+          try { await navigator.clipboard.writeText(data.folder); copy.textContent = 'Copied'; }
+          catch { folder.focus(); folder.select(); }
+        });
+        location.replaceChildren(label, copy, el('p', data.entry, 'inspection-path'));
+      } catch (error) { status.textContent = error.message; }
+      finally { open.disabled = false; }
+    }, 'primary');
+    controls.append(open);
+  }
   const download = button('Download Studio review copy', async () => {
     download.disabled = true;
     try {
@@ -370,7 +636,8 @@ function studioReviewPanel(file, release, target) {
     } catch (error) { status.textContent = error.message; }
     finally { download.disabled = false; }
   });
-  panel.append(el('h3', 'Manual validation in Developer Studio'), status, download);
+  controls.append(download);
+  panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location);
   return panel;
 }
 
@@ -381,46 +648,66 @@ async function loadDetail(sectionId) {
   root.hidden = false;
   root.setAttribute('aria-busy', 'true');
   try {
-    const data = await request(url('/api/artifact', { id, limit: 10, ...state.offsets }, release));
+    const data = await request(url('/api/artifact', { id, limit: 10, groupLinks: 1, ...state.offsets }, release));
     if (current !== state.detailRequest) return;
     const { file } = data;
-    const heading = el('div', undefined, 'detail-heading'), title = el('div');
-    title.append(el('h2', file.name + '.' + file.kind),
-      el('p', state.info.releases[release].label + ' · ' + file.component + ' · ' + file.layer + ' · ' + file.path));
-    heading.append(title, button('Close', closeDetail));
+    const heading = inspectorHeading(file.path.split('/').at(-1), file, release);
     const actions = el('div', undefined, 'controls');
-    actions.append(button('Source', () => showSource(id, file.line, release)),
-      button('Start path here', () => { setTrace('from', file, release); }),
+    const tools = el('div', undefined, 'inspection-tools');
+    const pathActions = el('section');
+    const pathButtons = el('div', undefined, 'controls');
+    pathButtons.append(button('Start path here', () => { setTrace('from', file, release); }),
       button('End path here', () => { setTrace('to', file, release); }));
     if (['client', 'projection', 'fragment', 'entity', 'plsql', 'plsvc', 'views', 'storage', 'ddlsource'].includes(file.kind)) {
-      actions.append(button('Add to blueprint', () => addBlueprintStep(file)));
+      pathButtons.append(button('Add to blueprint', () => addBlueprintStep(file)));
     }
     const graphControls = el('section', undefined, 'controls');
-    const dir = choose('Direction', [['both', 'Both'], ['outgoing', 'Dependencies'], ['incoming', 'Dependents']], 'both');
-    const depth = choose('Depth', ['1','2','3','4','5'].map(x => [x, x]), '2');
-    const kind = choose('Link', relations.map(k => [k, k || 'All']), '');
+    const settings = state.focus.map ??= { direction: 'both', depth: '2', kind: '' };
+    const dir = choose('Direction', [['both', 'Both'], ['outgoing', 'Dependencies'], ['incoming', 'Dependents']], settings.direction);
+    const depth = choose('Depth', ['1','2','3','4','5'].map(x => [x, x]), settings.depth);
+    const kind = choose('Link', relations.map(k => [k, k || 'All']), settings.kind);
     const graph = anchor('Open impact graph', '#', 'button primary');
-    const graphUrl = () => { graph.href = url('/map', { id, direction: dir.input.value, depth: depth.input.value, kind: kind.input.value }, release); };
+    const graphUrl = () => {
+      Object.assign(settings, { direction: dir.input.value, depth: depth.input.value, kind: kind.input.value });
+      graph.href = url('/map', { id, ...settings }, release);
+    };
     [dir, depth, kind].forEach(x => x.input.addEventListener('change', graphUrl));
     graphUrl();
-    graphControls.append(dir.label, depth.label, kind.label, graph);
-    const related = (e, incoming) => detailRow(button(e.file.name + '.' + e.file.kind,
-      () => selectArtifact(e.file.id, release), 'link'),
-      e.kind + ' · ' + e.name + ' · ' + e.file.layer + (e.inferred ? ' · inferred' : ''),
-      button('L' + e.line, () => showSource(incoming ? e.source : id, e.line, release), 'link'));
+    actions.append(graph, button('View source', () => showSource(id, file.line, release)));
+    graphControls.append(dir.label, depth.label, kind.label);
+    const mapOptions = el('details', undefined, 'map-options');
+    mapOptions.append(el('summary', 'Map options'), graphControls);
+    actions.append(mapOptions);
+    pathActions.append(el('h3', 'Paths and planning'), pathButtons);
     const member = m => detailRow(button(m.name, () => selectObject({ id, ref: id + '/' + [m.line,m.kind,m.name.toUpperCase()].join(':'),
       name: m.name, line: m.line, kind: m.kind }, release), 'link'), m.kind + (m.annotation ? ' · @' + m.annotation : '') +
       (m.signature ? ' · ' + m.signature : ''), button('L' + m.line, () => showSource(id, m.line, release), 'link'));
-    const issue = i => {
+    const issue = (i, position) => {
       const title = el('div', labels[i.code] ?? i.code);
-      for (const candidate of i.candidates ?? []) {
-        title.append(el('br'), button('Inspect candidate #' + candidate, () => selectArtifact(candidate, release), 'link'));
-      }
+      const selected = state.focus.finding === data.issues.offset + position;
       if (i.severity || i.reason || i.message) title.append(el('small', [i.severity, i.reason ?? i.message].filter(Boolean).join(' · ')));
-      if (i.fix) title.append(el('small', i.fix));
+      const evidenceLinks = el('div', undefined, 'row-actions');
       for (const e of i.evidence ?? []) {
-        title.append(button(e.message ?? e.name ?? 'Related evidence', () => showSource(e.id ?? id, e.line, release), 'link'));
+        evidenceLinks.append(button((e.message ?? e.name ?? 'Related evidence') + ' · L' + e.line,
+          () => showSource(e.id ?? id, e.line, release), 'link'));
       }
+      const pair = findingEvidencePair(i, id);
+      if (pair) evidenceLinks.append(button('Compare evidence', () => showEvidenceComparison(pair, release), 'link'));
+      if (evidenceLinks.childElementCount) title.append(evidenceLinks);
+      if (i.relatedFiles?.length) {
+        const related = el('details', undefined, 'reference-group');
+        related.append(el('summary', 'Related files · ' + fmt(i.relatedFiles.length)));
+        for (const target of i.relatedFiles) {
+          const link = button(target.path.split('/').at(-1) + ' · ' + target.layer, () => selectArtifact(target.id, release), 'link');
+          link.title = target.path;
+          const item = el('div');
+          item.append(link);
+          related.append(item);
+        }
+        title.append(related);
+      }
+      const guide = findingReviewBlock(i, file, selected);
+      if (guide) title.append(guide);
       const toggle = button(i.dismissed ? 'Restore finding' : 'Dismiss finding', async () => {
         toggle.disabled = true;
         try {
@@ -430,27 +717,37 @@ async function loadDetail(sectionId) {
         } catch (error) { title.append(el('small', error.message)); toggle.disabled = false; }
       }, 'link');
       title.append(el('br'), toggle);
-      return detailRow(title, i.name, button('L' + i.line, () => showSource(id, i.line, release), 'link'));
+      const row = detailRow(title, i.name, button('L' + i.line, () => showSource(id, i.line, release), 'link'));
+      if (selected) {
+        row.id = 'selected-finding';
+        row.tabIndex = -1;
+        row.setAttribute('aria-current', 'true');
+      }
+      return row;
     };
     const database = el('section');
     if (data.databaseRelations?.length) {
       database.append(el('h3', 'Oracle relations'));
       for (const r of data.databaseRelations) database.append(el('p', r.name + ' · ' + r.kind + (r.generated ? ' · generated' : '') + (r.table ? ' · ' + r.table : '')));
     }
-    root.replaceChildren(heading, actions, graphControls,
-      ...(data.databaseRelations?.length ? [database] : []),
+    tools.append(
       ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
       ...(data.studioReviewTarget ? [studioReviewPanel(file, release, data.studioReviewTarget)] : []),
+      pathActions,
       ...(state.info.localAi ? [askPanel(id, release)] : []),
-      notePanel(id, release, data.reviewNote),
-      detailSection('Dependencies', 'outOffset', data.outgoing, e => related(e, false)),
-      detailSection('Dependents', 'inOffset', data.incoming, e => related(e, true)),
-      detailSection('Declarations', 'memberOffset', data.members, member),
-      detailSection('Findings', 'issueOffset', data.issues, issue));
-    if (sectionId) $(sectionId)?.scrollIntoView({ block: 'nearest' });
-    else root.scrollTop = 0;
+      notePanel(id, release, data.reviewNote));
+    const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
+    if (data.databaseRelations?.length) declarations.append(database);
+    root.replaceChildren(inspectorNavigation(), heading, actions, inspectionTabs([
+      { name: 'Dependencies', count: data.outgoing.total, panel: detailSection('Dependencies', 'outOffset', data.outgoing, e => relationshipRow(e, 'outgoing', id, release)) },
+      { name: 'Used by', count: data.incoming.total, panel: detailSection('Dependents', 'inOffset', data.incoming, e => relationshipRow(e, 'incoming', id, release)) },
+      { name: 'Declarations', count: data.members.total, panel: declarations },
+      { name: 'Findings', count: data.issues.total, panel: detailSection('Findings', 'issueOffset', data.issues, issue) },
+      { name: 'Tools', panel: tools },
+    ], state.focus));
+    if (sectionId) $(sectionId)?.focus({ preventScroll: true });
   } catch (error) {
-    if (current === state.detailRequest) root.replaceChildren(el('p', error.message, 'empty'), button('Close', closeDetail));
+    if (current === state.detailRequest) root.replaceChildren(inspectorNavigation(), el('p', error.message, 'empty'));
   } finally {
     if (current === state.detailRequest) root.removeAttribute('aria-busy');
   }
@@ -515,55 +812,17 @@ function askPanel(id, release) {
 }
 
 async function showSource(id, line, release = state.release) {
-  const serial = ++state.sourceRequest;
-  const dialog = $('source'), editor = $('editor'), list = $('source-lines');
-  $('source-path').textContent = '';
-  $('source-title').textContent = 'Source evidence';
-  editor.hidden = true;
-  list.replaceChildren(el('p', 'Loading source…', 'empty'));
-  if (!dialog.open) dialog.showModal();
+  const { list, current } = beginSourceView('Source evidence', 'Loading source…');
   try {
     const data = await request(url('/api/source', { id, line }, release));
-    if (serial !== state.sourceRequest || !dialog.open) return;
+    if (!current()) return;
+    const editor = $('editor');
     $('source-path').textContent = data.path + ' · L' + data.line;
-    if (data.editor.startsWith('vscode://file/')) { editor.href = data.editor; editor.hidden = false; }
-    list.replaceChildren(...data.lines.map((value, offset) => {
-      const n = offset + data.start;
-      const row = el('div', undefined, 'source-line' + (n === data.line ? ' active' : ''));
-      row.append(el('span', n), el('code', value));
-      return row;
-    }));
+    if (data.editor?.startsWith('vscode://file/')) { editor.href = data.editor; editor.hidden = false; }
+    list.replaceChildren(...sourceExcerptRows(data));
     list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   } catch (error) {
-    if (serial === state.sourceRequest) list.replaceChildren(el('p', error.message, 'empty'));
-  }
-}
-
-async function showDiff(item) {
-  const serial = ++state.sourceRequest;
-  const dialog = $('source'), list = $('source-lines');
-  $('source-title').textContent = 'Source comparison';
-  $('source-path').textContent = '';
-  $('editor').hidden = true;
-  list.replaceChildren(el('p', 'Loading comparison…', 'empty'));
-  if (!dialog.open) dialog.showModal();
-  try {
-    const data = await request(url('/api/diff', { before: item.before, after: item.after,
-      beforeLine: item.beforeLine, afterLine: item.afterLine }));
-    if (serial !== state.sourceRequest || !dialog.open) return;
-    $('source-path').textContent = (data.before ?? 'Added') + ' → ' + (data.after ?? 'Removed');
-    if (!data.changed) { list.replaceChildren(el('p', 'The displayed text is identical.', 'empty')); return; }
-    const rows = data.rows.map(item => {
-      const row = el('div', undefined, 'source-line diff-' + item.kind);
-      row.append(el('span', item.before ?? ' '), el('span', item.after ?? ' '),
-        el('span', item.kind === 'add' ? '+' : item.kind === 'remove' ? '−' : ' '), el('code', item.text));
-      return row;
-    });
-    if (data.clipped) rows.unshift(el('p', 'Showing a bounded window around the first change or selected declaration.', 'empty'));
-    list.replaceChildren(...rows);
-    list.querySelector('.diff-add, .diff-remove')?.scrollIntoView({ block: 'nearest' });
-  } catch (error) {
-    if (serial === state.sourceRequest) list.replaceChildren(el('p', error.message, 'empty'));
+    if (current()) list.replaceChildren(el('p', error.message, 'empty'));
   }
 }
 
@@ -640,7 +899,8 @@ async function setRelease(release) {
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
   $('release').value = release;
-  $('summary').textContent = info.label + ' · Indexed in ' + (stats.ms.total / 1000).toFixed(1) + ' s' +
+  $('summary').textContent = info.label + (info.layers?.length === 1 ? ' · ' + info.layers[0] + ' only' : '') +
+    ' · Indexed in ' + (stats.ms.total / 1000).toFixed(1) + ' s' +
     (stats.reused ? ' · ' + fmt(stats.reused) + ' cached artifacts reused' : '');
   $('metrics').replaceChildren(...[['Components', stats.components], ['Artifacts', stats.files],
     ['Resolved links', stats.edges], ['Declarations', stats.members]].map(([key, value]) => {
@@ -678,14 +938,22 @@ async function setRelease(release) {
   initial.delete('view');
   if (initial.has('object') && Number(initial.get('generation')) === state.generation) {
     const ref = initial.get('object');
-    request(url('/api/object', { ref })).then(data => selectObject(data.item)).catch(() => {});
+    const generation = state.generation;
+    request(url('/api/object', { ref })).then(data => {
+      if (state.generation === generation && state.release === release) selectObject(data.item);
+    }).catch(() => {});
   }
   initial.delete('object');
   if (initial.has('id') && Number(initial.get('generation')) === state.generation) {
     const id = Number(initial.get('id'));
-    if (Number.isSafeInteger(id) && id >= 0) selectArtifact(id);
+    const finding = /^\d+$/.test(initial.get('finding') ?? '') ? Number(initial.get('finding')) : undefined;
+    if (Number.isSafeInteger(id) && id >= 0) {
+      if (Number.isSafeInteger(finding)) selectFinding(id, finding, release);
+      else selectArtifact(id);
+    }
   }
   initial.delete('id');
+  initial.delete('finding');
 }
 
 function updateMap() {
@@ -729,7 +997,8 @@ function renderEngines() {
     if (release.studioReviewTarget) {
       const ide = release.studioDesktop;
       const installed = ide ? 'Developer Studio ' + ide.edition + ' detected' : 'Developer Studio manual review';
-      item.append(el('dd', installed + ' · Open an artifact and choose “Download Studio review copy”. Confirm ' +
+      const action = ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
+      item.append(el('dd', installed + ' · Open an artifact, select Tools, then choose “' + action + '”. Confirm ' +
         release.studioReviewTarget + ' in the IDE project wizard.'));
     }
     list.append(item);
@@ -782,6 +1051,9 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
+    $('cancel-scan').hidden = !data.canCancel;
+    $('reveal-cache').hidden = !data.hasCache;
+    if (!data.canCancel) $('cancel-scan').disabled = false;
     $('refresh').disabled = Boolean(data.progress) || ['checking', 'writing'].includes(data.snapshot);
     $('freshness').disabled = Boolean(data.progress) || !data.releases.length;
     if (data.progress && !data.releases.length) {
@@ -796,6 +1068,14 @@ async function poll() {
       $('release').disabled = true;
       state.release = -1;
       delay = 700;
+    } else if (data.snapshot === 'cancelled' && !data.releases.length) {
+      $('summary').textContent = 'Scan cancelled. Choose Reindex to scan again.';
+      $('workspace').hidden = true;
+      $('metrics').hidden = true;
+      $('components-map').hidden = true;
+      $('release').disabled = true;
+      state.release = -1;
+      closeDetail();
     } else if (data.error) {
       $('summary').textContent = 'Indexing failed (' + data.error + '). Verify the configured paths and retry.';
       delay = 3000;
@@ -826,11 +1106,32 @@ async function poll() {
 }
 
 let debounce;
+const workspaceActions = $('workspace-actions');
+$('reveal-cache').addEventListener('click', async () => {
+  try { await request('/api/reveal-cache', { method: 'POST', headers: { 'x-ifs-token': state.info.token } }); }
+  catch (error) { $('summary').textContent = error.message; }
+});
+document.addEventListener('click', event => {
+  if (workspaceActions.open && (!workspaceActions.contains(event.target) || event.target.closest('button,a'))) workspaceActions.open = false;
+});
+workspaceActions.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    workspaceActions.open = false;
+    workspaceActions.querySelector('summary').focus();
+  }
+});
+$('cancel-scan').addEventListener('click', async () => {
+  $('cancel-scan').disabled = true;
+  try {
+    await request('/api/cancel-scan', { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+    $('summary').textContent = 'Finishing the current batch…';
+  } catch (error) { $('summary').textContent = error.message; }
+});
 $('search').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => { state.offset = 0; renderResults(); }, 180);
 });
-for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'compare', 'status-filter']) $(input).addEventListener('change', () => {
+for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'compare', 'status-filter', 'severity-filter']) $(input).addEventListener('change', () => {
   state.offset = 0;
   if (input === 'component') updateMap();
   if (input === 'compare') updateStatuses();
@@ -839,8 +1140,14 @@ for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'comp
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
 $('mobile-view').addEventListener('change', event => setView(event.target.value));
 document.addEventListener('keydown', event => {
+  if (state.focus && event.key === 'Escape' && !$('source').open && !$('engine-dialog').open &&
+      !event.target.closest?.('input, select, textarea, [contenteditable]')) {
+    event.preventDefault();
+    history.back();
+    return;
+  }
   if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
-      event.target.closest?.('input, select, textarea, [contenteditable]') || $('workspace').hidden || $('filters').hidden ||
+      event.target.closest?.('input, select, textarea, [contenteditable]') || state.focus || $('workspace').hidden || $('filters').hidden ||
       $('source').open || $('engine-dialog').open) return;
   event.preventDefault();
   $('search').focus();

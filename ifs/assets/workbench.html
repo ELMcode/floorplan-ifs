@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/floorplan/design.css">
   <link rel="stylesheet" href="/workbench.css">
   <script defer src="/advanced.js"></script>
+  <script defer src="/source-comparison.js"></script>
+  <script defer src="/finding-guidance.js"></script>
   <script defer src="/workbench.js"></script>
 </head>
 <body>
@@ -46,8 +48,15 @@
     <section class="hero" aria-labelledby="title">
       <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
       <div class="hero-actions">
-        <button id="freshness" class="btn soft" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Check sources</button>
-        <button id="refresh" class="btn soft" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Reindex</button>
+        <details id="workspace-actions"><summary class="btn soft">Workspace <span aria-hidden="true">▾</span></summary>
+          <div>
+            <button id="freshness" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Check sources</button>
+            <button id="refresh" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Reindex</button>
+            <a class="btn" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
+            <button id="reveal-cache" class="btn" type="button" hidden>Show index folder</button>
+          </div>
+        </details>
+        <button id="cancel-scan" class="btn soft" type="button" hidden>Cancel scan</button>
         <a id="components-map" class="btn primary" hidden><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open component map<svg class="i" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
       </div>
     </section>
@@ -59,6 +68,7 @@
         <div class="nav-group" role="group" aria-label="Sources">
           <div class="nav-label" aria-hidden="true">Sources</div>
           <button class="btn" type="button" data-view="explore" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-files"></use></svg>Explore</button>
+          <button class="btn" type="button" data-view="components" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Components</button>
           <button class="btn" type="button" data-view="objects" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-objects"></use></svg>Objects</button>
           <button class="btn" type="button" data-view="screens" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-screen"></use></svg>Screens &amp; API</button>
         </div>
@@ -80,6 +90,7 @@
         <div id="filters" class="filters">
         <label class="search-label" for="search"><span class="sr-only">Search artifacts and findings</span><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg><input id="search" type="search" placeholder="Search artifacts" autocomplete="off" aria-keyshortcuts="/"><kbd class="kbd" aria-hidden="true">/</kbd></label>
         <label id="component-control"><span class="sr-only">Component</span><select id="component"><option value="">All components</option></select></label>
+        <label id="severity-control" hidden><span class="sr-only">Finding severity</span><select id="severity-filter"><option value="">All severities</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Info</option></select></label>
         <label id="layer-control"><span class="sr-only">Layer</span><select id="layer"><option value="">All layers</option><option>Core</option><option>Cust</option><option value="touched">Touched by Cust</option></select></label>
         <label id="kind-control"><span class="sr-only">Artifact type</span><select id="kind"><option value="">All types</option></select></label>
         <label id="symbols-control" class="check"><input type="checkbox" id="symbols"> Symbols</label>
@@ -89,14 +100,15 @@
         </div>
         <div class="result-layout">
           <section id="results" aria-label="Results"></section>
-          <aside id="detail" aria-label="Artifact inspection" hidden></aside>
+          <section id="detail" aria-label="Source inspector" tabindex="-1" hidden></section>
         </div>
       </div>
     </section>
   </main>
   <dialog id="source" aria-labelledby="source-title">
     <header><div><h2 id="source-title">Source evidence</h2><p id="source-path"></p></div><a id="editor" class="btn soft" hidden>Open in VS Code</a><button id="close-source" class="btn soft" aria-label="Close source">Close</button></header>
-    <div id="source-lines" class="source-lines"></div>
+    <div id="source-tools" class="source-tools" hidden></div>
+    <div id="source-lines" class="source-lines" role="region" aria-label="Source lines" tabindex="0"></div>
   </dialog>
   <dialog id="engine-dialog" class="engine-dialog" aria-labelledby="engine-title">
     <header><h2 id="engine-title">IFS engines</h2><button id="close-engines" class="btn soft" type="button">Close</button></header>

@@ -148,8 +148,9 @@ function renderBlueprintView() {
 }
 
 async function selectObject(item, release = state.release, options = {}) {
+  const frame = beginInspection({ id: item.id, ref: item.ref, release, kind: 'object' });
+  frame.options = options;
   const serial = ++state.detailRequest;
-  state.focus = { id: item.id, release, kind: 'object' };
   const root = $('detail');
   root.hidden = false;
   root.setAttribute('aria-busy', 'true');
@@ -160,11 +161,8 @@ async function selectObject(item, release = state.release, options = {}) {
     }, release));
     if (serial !== state.detailRequest) return;
     item = data.item;
-    const heading = el('div', undefined, 'detail-heading');
-    const title = el('div');
-    title.append(el('h2', item.name), el('p', item.kind + ' · ' + item.layer + ' · ' + item.path + ' · L' + item.line));
-    if (item.signature) title.append(el('p', item.signature));
-    heading.append(title, button('Close', closeDetail));
+    const heading = inspectorHeading(item.name, item, release, item.kind);
+    if (item.signature) heading.append(el('code', item.signature, 'inspection-signature'));
     const controls = el('div', undefined, 'controls');
     controls.append(button('Evidence', () => showSource(item.id, item.line, release)),
       button('Inspect file', () => selectArtifact(item.id, release)),
@@ -192,21 +190,83 @@ async function selectObject(item, release = state.release, options = {}) {
     if (data.offset) page.append(button('Previous', () => selectObject(item, release, { ...options, offset: data.offset - 16 })));
     if (data.offset + data.items.length < data.total) page.append(button('Next', () => selectObject(item, release, { ...options, offset: data.offset + 16 })));
     area.append(page);
-    root.replaceChildren(heading, controls, area);
-    if (matchMedia('(max-width: 1060px)').matches) root.scrollIntoView({ block: 'nearest' });
+    root.replaceChildren(inspectorNavigation(), heading, controls, area);
   } catch (error) {
-    if (serial === state.detailRequest) root.replaceChildren(el('p', error.message, 'empty'), button('Close', closeDetail));
+    if (serial === state.detailRequest) root.replaceChildren(inspectorNavigation(), el('p', error.message, 'empty'));
   } finally { if (serial === state.detailRequest) root.removeAttribute('aria-busy'); }
 }
 
 const executable = item => ['procedure', 'function'].includes(item.kind) &&
   (!item.artifactKind || ['plsql', 'plsvc', 'api', 'apy'].includes(item.artifactKind));
 
-function openRoutine(item, release = state.release, append = false) {
-  const entry = { id: item.id, line: item.line, name: item.name, release, selections: {} };
-  const stack = append ? state.routineStack ?? [] : [];
-  state.routineStack = [...stack, entry].slice(-12);
+const routineKey = (item, release) => [release, item.id, item.line].join(':');
+const routineFilters = [['all', 'All effects'], ['call', 'Calls'], ['read', 'Reads'], ['write', 'Writes'],
+  ['dynamic', 'Dynamic SQL'], ['error', 'Errors'], ['return', 'Returns']];
+
+function routineEntry(item, release) {
+  return { ...item, key: routineKey(item, release), release, selections: {}, effect: 'all' };
+}
+
+function openRoutine(item, release = state.release, origin) {
+  const key = routineKey(item, release);
+  const entries = state.routineStack ?? [];
+  if (!entries.some(entry => entry.key === key)) {
+    state.routineStack = [...entries, { ...routineEntry(item, release), origin, path: '', inline: new Map() }].slice(-12);
+  }
+  state.routineActive = key;
   setView('routine');
+}
+
+function activateRoutine(key) {
+  state.routineActive = key;
+  renderResults();
+}
+
+function closeRoutine(key) {
+  const entries = state.routineStack;
+  const index = entries.findIndex(entry => entry.key === key);
+  if (index < 0) return;
+  state.routineStack = entries.filter(entry => entry.key !== key);
+  if (state.routineActive === key) state.routineActive = (entries[index - 1] ?? entries[index + 1])?.key;
+  renderResults();
+}
+
+function openInlineRoutine(root, path, target, release, callerPath = '') {
+  if (!root.inline.has(path)) {
+    if (root.inline.size >= 12) return null;
+    root.inline.set(path, { ...routineEntry(target, release), path, callerPath });
+  }
+  return root.inline.get(path);
+}
+
+const inlinePath = (entry, row, target) => [entry.path, row.id, routineKey(target, entry.release)].filter(Boolean).join('/');
+
+function pruneInlineRoutines(root, entry, rows) {
+  if (!root.inline.size) return;
+  const active = new Set(rows.flatMap(row => (row.targets ?? []).map(target => inlinePath(entry, row, target))));
+  for (const [path, child] of root.inline) {
+    if (child.callerPath === entry.path && !active.has(path)) closeInlineRoutine(root, path);
+  }
+}
+
+function closeInlineRoutine(root, path) {
+  for (const key of root.inline.keys()) {
+    if (key === path || key.startsWith(path + '/')) root.inline.delete(key);
+  }
+}
+
+async function readRoutine(entry) {
+  const select = JSON.stringify(entry.selections);
+  const execution = state.traceExecution ?? 'effective';
+  if (entry.cache?.select !== select || entry.cache?.execution !== execution) {
+    entry.cache = { select, execution, response: request(url('/api/routine', { id: entry.id, line: entry.line, select, execution }, entry.release)) };
+  }
+  const cached = entry.cache;
+  try { return await cached.response; }
+  catch (error) {
+    if (entry.cache === cached) delete entry.cache;
+    throw error;
+  }
 }
 
 function routinePicker(box) {
@@ -226,7 +286,7 @@ function routinePicker(box) {
     timeout = setTimeout(async () => {
       try {
         const release = state.release;
-        const data = await request(url('/api/symbols', { q, limit: 40 }, release));
+        const data = await request(url('/api/symbols', { q, limit: 12, routines: '1' }, release));
         if (now !== serial) return;
         const list = data.items.filter(executable).slice(0, 12);
         rows.replaceChildren(...list.map(item => button(item.artifact + '.' + item.name + ' · ' + item.layer,
@@ -237,63 +297,142 @@ function routinePicker(box) {
   });
 }
 
-async function renderRoutine(current) {
+function renderRoutine(current) {
   const box = el('div', undefined, 'trace routine-view');
   box.append(el('h2', 'PL/SQL execution trace'));
   routinePicker(box);
   const entries = state.routineStack ?? [];
-  const active = entries.at(-1);
+  const active = entries.find(entry => entry.key === state.routineActive) ?? entries.at(-1);
   $('results').replaceChildren(box);
   if (!active) {
     box.append(el('p', 'Find a routine by name or select a procedure or function from the Objects view.'));
     return;
   }
-  const crumbs = el('div', undefined, 'row-actions');
-  entries.forEach((e, i) => crumbs.append(button(e.name + ' · L' + e.line, () => {
-    state.routineStack = entries.slice(0, i + 1);
+  state.routineActive = active.key;
+  const resolution = choose('Call targets', [['effective', 'Effective Cust'], ['source', 'Source layer']], state.traceExecution ?? 'effective');
+  resolution.input.addEventListener('change', () => {
+    state.traceExecution = resolution.input.value;
     renderResults();
-  }, i === entries.length - 1 ? 'primary' : undefined)));
-  box.append(crumbs);
-  const data = await request(url('/api/routine', { id: active.id, line: active.line, select: JSON.stringify(active.selections) }, active.release));
-  if (state.resultRequest !== current) return;
-  const filters = choose('Steps', [['all', 'All effects'], ['call', 'Calls'], ['read', 'Reads'], ['write', 'Writes'],
-    ['dynamic', 'Dynamic SQL'], ['error', 'Errors'], ['return', 'Returns']], state.traceEffect ?? 'all');
+  });
+  box.append(resolution.label);
+  const tabs = el('nav', undefined, 'routine-tabs');
+  tabs.setAttribute('aria-label', 'Open traces');
+  for (const entry of entries) {
+    const tab = el('span', undefined, 'routine-tab');
+    const caption = (entry.artifact ? entry.artifact + '.' : '') + entry.name + (entry.layer ? ' · ' + entry.layer : '') + ' · L' + entry.line;
+    const select = button(caption, () => activateRoutine(entry.key), entry === active ? 'primary' : undefined);
+    select.setAttribute('aria-pressed', String(entry === active));
+    const close = button('×', () => closeRoutine(entry.key), 'link');
+    close.setAttribute('aria-label', 'Close trace ' + caption);
+    tab.append(select, close);
+    tabs.append(tab);
+  }
+  box.append(tabs);
+  if (active.origin) {
+    const origin = el('div', undefined, 'row-actions');
+    origin.append(button('Call site in ' + active.origin.name + ' · L' + active.origin.line,
+      () => showSource(active.origin.id, active.origin.line, active.release), 'link'));
+    if (entries.some(entry => entry.key === active.origin.key)) {
+      origin.append(button('Return to caller trace', () => activateRoutine(active.origin.key), 'link'));
+    }
+    box.append(origin);
+  }
+  const panel = el('section', undefined, 'routine-panel');
+  box.append(panel);
+  return renderRoutinePanel(panel, active, current, active, [active.key]);
+}
+
+function inlineTrace(root, entry, row, target, current, ancestors) {
+  const key = routineKey(target, entry.release);
+  if (ancestors.length > 3 || ancestors.includes(key)) return null;
+  const path = inlinePath(entry, row, target);
+  const details = el('details', undefined, 'routine-inline');
+  const panel = el('section', undefined, 'routine-panel');
+  details.append(el('summary', 'Expand ' + target.name + ' inline · ' + target.layer + ' · L' + target.line), panel);
+  const child = root.inline.get(path);
+  if (child) {
+    details.open = true;
+    renderRoutinePanel(panel, child, current, root, [...ancestors, key]);
+  }
+  details.addEventListener('toggle', () => {
+    if (!details.isConnected || state.resultRequest !== current) return;
+    if (!details.open) {
+      closeInlineRoutine(root, path);
+      panel.replaceChildren();
+    } else if (!panel.childNodes.length) {
+      const opened = openInlineRoutine(root, path, target, entry.release, entry.path);
+      if (opened) renderRoutinePanel(panel, opened, current, root, [...ancestors, key]);
+      else panel.append(el('p', 'Close another inline trace or open this routine in a tab.'));
+    }
+  });
+  return details;
+}
+
+function renderRoutinePanel(panel, entry, current, root, ancestors) {
+  const filters = choose('Steps', routineFilters, entry.effect);
   const top = el('div', undefined, 'pagination');
-  top.append(el('strong', data.routine.label), filters.label);
-  box.append(top);
+  const title = el('strong', entry.name);
+  top.append(title, filters.label);
   const list = el('ol', undefined, 'routine-steps');
+  const status = el('p');
+  status.setAttribute('role', 'status');
+  panel.replaceChildren(top, status, list);
+  let data, requestVersion = 0;
   const draw = () => {
     const select = filters.input.value;
-    list.replaceChildren(...data.rows.filter(row => select === 'all' || row.kind === 'branch' || row.kind === 'loop' ||
+    list.replaceChildren(...(data?.rows ?? []).filter(row => select === 'all' || row.kind === 'branch' || row.kind === 'loop' ||
       row.kind === select || (select === 'dynamic' && row.dynamic)).map(row => {
       const line = el('li', undefined, 'trace-depth-' + Math.min(row.depth, 6) + (!row.reachable ? ' unreachable' : ''));
       const content = el('div', undefined, 'row-actions');
       content.append(el('strong', row.kind), el('span', row.label),
-        button('L' + row.line, () => showSource(active.id, row.line, active.release), 'link'));
+        button('L' + row.line, () => showSource(entry.id, row.line, entry.release), 'link'));
       if (row.dynamic) content.append(el('small', row.textKnown === false ? 'Target depends on execution' : 'Dynamic SQL'));
       if (row.inLoop) content.append(el('small', 'In loop'));
       if (row.branches) {
         const branch = choose('Branch', row.branches.map((b, i) => [String(i), b.label]), String(row.branchIndex));
-        branch.input.addEventListener('change', () => { active.selections[row.id] = Number(branch.input.value); renderResults(); });
+        branch.input.addEventListener('change', () => { entry.selections[row.id] = Number(branch.input.value); refresh(); });
         content.append(branch.label);
       }
+      line.append(content);
       for (const target of row.targets ?? []) {
         const source = target.action === 'source';
-        const caption = (source ? 'Source ' : 'Trace ') + target.name + ' · ' + target.layer + ' · L' + target.line +
+        const caption = (source ? 'Source ' : 'Open trace ') + target.name + ' · ' + target.layer + ' · L' + target.line +
           (target.inferred ? ' · inferred' : '');
         content.append(button(caption, () => {
-          if (source) showSource(target.id, target.line, active.release);
-          else openRoutine(target, active.release, true);
+          if (source) showSource(target.id, target.line, entry.release);
+          else openRoutine(target, entry.release, { key: root.key, id: entry.id, name: entry.name, line: row.line });
         }, 'link'));
+        if (!source) {
+          const child = inlineTrace(root, entry, row, target, current, ancestors);
+          if (child) line.append(child);
+        }
       }
-      line.append(content);
       return line;
     }));
   };
-  filters.input.addEventListener('change', () => { state.traceEffect = filters.input.value; draw(); });
-  draw();
-  box.append(list);
-  if (data.truncated) box.append(el('p', 'This source trace is bounded. Open the declaration for the surrounding code.'));
+  const refresh = async () => {
+    const version = ++requestVersion;
+    const active = () => panel.isConnected && state.resultRequest === current && version === requestVersion;
+    panel.setAttribute('aria-busy', 'true');
+    status.textContent = 'Loading trace…';
+    status.hidden = false;
+    try {
+      const result = await readRoutine(entry);
+      if (!active()) return;
+      data = result;
+      pruneInlineRoutines(root, entry, result.rows);
+      title.textContent = result.routine.label;
+      status.textContent = result.truncated ? 'This trace is bounded. Open the declaration for the surrounding code.' :
+        result.rows.length ? '' : 'No executable effects found in this routine.';
+      status.hidden = !status.textContent;
+      draw();
+    } catch (error) {
+      if (!active()) return;
+      status.replaceChildren(el('span', error.message + ' '), button('Retry trace', refresh, 'link'));
+    } finally { if (active()) panel.removeAttribute('aria-busy'); }
+  };
+  filters.input.addEventListener('change', () => { entry.effect = filters.input.value; draw(); });
+  return refresh();
 }
 
 async function renderReplay(current) {
