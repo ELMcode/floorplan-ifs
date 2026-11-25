@@ -1,0 +1,304 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { dbName, folded, kindOf, parseArtifact } from './parse.mjs';
+
+const IGNORED = new Set(['.git', '.svn', '.hg', '.idea', '.vscode', 'node_modules']);
+const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
+const codeKey = (value) => value.toUpperCase();
+const primary = { plsql: ['entity', 'utility', 'enumeration'], plsvc: ['projection', 'fragment'],
+  views: ['entity', 'utility'], storage: ['entity', 'utility'], rdf: ['report'], pltst: ['plsql', 'plsvc'] };
+const runtimePackage = /^(?:DBMS_|UTL_|OWA_|APEX_|STANDARD$)/i;
+
+function collect(map, key, value) {
+  let values = map.get(key);
+  if (!values) map.set(key, values = []);
+  values.push(value);
+}
+
+export function contains(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+}
+
+async function checkedRoot(configured) {
+  if (typeof configured !== 'string' || !configured.trim()) throw new Error('Each release needs a Core directory.');
+  const resolved = await fs.realpath(configured);
+  if (!(await fs.stat(resolved)).isDirectory()) throw new Error('An IFS input is not a directory.');
+  return resolved;
+}
+
+async function discover(root, layer, stats, report) {
+  const pending = [''];
+  const result = [];
+  for (let relative; (relative = pending.pop()) !== undefined;) {
+    let entries;
+    try { entries = await fs.readdir(path.join(root, relative), { withFileTypes: true }); }
+    catch (error) {
+      if (!relative) throw error;
+      report(layer, relative, error.code);
+      continue;
+    }
+    for (const entry of entries) {
+      if (IGNORED.has(entry.name.toLowerCase())) continue;
+      const file = relative ? relative + '/' + entry.name : entry.name;
+      if (entry.isSymbolicLink()) { stats.skippedLinks++; continue; }
+      if (entry.isDirectory()) pending.push(file);
+      if (entry.isFile()) {
+        stats.discovered++;
+        const kind = kindOf(file);
+        if (kind) result.push({ path: file, kind, layer });
+      }
+    }
+  }
+  return result.sort((a, b) => a.path.localeCompare(b.path, 'en'));
+}
+
+async function readArtifact(root, record) {
+  const file = path.join(root, record.path);
+  const resolved = await fs.realpath(file);
+  if (!contains(root, resolved)) throw Object.assign(new Error('Outside the source root'), { code: 'OUTSIDE_ROOT' });
+  const handle = await fs.open(resolved, 'r');
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw Object.assign(new Error('Not a regular file'), { code: 'NOT_A_FILE' });
+    if (stats.size > MAX_SOURCE_BYTES) throw Object.assign(new Error('File exceeds size limit'), { code: 'SIZE_LIMIT' });
+    const bytes = Buffer.allocUnsafe(stats.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, null);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== stats.size || (await handle.stat()).mtimeMs !== stats.mtimeMs) {
+      throw Object.assign(new Error('File changed during indexing'), { code: 'SOURCE_CHANGED' });
+    }
+    return bytes.subarray(0, offset);
+  } finally { await handle.close(); }
+}
+
+function wire(files) {
+  const named = new Map();
+  const packages = new Map();
+  const relations = new Map();
+  const generatedModels = new Map();
+  const componentMap = new Map();
+  const out = files.map(() => []);
+  const incoming = files.map(() => []);
+  const issues = files.map(() => []);
+  const links = (source, target, ref) => {
+    if (source.id === target && ref.kind !== 'include') return;
+    const edge = { source: source.id, target, ...ref };
+    out[source.id].push(edge);
+    incoming[target].push(edge);
+  };
+  const knownSymbols = files.map(file => {
+    const map = new Map();
+    for (const member of file.members) collect(map, folded(member.name), member);
+    return map;
+  });
+  for (const f of files) {
+    collect(named, f.kind + ':' + codeKey(f.name), f.id);
+    collect(componentMap, f.component, f.id);
+    if (['entity', 'utility', 'projection'].includes(f.kind)) collect(generatedModels, folded(f.name), f.id);
+    if (f.kind === 'plsql' || f.kind === 'plsvc' || f.kind === 'api' || f.kind === 'apy') {
+      for (const name of new Set([...f.packages, dbName(f.name) + (f.kind === 'plsvc' ? '_SVC' : '_API')])) {
+        collect(packages, codeKey(name), f.id);
+        collect(packages, folded(name) + ':folded', f.id);
+      }
+    }
+    for (const name of new Set([...f.relations, ...f.members.filter(m => m.kind === 'relation').map(m => m.name)])) collect(relations, codeKey(name), f.id);
+  }
+  const visible = (source, id) => source.layer === 'Cust' || files[id].layer === 'Core';
+  function resolve(source, ids, component, onlyCore = false) {
+    let candidates = ids.filter(id => visible(source, id) && (!onlyCore || files[id].layer === 'Core'));
+    if (component) candidates = candidates.filter(id => files[id].component === component);
+    else if (candidates.some(id => files[id].component === source.component)) candidates = candidates.filter(id => files[id].component === source.component);
+    if (source.layer === 'Cust' && !onlyCore) {
+      const customUnits = new Set(candidates.filter(id => files[id].layer === 'Cust').map(id => unitKey(files[id])));
+      candidates = candidates.filter(id => files[id].layer === 'Cust' || !customUnits.has(unitKey(files[id])));
+    }
+    return candidates;
+  }
+  const byName = (kind, name) => named.get(kind + ':' + codeKey(name)) ?? [];
+  function diagnostic(file, code, ref, candidates = []) {
+    issues[file.id].push({ code, kind: ref.kind, name: ref.name, line: ref.line, ...(candidates.length ? { candidates } : {}) });
+  }
+  function connect(file, ref, matches, missing = true) {
+    if (matches.length === 1) links(file, matches[0], ref);
+    else if (matches.length > 1) diagnostic(file, 'AMBIGUOUS', ref, matches.slice(0, 20));
+    else if (missing) diagnostic(file, 'UNRESOLVED', ref);
+    return matches;
+  }
+
+  // Establish layer, implementation and include edges before resolving names scoped to consumers.
+  for (const file of files) {
+    if (file.declaredLayer && !['BASE', 'EXT', codeKey(file.layer)].includes(codeKey(file.declaredLayer))) {
+      diagnostic(file, 'LAYER_MISMATCH', { kind: 'layer', name: file.declaredLayer, line: file.line });
+    }
+    if (file.layer === 'Cust') {
+      connect(file, { kind: 'layers', name: file.name, line: file.line }, resolve(file, byName(file.kind, file.name), file.component, true), false);
+    }
+    const owners = (primary[file.kind] ?? []).flatMap(kind => byName(kind, file.name));
+    const scopedOwners = resolve(file, owners, file.component);
+    if (scopedOwners.length === 1 && visible(files[scopedOwners[0]], file.id)) {
+      links(files[scopedOwners[0]], file.id, { kind: 'implementation', name: file.name, line: files[scopedOwners[0]].line });
+    }
+    for (const ref of file.refs) {
+      if (ref.kind === 'include') connect(file, ref, resolve(file, byName('fragment', ref.name), ref.qualifier));
+      if (ref.kind === 'projection') connect(file, ref, resolve(file, byName('projection', ref.name)));
+      if (ref.kind === 'component') connect(file, ref, resolve(file, byName('component', ref.name), codeKey(ref.name)), !componentMap.has(codeKey(ref.name)));
+    }
+    if (file.kind === 'client' && !file.refs.some(r => r.kind === 'projection')) {
+      const target = resolve(file, byName('projection', file.name));
+      if (target.length) connect(file, { kind: 'projection', name: file.name, line: file.line, implicit: true }, target);
+    }
+  }
+
+  const scopes = new Map();
+  function scope(file) {
+    if (scopes.has(file.id)) return scopes.get(file.id);
+    const visited = new Set([file.id]);
+    const queue = [file.id];
+    for (let i = 0; i < queue.length; i++) {
+      for (const edge of out[queue[i]]) {
+        if (['include', 'projection', 'layers'].includes(edge.kind) && !visited.has(edge.target)) {
+          visited.add(edge.target);
+          queue.push(edge.target);
+        }
+      }
+    }
+    scopes.set(file.id, queue);
+    return queue;
+  }
+
+  for (const file of files) {
+    for (const ref of file.refs) {
+      if (ref.kind === 'binding' || ref.kind === 'action' || ref.kind === 'entity') {
+        const allowed = ref.kind === 'action' ? ['action', 'function'] : ref.kind === 'binding' ?
+          ['entityset', 'singleton', 'entity', 'query', 'virtual', 'structure'] : ['entity', 'query', 'virtual', 'structure'];
+        const local = scope(file).filter(id => knownSymbols[id].get(folded(ref.name))?.some(m => allowed.includes(m.kind)));
+        const candidates = resolve(file, local);
+        if (candidates.includes(file.id) && ref.kind !== 'entity') continue;
+        if (ref.kind === 'entity') {
+          const entities = resolve(file, byName('entity', ref.name));
+          if (entities.length || !local.length) connect(file, ref, entities, !local.length);
+          else if (!local.includes(file.id)) connect(file, ref, candidates);
+        } else connect(file, ref, candidates, ref.kind === 'binding' && file.kind === 'client');
+      }
+      if (ref.kind === 'enumeration') connect(file, ref, resolve(file, byName('enumeration', ref.name)));
+      if (ref.kind === 'read' || ref.kind === 'write') {
+        const all = relations.get(codeKey(ref.name)) ?? [];
+        const declared = all.filter(id => files[id].kind !== 'entity' && visible(file, id));
+        connect(file, ref, resolve(file, declared.length ? declared : all), /_TAB$/i.test(ref.name));
+      }
+      if (ref.kind === 'call') {
+        const [pkg, method] = ref.name.split('.');
+        const exact = packages.get(codeKey(pkg)) ?? packages.get(folded(pkg) + ':folded') ?? [];
+        const candidates = exact.filter(id => visible(file, id));
+        const implementations = candidates.filter(id => knownSymbols[id].has(folded(method)));
+        const authored = implementations.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
+        const packageSources = candidates.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
+        if (authored.length || implementations.length || candidates.length) {
+          const matching = authored.length ? authored : implementations.length ? implementations : packageSources.length ? packageSources : candidates;
+          connect(file, { ...ref, ...(!implementations.length ? { inferred: true } : {}) }, resolve(file, matching));
+        } else {
+          const base = folded(pkg.replace(/_(API|SVC|RPI)$/i, ''));
+          const generated = generatedModels.get(base) ?? [];
+          if (generated.length) connect(file, { ...ref, inferred: true }, resolve(file, generated));
+          else if (!runtimePackage.test(pkg)) diagnostic(file, 'UNRESOLVED', ref);
+        }
+      }
+    }
+    if (file.kind === 'projection' || file.kind === 'fragment') {
+      const implementations = out[file.id].filter(e => e.kind === 'implementation' && files[e.target].kind === 'plsvc');
+      for (const member of file.members.filter(m => m.kind === 'action' || m.kind === 'function')) {
+        for (const e of implementations) {
+          if (knownSymbols[e.target].has(folded(member.name + '___'))) {
+            links(file, e.target, { kind: 'action-implementation', line: member.line, name: member.name });
+          }
+        }
+      }
+    }
+    delete file.refs;
+    delete file.packages;
+    delete file.relations;
+  }
+  detectFragmentCycles(files, out, issues);
+  return { out, incoming, issues, components: componentMap };
+
+  function unitKey(file) {
+    return file.component + ':' + file.kind + ':' + codeKey(file.name);
+  }
+}
+
+function detectFragmentCycles(files, out, issues) {
+  const state = new Uint8Array(files.length);
+  for (const file of files) {
+    if (file.kind !== 'fragment' || state[file.id]) continue;
+    const stack = [{ id: file.id, index: 0 }];
+    state[file.id] = 1;
+    while (stack.length) {
+      const current = stack.at(-1);
+      const edge = out[current.id][current.index++];
+      if (!edge) { state[current.id] = 2; stack.pop(); continue; }
+      if (edge.kind !== 'include') continue;
+      if (state[edge.target] === 1) {
+        issues[current.id].push({ code: 'INCLUDE_CYCLE', kind: edge.kind, name: edge.name, line: edge.line,
+          candidates: stack.slice(stack.findIndex(item => item.id === edge.target), stack.length).map(item => item.id) });
+      } else if (state[edge.target] === 0) {
+        state[edge.target] = 1;
+        stack.push({ id: edge.target, index: 0 });
+      }
+    }
+  }
+}
+
+export async function indexRelease({ label, core, cust }, progress = () => {}) {
+  const start = performance.now();
+  if (typeof label !== 'string' || !label.trim()) throw new Error('Enter a release label.');
+  const roots = { Core: await checkedRoot(core), ...(cust ? { Cust: await checkedRoot(cust) } : {}) };
+  if (roots.Cust && (contains(roots.Core, roots.Cust) || contains(roots.Cust, roots.Core))) {
+    throw new Error('Core and Cust directories overlap.');
+  }
+  const stats = { discovered: 0, skippedLinks: 0, skippedFiles: 0, warnings: [], bytes: 0 };
+  const report = (layer, file, code) => {
+    stats.skippedFiles++;
+    if (stats.warnings.length < 100) stats.warnings.push({ layer, path: file, code: code ?? 'READ_ERROR' });
+  };
+  const records = [];
+  for (const [layer, root] of Object.entries(roots)) records.push(...await discover(root, layer, stats, report));
+  const found = performance.now();
+  progress({ label, phase: 'parse', indexed: 0, total: records.length });
+  const parsed = new Array(records.length);
+  for (let offset = 0; offset < records.length; offset += 32) {
+    await Promise.all(records.slice(offset, offset + 32).map(async (record, i) => {
+      const bytes = await readArtifact(roots[record.layer], record).catch(error => {
+        report(record.layer, record.path, error.code);
+        return null;
+      });
+      if (bytes) parsed[offset + i] = parseArtifact(record.path, record.kind, record.layer, bytes);
+    }));
+    if (offset % 1024 === 0) progress({ label, phase: 'parse', indexed: offset, total: records.length });
+  }
+  const files = parsed.filter(Boolean);
+  for (const [id, file] of files.entries()) file.id = id;
+  const read = performance.now();
+  progress({ label, phase: 'resolve', indexed: files.length, total: records.length });
+  const edges = wire(files);
+  const end = performance.now();
+  stats.files = files.length;
+  stats.members = files.reduce((count, f) => count + f.members.length, 0);
+  stats.bytes = files.reduce((count, f) => count + f.bytes, 0);
+  stats.edges = edges.out.reduce((count, e) => count + e.length, 0);
+  stats.issues = edges.issues.reduce((count, e) => count + e.length, 0);
+  stats.components = edges.components.size;
+  stats.ms = { discover: Math.round(found - start), parse: Math.round(read - found), resolve: Math.round(end - read), total: Math.round(end - start) };
+  return { label, roots, files, ...edges, stats };
+}
+
+export function readSource(index, id) {
+  const file = index.files[id];
+  if (!file) return null;
+  return readArtifact(index.roots[file.layer], file);
+}
