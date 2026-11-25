@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
-import { loadReleases } from './lib/config.mjs';
+import { releasesFromOptions } from './lib/config.mjs';
 import { createWorkbench } from './lib/server.mjs';
 import { promptReleases } from './lib/setup.mjs';
 
@@ -27,11 +27,6 @@ async function main() {
   if (!values.core && !values.cust && !values.config && !values.setup) throw new Error('Provide --core, --cust, --config or --setup. Use --help for examples.');
   if (values.setup && ['core', 'cust', 'config', 'label', 'previous-core', 'previous-cust', 'previous-label']
     .some(option => values[option] !== undefined)) throw new Error('Use --setup separately from the other source options.');
-  if (values.config && (values.core || values.cust || values.label || values['previous-core'] || values['previous-cust'] || values['previous-label'])) {
-    throw new Error('Use --config or individual release flags.');
-  }
-  if ((values['previous-cust'] || values['previous-label']) && !values['previous-core']) throw new Error('Provide --previous-core first.');
-  if (values['previous-core'] && !values.core) throw new Error('Provide --core when comparing with --previous-core.');
   const port = Number(values.port ?? 0);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Enter a port from 0 to 65535.');
   const localAiPort = Number(values['local-ai-port'] ?? 0);
@@ -39,10 +34,7 @@ async function main() {
     throw new Error('Enter a valid inference port different from the workbench port.');
   }
   if (values['local-ai-model'] !== undefined && !localAiPort) throw new Error('--local-ai-model requires --local-ai-port.');
-  const releases = values.setup ? await interactiveSetup() : values.config ? await loadReleases(values.config) :
-    [{ label: values.label ?? 'Current', core: values.core, cust: values.cust }];
-  if (values['previous-core']) releases.unshift({ label: values['previous-label'] ?? 'Previous',
-    core: values['previous-core'], cust: values['previous-cust'] ?? values.cust });
+  const releases = values.setup ? await interactiveSetup() : await releasesFromOptions(values);
   const app = createWorkbench(releases, {
     cacheDir: values['cache-dir'],
     ...(localAiPort ? { localAi: { port: localAiPort, model: values['local-ai-model'] ?? 'ifs-local' } } : {}),

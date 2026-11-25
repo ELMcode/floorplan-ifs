@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { compareReleases } from './lib/queries.mjs';
 import { inspectPatchAnchors } from './lib/patch-impact.mjs';
-import { loadReleases } from './lib/config.mjs';
+import { releasesFromOptions } from './lib/config.mjs';
 import { indexRelease, prepareCache } from './lib/index.mjs';
 import { buildDependencyGraph } from './lib/graph-export.mjs';
 import { dependencyFinding, dependencyFindings, graphSummary, inspectDependencyNode, loadDependencyGraph,
@@ -30,16 +30,8 @@ const options = Object.fromEntries(names.map(name => [name, { type: 'string' }])
 for (const name of ['open', 'help', 'upgrade']) options[name] = { type: 'boolean' };
 
 async function exportGraph(values) {
-  if (!values.out || (!values.config && !values.core && !values.cust)) throw new Error('Choose a configured release, a Core or Cust root, and an output path.');
-  if (values.config && ['core', 'cust', 'previous-core', 'previous-cust', 'label', 'previous-label'].some(option => values[option])) {
-    throw new Error('Use the release configuration or the individual root flags.');
-  }
-  if (!values['previous-core'] && (values['previous-cust'] || values['previous-label'])) throw new Error('Choose the previous Core directory.');
-  const releases = values.config ? await loadReleases(values.config) : [
-    ...(values['previous-core'] ? [{ label: values['previous-label'] ?? 'Previous', core: values['previous-core'],
-      cust: values['previous-cust'] }] : []),
-    { label: values.label ?? 'Current', core: values.core, cust: values.cust },
-  ];
+  if (!values.out) throw new Error('Choose a new graph file with --out.');
+  const releases = await releasesFromOptions(values);
   const current = values.release === undefined ? releases.length - 1 : Number(values.release);
   if (!Number.isInteger(current) || !releases[current]) throw new Error('Choose a valid zero-based release index.');
   const roots = await Promise.all(releases.flatMap(release => [release.core, release.cust].filter(Boolean)).map(root => realpath(root)));

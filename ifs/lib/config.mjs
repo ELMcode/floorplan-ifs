@@ -31,3 +31,22 @@ export async function loadReleases(filename) {
   }
   return releases;
 }
+
+export async function releasesFromOptions(values) {
+  const individual = ['core', 'cust', 'label', 'previous-core', 'previous-cust', 'previous-label'];
+  if (values.config) {
+    if (individual.some(option => values[option] !== undefined)) throw new Error('Use --config or individual release options.');
+    const config = await loadReleases(values.config);
+    if (new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique.');
+    return config;
+  }
+  if (!values.core && !values.cust) throw new Error('Provide an IFS source with --config, --core or --cust.');
+  if (!values['previous-core'] && (values['previous-cust'] || values['previous-label'])) throw new Error('Provide --previous-core first.');
+  if (values['previous-core'] && !values.core) throw new Error('Provide --core when comparing with --previous-core.');
+  const config = [{ label: values.label ?? 'Current', core: values.core, cust: values.cust }];
+  if (values['previous-core']) config.unshift({ label: values['previous-label'] ?? 'Previous', core: values['previous-core'],
+    cust: values['previous-cust'] ?? values.cust });
+  if (new Set(config.map(entry => entry.label.trim())).size !== config.length ||
+      config.some(entry => !entry.label.trim())) throw new Error('Release labels must be unique and non-empty.');
+  return config;
+}
