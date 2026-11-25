@@ -2286,7 +2286,8 @@ async function submitAsk() {
   const progress = (t) => { lines.push(t); showProgress(shown, lines.slice(-6)); };
   showProgress(shown, lines);
   try {
-    const raw = askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
+    const raw = askState.provider ? await askState.provider({ question: shown, context: ctxIds, progress, signal: askState.ctl.signal }) :
+      askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
     showAnswer(raw, shown);
   } catch (e) {
     if (e?.name === 'AbortError') showFailure(shown, 'cancelled');
@@ -2472,6 +2473,11 @@ window.Floorplan = Object.freeze({
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // asking
   addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine,
+  setAskProvider(label, provider) {
+    if (EXPORTED || typeof provider !== 'function') return;
+    askState.provider = provider;
+    setEngine('local', label);
+  },
   // a blueprint's Change mode: whether it's available here, and putting a request in the Ask bar to finish and send
   canChange: () => canChange(),
   draftChange(text) {

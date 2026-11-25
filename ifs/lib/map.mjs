@@ -1,5 +1,6 @@
 import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
+import { objectImpact } from './symbols.mjs';
 
 const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
   layers: 'config', read: 'data', write: 'data' };
@@ -30,9 +31,25 @@ function node(id, label, kind, summary, files, loc = 0) {
 
 export function renderIfsMap(index, release, generation, options) {
   const items = {};
+  const filesByNode = {};
   const home = '/?release=' + release;
   let nodes, links, summary, flows = [], loc = 0, fileCount = 0;
-  if (options.id !== undefined) {
+  if (options.ref !== undefined) {
+    const graph = objectImpact(index, options.ref, options);
+    if (!graph) return null;
+    const ids = new Map(graph.nodes.map((record, id) => [record.ref, 'n:object-' + id]));
+    nodes = graph.nodes.map((record, id) => {
+      const ref = ids.get(record.ref);
+      items[ref] = home + '&view=objects&object=' + encodeURIComponent(record.ref) + '&generation=' + generation;
+      filesByNode[ref] = record.id;
+      return node('object-' + id, record.name, front.has(record.artifactKind) ? 'ui' : database.has(record.artifactKind) ? 'data' : 'api',
+        record.kind + ' · ' + record.component + ' · ' + record.layer + ' · L' + record.line, 1);
+    });
+    links = toLink(graph.links.map(e => ({ ...e, source: e.from, target: e.to })), id => ids.get(id));
+    summary = graph.nodes[0].name + ' · objects · ' + index.label + ' · depth ' + graph.depth +
+      (graph.truncated ? ' · bounded view' : '');
+    fileCount = new Set(graph.nodes.map(n => n.id)).size;
+  } else if (options.id !== undefined) {
     const origin = index.files[options.id];
     if (!origin) return null;
     const trace = options.target === undefined ? null : shortestPath(index, options.id, options.target);
@@ -43,6 +60,7 @@ export function renderIfsMap(index, release, generation, options) {
     nodes = graph.nodes.map(file => {
       loc += file.lines;
       items[identify(file.id)] = home + '&id=' + file.id + '&generation=' + generation;
+      filesByNode[identify(file.id)] = file.id;
       const kind = front.has(file.kind) ? 'frontend' : database.has(file.kind) ? 'database' : 'backend';
       return node('artifact-' + file.id, file.name + '.' + file.kind, kind,
         file.component + ' · ' + file.layer + (file.id === origin.id ? ' · focus' : ' · ' + file.distance + ' hops'), 1, file.lines);
@@ -91,13 +109,15 @@ export function renderIfsMap(index, release, generation, options) {
     links = toLink(crossLinks(), identify).sort((a, b) => b.w - a.w).slice(0, 115);
     summary = index.label + ' · ' + nodes.length + ' of ' + available.length + ' components · strongest ' + links.length + ' connections';
   }
+  const offline = options.export === '1';
   const graph = {
     schema: 'floorplan/graph@1',
     meta: { rootName: 'IFS Cloud', root: null, audience: 'developer', agent: 'none', repos: [],
-      counts: { files: fileCount, loc, unassigned: 0 } },
+      counts: { files: fileCount, loc, unassigned: 0 }, ...(offline ? { exported: { at: new Date().toISOString() } } : {}) },
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
-    ifs: { home, items }
+    ...(offline ? {} : { ifs: { home, items, filesByNode, release, generation, localAi: options.localAi } })
   };
-  return renderMap(graph, { extensions: ['ui/05-theme.js', extension] });
+  return renderMap(graph, { policy: offline ? 'export' : 'local',
+    extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [extension])] });
 }

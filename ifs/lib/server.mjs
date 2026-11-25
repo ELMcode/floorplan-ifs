@@ -2,17 +2,26 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { indexRelease, prepareCache, readSource } from './index.mjs';
+import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
 import { sourceDiff } from './diff.mjs';
 import { askArtifact } from './ask.mjs';
+import { listReplay, migrationReplay } from './migration.mjs';
+import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
+import { projectTrace, traceRoutine } from './trace.mjs';
+import { dbName, folded } from './parse.mjs';
+import { inspectPatchAnchors } from './patch-impact.mjs';
+import { snapshotStore } from './snapshot.mjs';
+import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
+import { reviewKey, reviewStore } from './review.mjs';
 
 const assets = new Map([
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
+  ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
 ]);
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const integer = value => /^\d+$/.test(value ?? '') && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
@@ -46,6 +55,12 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let failure = null;
   let running;
   let asking = false;
+  let replay, replayRun, replayProgress, replayError;
+  const supportsReplay = config.length === 2 && Boolean(config[0].cust && config[1].cust);
+  let destination;
+  let initialized = false, snapshot;
+  const plans = new Map();
+  let reviews;
 
   async function indexedSource(index, id) {
     const file = index.files[id];
@@ -61,21 +76,53 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     // A fresh scan can be as large as the previous generation. Release it before rebuilding.
     indexes = [];
     comparison = undefined;
+    replay = undefined;
+    replayError = undefined;
     generation++;
     progress = { phase: 'discover', label: config[0].label };
     running = (async () => {
       const next = [];
-      const destination = cacheDir ? await prepareCache(cacheDir, config) : undefined;
-      for (const release of config) {
+      destination = cacheDir ? await prepareCache(cacheDir, config) : undefined;
+      reviews ??= await reviewStore(destination);
+      const store = destination ? await snapshotStore(destination, config) : null;
+      let saved = !initialized && store ? await store.read() : null;
+      initialized = true;
+      let checks;
+      if (saved) {
+        indexes = saved;
+        if (saved.length === 2) comparison = compareReleases(...saved);
+        snapshot = 'checking';
+        progress = null;
+        checks = await Promise.all(saved.map(index => checkIndexedInputs(index).catch(() => ({ fresh: false }))));
+        if (checks.every(result => result.fresh)) {
+          snapshot = 'current';
+          if (comparison) comparison.risks.push(...await inspectPatchAnchors(...saved));
+          return;
+        }
+        snapshot = 'refreshing';
+      } else snapshot = undefined;
+      for (const [i, release] of config.entries()) {
+        if (checks?.[i].fresh) { next.push(saved[i]); continue; }
         progress = { phase: 'discover', label: release.label };
         onProgress(progress);
         next.push(await indexRelease({ ...release, cacheDir: destination }, value => { progress = value; onProgress(value); }));
       }
+      let updated;
       if (next.length === 2) {
         progress = { phase: 'compare' };
-        comparison = compareReleases(next[0], next[1]);
+        updated = compareReleases(next[0], next[1]);
+        updated.risks.push(...await inspectPatchAnchors(next[0], next[1]));
       }
+      if (saved) generation++;
       indexes = next;
+      comparison = updated;
+      if (store) {
+        saved = null;
+        snapshot = 'writing';
+        progress = null;
+        try { await store.save(next); snapshot = 'current'; }
+        catch { snapshot = 'write-failed'; }
+      }
     })().catch(error => {
       failure = serviceError(error);
       onProgress({ phase: 'error', code: failure });
@@ -84,6 +131,18 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       running = null;
     });
     return running;
+  }
+
+  function startReplay() {
+    if (replayRun) return;
+    const [before, after] = indexes;
+    replayError = undefined;
+    replayProgress = { phase: 'discover' };
+    replayRun = migrationReplay(config, before, after, { cacheDir: destination,
+      onProgress(value) { replayProgress = value; } })
+      .then(result => { replay = result; })
+      .catch(error => { replayError = serviceError(error); })
+      .finally(() => { replayRun = undefined; replayProgress = undefined; });
   }
 
   async function dispatch(req, res) {
@@ -96,13 +155,42 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/blueprint') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid blueprint token.' });
+      const length = integer(req.headers['content-length']);
+      if (!length || length > 96 * 1024) return json(res, 413, { error: 'The blueprint exceeds the local limit.' });
+      try {
+        const chunks = [];
+        for await (const part of req) chunks.push(part);
+        const plan = reviewBlueprint(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const id = randomBytes(12).toString('base64url');
+        if (plans.size >= 12) plans.delete(plans.keys().next().value);
+        plans.set(id, plan);
+        return json(res, 201, { issues: plan.issues, url: '/blueprint?plan=' + id });
+      } catch (error) { return json(res, 400, { error: error instanceof SyntaxError ? 'The blueprint data is invalid.' : error.message }); }
+    }
     if (req.method === 'POST' && route === '/api/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid reindex token.' });
+      if (replayRun) return json(res, 409, { error: 'Wait for the current upgrade replay to finish before reindexing.' });
       refresh();
       return json(res, 202, { accepted: true });
     }
+    if (req.method === 'POST' && route === '/api/replay') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid replay token.' });
+      if (!comparison || !supportsReplay || running) return json(res, 409, { error: 'Index both Core and Cust releases first.' });
+      startReplay();
+      return json(res, 202, { accepted: true });
+    }
     const ask = req.method === 'POST' && route === '/api/ask';
-    if (req.method !== 'GET' && !ask) return json(res, 405, { error: 'Method is unavailable.' });
+    const editReview = req.method === 'POST' && route === '/api/review';
+    if (req.method !== 'GET' && !ask && !editReview) return json(res, 405, { error: 'Method is unavailable.' });
+    if (route === '/blueprint') {
+      const plan = plans.get(url.searchParams.get('plan'));
+      if (!plan) return json(res, 404, { error: 'This blueprint is no longer available.' });
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+      if (url.searchParams.get('export') === '1') res.setHeader('Content-Disposition', 'attachment; filename="ifs-blueprint.html"');
+      return send(res, 200, 'text/html; charset=utf-8', renderBlueprint(plan));
+    }
     if (route === '/favicon.ico') return send(res, 204, 'image/png', '');
     if (assets.has(route)) {
       const [name, type] = assets.get(route);
@@ -111,6 +199,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
+        snapshot, persistentReview: Boolean(reviews?.persistent),
+        replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
         releases: indexes.map(index => ({ label: index.label, stats: index.stats,
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
@@ -128,6 +218,25 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (editReview && indexed()) {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid review token.' });
+      const length = integer(req.headers['content-length']);
+      if (!length || length > 12000) return json(res, 413, { error: 'The review note is too large.' });
+      try {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+        if (body.note !== null && (typeof body.note !== 'string' || body.note.length > 2000)) {
+          return json(res, 400, { error: 'Enter a review note of up to 2,000 characters.' });
+        }
+        const issue = body.finding === undefined ? undefined : index.issues[id].find(item =>
+          item.code === body.finding?.code && item.name === body.finding?.name && item.line === body.finding?.line);
+        if (body.finding !== undefined && !issue) return json(res, 404, { error: 'The finding is no longer in this index.' });
+        if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen this artifact.' });
+        await reviews.set(reviewKey(index, index.files[id], issue), body.note);
+        return json(res, 200, { saved: true });
+      } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
+    }
     if (ask && localAi && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
       if (asking) return json(res, 429, { error: 'The local model is answering another question.' });
@@ -151,7 +260,12 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (route === '/api/components') payload = componentSummary(index);
     if (route === '/api/search') payload = searchArtifacts(index, options);
-    if (route === '/api/issues') payload = listIssues(index, options);
+    if (route === '/api/symbols') payload = searchSymbols(index, options);
+    if (route === '/api/object' && integer(options.generation) === generation) payload = inspectObject(index, options.ref, options);
+    if (route === '/api/object-impact' && integer(options.generation) === generation) payload = objectImpact(index, options.ref, options);
+    if (route === '/api/replay' && replay) payload = listReplay(replay, options);
+    if (route === '/api/snapshot-status') payload = await checkIndexedInputs(index).catch(() => ({ fresh: false, inaccessible: 1 }));
+    if (route === '/api/issues') payload = listIssues(index, options, reviews?.size ? (file, issue) => reviews.get(reviewKey(index, file, issue)) : undefined);
     if (route === '/api/changes' && comparison) payload = listChanges(comparison, options);
     if (route === '/api/diff' && comparison && integer(options.generation) === generation) {
       const before = integer(options.before), after = integer(options.after);
@@ -166,11 +280,46 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         before: before === undefined ? null : oldIndex.files[before].path,
         after: after === undefined ? null : newIndex.files[after].path });
     }
-    if (route === '/api/artifact' && indexed()) payload = describeArtifact(index, id, options);
+    if (route === '/api/artifact' && indexed()) {
+      payload = describeArtifact(index, id, options);
+      payload.reviewNote = reviews?.get(reviewKey(index, index.files[id]));
+      payload.issues.items = payload.issues.items.map(issue => {
+        const note = reviews?.get(reviewKey(index, index.files[id], issue));
+        return note === undefined ? issue : { ...issue, dismissed: true, reviewNote: note };
+      });
+    }
     if (route === '/api/impact' && indexed()) payload = impact(index, id, options);
     if (route === '/api/trace' && indexed() && target !== undefined) {
       const trace = shortestPath(index, id, target);
       payload = trace ? { ...trace, names: trace.nodes.map(node => index.files[node].name) } : { found: false };
+    }
+    if (route === '/api/routine' && indexed()) {
+      const file = index.files[id];
+      const source = await indexedSource(index, id);
+      if (source === null || integer(options.generation) !== generation) return json(res, 409, { error: 'The indexed source changed.' });
+      const packageName = file.packages?.[0] ?? dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API');
+      const trace = traceRoutine(source, integer(options.line), { packageName, methodName: options.method, maxSteps: 700 });
+      if (trace) {
+        let selections = {};
+        try { selections = JSON.parse(options.select || '{}') ?? {}; } catch { /* The default scenario is still usable. */ }
+        const rows = projectTrace(trace.steps, selections);
+        for (const row of rows) {
+          if (row.kind !== 'call') continue;
+          const candidate = row.method?.toUpperCase();
+          const edges = index.out[id].filter(e => e.kind === (row.base ? 'overrides' : row.local ? 'local-call' : 'call') &&
+            (row.base || e.name.split('.').at(-1).toUpperCase() === candidate));
+          const exact = edges.filter(e => e.line === row.line);
+          const matches = exact.length ? exact : edges.filter(e => !row.package || e.kind !== 'call' || folded(e.name.split('.')[0]) === folded(row.package));
+          const targets = new Map();
+          for (const e of matches) {
+            const target = index.files[e.target];
+            const members = target.members.filter(m => ['procedure', 'function'].includes(m.kind) && m.name.toUpperCase() === candidate && !m.declaration);
+            for (const member of members) targets.set(target.id + ':' + member.line, { id: target.id, line: member.line, name: member.name, layer: target.layer });
+          }
+          row.targets = [...targets.values()].slice(0, 12);
+        }
+        payload = { routine: trace.routine, rows, truncated: trace.truncated };
+      }
     }
     if (route === '/api/source' && indexed()) {
       const source = await indexedSource(index, id);
@@ -185,10 +334,12 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         lines: lines.slice(start, line + 12).map(value => value.length > 1600 ? value.slice(0, 1600) + '…' : value),
         editor: fileUrl(path.join(index.roots[file.layer], file.path)) + ':' + line });
     }
-    if (route === '/map' && (options.id === undefined || indexed())) {
-      const html = renderIfsMap(index, release, generation, { ...options, id, target });
+    if (route === '/map' && (options.id === undefined || indexed()) &&
+        (options.ref === undefined || integer(options.generation) === generation)) {
+      const html = renderIfsMap(index, release, generation, { ...options, id, target, localAi: Boolean(localAi) });
       if (html) {
         res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+        if (options.export === '1') res.setHeader('Content-Disposition', 'attachment; filename="ifs-floorplan.html"');
         return send(res, 200, 'text/html; charset=utf-8', html);
       }
     }

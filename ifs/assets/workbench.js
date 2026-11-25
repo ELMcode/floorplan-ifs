@@ -9,9 +9,18 @@ const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: n
 const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved reference', INCLUDE_CYCLE: 'Fragment include cycle',
   LAYER_MISMATCH: 'Layer mismatch', OVERRIDE_BASE_MISSING: 'Previous base member missing',
   OVERRIDE_SIGNATURE_CHANGED: 'Override signature changed', OVERTAKEN_BODY_CHANGED: 'Overtaken body changed',
-  ATTRIBUTE_COLLISION: 'Attribute collision', DEPENDENCY_LOST: 'Dependency lost' };
+  ATTRIBUTE_COLLISION: 'Attribute collision', DEPENDENCY_LOST: 'Dependency lost',
+  CUST_INCLUDE_CYCLE: 'Cycle introduced by Cust', DUPLICATE_DEFINITION: 'Duplicate definition',
+  MISSING_OVERRIDE: 'Override annotation missing', OVERRIDE_NO_BASE: 'No visible base declaration',
+  CONNECTION_MISSING: 'Component connection missing', DYNAMIC_NOT_GUARDED: 'Optional component needs a guard',
+  COLUMN_AMBIGUOUS: 'Unqualified Oracle column became ambiguous', DATATYPE_MISMATCH: 'Derived datatype mismatch',
+  CORE_DECLARATION_CHANGED: 'Core declaration changed', ENTITY_MODEL_CHANGED: 'Core attributes changed',
+  NEW_DIAGNOSTIC: 'New target finding', SEARCH_ANCHOR_LOST: 'Search anchor lost or ambiguous' };
+const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH', 'CUST_INCLUDE_CYCLE', 'DUPLICATE_DEFINITION',
+  'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS', 'DATATYPE_MISMATCH'];
+const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
-  'action-implementation', 'action', 'call', 'read', 'write', 'layers', 'component', 'client', 'rest-test'];
+  'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
 function el(name, value, className) {
   const node = document.createElement(name);
@@ -111,6 +120,7 @@ async function renderResults() {
       await renderTrace(current);
       return;
     }
+    if (advancedViews.has(state.view)) { await renderAdvanced(current); return; }
     const filters = { q: $('search').value, offset: state.offset, limit: 35, layer: $('layer').value };
     let route, columns, row;
     if (state.view === 'explore') {
@@ -124,12 +134,14 @@ async function renderResults() {
       filters.layer ||= 'all';
       filters.component = $('component').value;
       filters.code = $('status-filter').value;
+      filters.dismissed = $('dismissed').checked ? '1' : undefined;
       columns = ['Finding', 'Artifact', 'Layer', 'Evidence'];
-      row = item => ({ cells: [labels[item.code] ?? item.code, button(item.file, () => selectArtifact(item.id), 'link'),
+      row = item => ({ cells: [(labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : ''), button(item.file, () => selectArtifact(item.id), 'link'),
         statusLayer(item.layer), button(item.name + ' · L' + item.line, () => showSource(item.id, item.line), 'link')] });
     } else {
       route = '/api/changes';
       filters.view = $('compare').value;
+      if (filters.view === 'recent') { filters.view = 'changes'; filters.layer = 'Cust'; }
       filters.status = $('status-filter').value;
       if (filters.view === 'risks') {
         columns = ['Risk', 'Cust artifact', 'Evidence'];
@@ -186,13 +198,15 @@ function setView(view) {
   state.view = view;
   state.offset = 0;
   for (const tab of $('views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
-  $('filters').hidden = view === 'trace';
-  $('component-control').hidden = !['explore', 'issues'].includes(view);
+  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view);
+  $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
+  $('dismissed-control').hidden = view !== 'issues';
   $('compare-control').hidden = view !== 'changes';
   $('search').placeholder = view === 'issues' ? 'Search findings' : view === 'changes' ? 'Search changes' : 'Search artifacts';
-  $('layer').value = view === 'issues' ? 'Cust' : '';
+  $('layer').value = view === 'issues' ? 'touched' : '';
+  $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
   renderResults();
 }
@@ -201,7 +215,7 @@ function updateStatuses() {
   const view = state.view;
   $('status-control').hidden = view !== 'changes' && view !== 'issues';
   const keys = Object.keys(labels);
-  const items = view === 'issues' ? keys.slice(0, 4) : $('compare').value === 'risks' ? keys.slice(4) :
+  const items = view === 'issues' ? issueTypes : $('compare').value === 'risks' ? keys.filter(k => !issueTypes.includes(k)) :
     ['added', 'removed', 'modified', 'moved'];
   $('status-filter').replaceChildren(option('', 'All results'), ...items.map(value => option(value, labels[value] ?? value)));
 }
@@ -266,6 +280,9 @@ async function loadDetail(sectionId) {
     actions.append(button('Source', () => showSource(id, file.line, release)),
       button('Start path here', () => { setTrace('from', file, release); }),
       button('End path here', () => { setTrace('to', file, release); }));
+    if (['client', 'projection', 'fragment', 'entity', 'plsql', 'plsvc', 'views', 'storage', 'ddlsource'].includes(file.kind)) {
+      actions.append(button('Add to blueprint', () => addBlueprintStep(file)));
+    }
     const graphControls = el('section', undefined, 'controls');
     const dir = choose('Direction', [['both', 'Both'], ['outgoing', 'Dependencies'], ['incoming', 'Dependents']], 'both');
     const depth = choose('Depth', ['1','2','3','4','5'].map(x => [x, x]), '2');
@@ -279,17 +296,39 @@ async function loadDetail(sectionId) {
       () => selectArtifact(e.file.id, release), 'link'),
       e.kind + ' · ' + e.name + ' · ' + e.file.layer + (e.inferred ? ' · inferred' : ''),
       button('L' + e.line, () => showSource(incoming ? e.source : id, e.line, release), 'link'));
-    const member = m => detailRow(el('span', m.name), m.kind + (m.annotation ? ' · @' + m.annotation : '') +
+    const member = m => detailRow(button(m.name, () => selectObject({ id, ref: id + '/' + [m.line,m.kind,m.name.toUpperCase()].join(':'),
+      name: m.name, line: m.line, kind: m.kind }, release), 'link'), m.kind + (m.annotation ? ' · @' + m.annotation : '') +
       (m.signature ? ' · ' + m.signature : ''), button('L' + m.line, () => showSource(id, m.line, release), 'link'));
     const issue = i => {
       const title = el('div', labels[i.code] ?? i.code);
       for (const candidate of i.candidates ?? []) {
         title.append(el('br'), button('Inspect candidate #' + candidate, () => selectArtifact(candidate, release), 'link'));
       }
+      if (i.severity || i.reason || i.message) title.append(el('small', [i.severity, i.reason ?? i.message].filter(Boolean).join(' · ')));
+      if (i.fix) title.append(el('small', i.fix));
+      for (const e of i.evidence ?? []) {
+        title.append(button(e.message ?? e.name ?? 'Related evidence', () => showSource(e.id ?? id, e.line, release), 'link'));
+      }
+      const toggle = button(i.dismissed ? 'Restore finding' : 'Dismiss finding', async () => {
+        toggle.disabled = true;
+        try {
+          await saveReview(id, release, i.dismissed ? null : '', { code: i.code, name: i.name, line: i.line });
+          loadDetail('issueOffset');
+          if (state.view === 'issues') renderResults();
+        } catch (error) { title.append(el('small', error.message)); toggle.disabled = false; }
+      }, 'link');
+      title.append(el('br'), toggle);
       return detailRow(title, i.name, button('L' + i.line, () => showSource(id, i.line, release), 'link'));
     };
+    const database = el('section');
+    if (data.databaseRelations?.length) {
+      database.append(el('h3', 'Oracle relations'));
+      for (const r of data.databaseRelations) database.append(el('p', r.name + ' · ' + r.kind + (r.generated ? ' · generated' : '') + (r.table ? ' · ' + r.table : '')));
+    }
     root.replaceChildren(heading, actions, graphControls,
+      ...(data.databaseRelations?.length ? [database] : []),
       ...(state.info.localAi ? [askPanel(id, release)] : []),
+      notePanel(id, release, data.reviewNote),
       detailSection('Dependencies', 'outOffset', data.outgoing, e => related(e, false)),
       detailSection('Dependents', 'inOffset', data.incoming, e => related(e, true)),
       detailSection('Declarations', 'memberOffset', data.members, member),
@@ -301,6 +340,31 @@ async function loadDetail(sectionId) {
   } finally {
     if (current === state.detailRequest) root.removeAttribute('aria-busy');
   }
+}
+
+function saveReview(id, release, note, finding) {
+  return request(url('/api/review', { id }, release), { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token }, body: JSON.stringify({ note, finding }) });
+}
+
+function notePanel(id, release, value) {
+  const section = el('section', undefined, 'ask-panel');
+  const details = el('details');
+  details.append(el('summary', value ? 'Consultant note · pinned' : 'Consultant note'));
+  const label = el('label', state.info.persistentReview ? 'Saved in the local workbench cache' : 'Saved for this session');
+  const input = el('textarea');
+  input.maxLength = 2000; input.rows = 2; input.value = value ?? '';
+  label.append(input);
+  const status = el('small'); status.setAttribute('role', 'status');
+  const save = button('Save note', async () => {
+    save.disabled = true;
+    try { await saveReview(id, release, input.value.trim() || null); status.textContent = 'Saved locally.'; }
+    catch (error) { status.textContent = error.message; }
+    finally { save.disabled = false; }
+  });
+  details.append(label, save, status);
+  section.append(details);
+  return section;
 }
 
 function askPanel(id, release) {
@@ -458,6 +522,7 @@ async function setRelease(release) {
   state.offset = 0;
   state.traceFrom = null;
   state.traceTo = null;
+  state.routineStack = [];
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
   $('release').value = release;
@@ -493,7 +558,14 @@ async function setRelease(release) {
     initial.delete('component');
     updateMap();
   }
-  setView('explore');
+  const requestedView = initial.get('view');
+  setView(advancedViews.has(requestedView) ? requestedView : 'explore');
+  initial.delete('view');
+  if (initial.has('object') && Number(initial.get('generation')) === state.generation) {
+    const ref = initial.get('object');
+    request(url('/api/object', { ref })).then(data => selectObject(data.item)).catch(() => {});
+  }
+  initial.delete('object');
   if (initial.has('id') && Number(initial.get('generation')) === state.generation) {
     const id = Number(initial.get('id'));
     if (Number.isSafeInteger(id) && id >= 0) selectArtifact(id);
@@ -510,8 +582,9 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
-    $('refresh').disabled = Boolean(data.progress);
-    if (data.progress) {
+    $('refresh').disabled = Boolean(data.progress) || ['checking', 'writing'].includes(data.snapshot);
+    $('freshness').disabled = Boolean(data.progress) || !data.releases.length;
+    if (data.progress && !data.releases.length) {
       const { phase, indexed, total, label } = data.progress;
       $('summary').textContent = phase === 'compare' ? 'Comparing the releases…' :
         (label ? label + ' · ' : '') + (phase === 'parse' ? 'Indexing ' + fmt(indexed) + ' / ' + fmt(total) + ' artifacts…' :
@@ -531,10 +604,21 @@ async function poll() {
       $('release').replaceChildren(...data.releases.map((r, i) => option(i, r.label)));
       $('release').disabled = false;
       $('views').querySelector('[data-view="changes"]').hidden = !data.comparison;
+      $('views').querySelector('[data-view="replay"]').hidden = !data.replay;
       const requested = Number(initial.get('release'));
       const release = initial.has('release') && data.releases[requested] ? requested : data.releases.length - 1;
       initial.delete('release');
       await setRelease(release);
+    }
+    if (data.releases.length && state.release >= 0) {
+      const note = { checking: 'Saved graph · checking source metadata…', refreshing: 'Saved graph · reindexing changed inputs…',
+        'write-failed': 'Index ready · the saved graph could not be written.' }[data.snapshot];
+      if (note) $('summary').textContent = data.releases[state.release].label + ' · ' + note;
+      else if (state.lastSnapshot && ['checking', 'refreshing', 'writing'].includes(state.lastSnapshot)) {
+        const result = data.releases[state.release];
+        $('summary').textContent = result.label + ' · Index ready · ' + fmt(result.stats.files) + ' artifacts';
+      }
+      state.lastSnapshot = data.snapshot;
     }
   } catch (error) { $('summary').textContent = error.message; }
   setTimeout(poll, delay);
@@ -545,7 +629,7 @@ $('search').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => { state.offset = 0; renderResults(); }, 180);
 });
-for (const input of ['component', 'kind', 'layer', 'symbols', 'compare', 'status-filter']) $(input).addEventListener('change', () => {
+for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'compare', 'status-filter']) $(input).addEventListener('change', () => {
   state.offset = 0;
   if (input === 'component') updateMap();
   if (input === 'compare') updateStatuses();
@@ -560,5 +644,15 @@ $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   try { await request('/api/refresh', { method: 'POST', headers: { 'x-ifs-token': state.info.token } }); }
   catch (error) { $('summary').textContent = error.message; $('refresh').disabled = false; }
+});
+$('freshness').addEventListener('click', async () => {
+  const btn = $('freshness');
+  btn.disabled = true;
+  try {
+    const report = await request(url('/api/snapshot-status'));
+    $('summary').textContent = report.fresh ? 'Indexed source metadata is current.' :
+      [report.changed + ' changed', report.added + ' added', report.removed + ' removed', report.inaccessible + ' unavailable'].join(' · ');
+  } catch (error) { $('summary').textContent = error.message; }
+  finally { btn.disabled = false; }
 });
 poll();
