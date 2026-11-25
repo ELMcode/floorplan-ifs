@@ -155,7 +155,14 @@ test('stages an authenticated current review and launches only a separate source
   const launcher = { file: executable, digest: createHash('sha256').update(pe).digest('hex') };
   const calls = [];
   let runningGuide;
+  let driveResult = { text: 'Fixed\r\n' };
   const openStudioReview = createStudioHandoff({
+    execProcess(file, args, options, callback) {
+      assert.equal(path.basename(file).toLowerCase(), 'powershell.exe');
+      assert.equal(options.env.FLOORPLAN_REVIEW_DRIVE, path.parse(scratch).root);
+      assert.ok(options.timeout >= 15000);
+      queueMicrotask(() => callback(driveResult.error, driveResult.text));
+    },
     spawnProcess(file, args, options) {
       calls.push({ file, args, options });
       const child = new EventEmitter();
@@ -179,9 +186,21 @@ test('stages an authenticated current review and launches only a separate source
   assert.equal((await fetch(url, { ...post, headers: { ...post.headers, Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/studio/open?release=0&id=0&generation=0', post)).status, 409);
   assert.equal(calls.length, 0);
+  if (process.platform === 'win32') {
+    driveResult = { error: { killed: true, code: null } };
+    const timedOut = await fetch(url, post);
+    assert.equal(timedOut.status, 503);
+    assert.equal((await timedOut.json()).code, 'STUDIO_REVIEW_DRIVE_TIMEOUT');
+    driveResult = { text: 'Network\r\n' };
+    const nonLocal = await fetch(url, post);
+    assert.equal(nonLocal.status, 409);
+    assert.equal((await nonLocal.json()).code, 'STUDIO_REVIEW_LOCATION');
+    await assert.rejects(readdir(directory), { code: 'ENOENT' });
+    driveResult = { text: 'Fixed\r\n' };
+  }
   const responses = await Promise.all([fetch(url, post), fetch(url, post)]);
-  assert.deepEqual(responses.map(response => response.status), [200, 200]);
   const [first, second] = await Promise.all(responses.map(response => response.json()));
+  assert.deepEqual(responses.map(response => response.status), [200, 200], JSON.stringify([first, second]));
   assert.deepEqual(first, second);
   assert.equal(first.target, '23R2-GA');
   assert.equal(first.entry, 'workspace/Work.client');

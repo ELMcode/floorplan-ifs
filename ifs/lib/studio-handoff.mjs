@@ -48,7 +48,7 @@ function guideEnvironment(source, temporary) {
   return { ...result, TEMP: temporary, TMP: temporary };
 }
 
-async function localReviewRoot(directory, roots) {
+async function localReviewRoot(directory, roots, execProcess) {
   const target = path.resolve(directory);
   const local = value => process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(value);
   if (!local(target)) throw handoffError('STUDIO_REVIEW_LOCATION');
@@ -62,10 +62,13 @@ async function localReviewRoot(directory, roots) {
     // Windows can mount a network share as a drive letter, so an absolute drive path is insufficient.
     const drive = path.parse(root).root;
     const powerShell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const fixed = await new Promise(resolve => {
-      execFile(powerShell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.DriveInfo]::new($env:FLOORPLAN_REVIEW_DRIVE).DriveType'],
-        { windowsHide: true, timeout: 5000, maxBuffer: 4096, env: { ...process.env, FLOORPLAN_REVIEW_DRIVE: drive } },
-        (error, output) => resolve(!error && output.trim() === 'Fixed'));
+    const fixed = await new Promise((resolve, reject) => {
+      execProcess(powerShell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.DriveInfo]::new($env:FLOORPLAN_REVIEW_DRIVE).DriveType'],
+        { windowsHide: true, timeout: 15000, maxBuffer: 4096, env: { ...process.env, FLOORPLAN_REVIEW_DRIVE: drive } },
+        (error, output) => {
+          if (error?.killed && error.code === null) reject(handoffError('STUDIO_REVIEW_DRIVE_TIMEOUT'));
+          else resolve(!error && output.trim() === 'Fixed');
+        });
     });
     if (!fixed) throw handoffError('STUDIO_REVIEW_LOCATION');
   }
@@ -73,7 +76,7 @@ async function localReviewRoot(directory, roots) {
 }
 
 /** Starts one source-free Studio guide process at a time without opening or registering any IFS project. */
-export function createStudioHandoff({ spawnProcess = spawn, env = process.env } = {}) {
+export function createStudioHandoff({ spawnProcess = spawn, execProcess = execFile, env = process.env } = {}) {
   let guide;
 
   async function launchGuide(launcher, root, release) {
@@ -123,7 +126,7 @@ export function createStudioHandoff({ spawnProcess = spawn, env = process.env } 
 
   return async function handoff({ context, launcher, directory, roots, isCurrent }) {
     const snapshot = studioReviewSnapshot({ ...context, staged: true });
-    const root = await localReviewRoot(directory, roots);
+    const root = await localReviewRoot(directory, roots, execProcess);
     const folder = await stage(snapshot, root);
     if (!isCurrent()) {
       await fs.rm(folder, { recursive: true, force: true }).catch(() => {});

@@ -337,6 +337,9 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
           return json(res, 409, { error: 'The source context changed or exceeds the copy limit. Reindex and reopen the artifact.' });
         }
         if (error.code === 'STUDIO_REVIEW_INPUT') return json(res, 422, { error: 'This source layout cannot be staged for Developer Studio.' });
+        if (error.code === 'STUDIO_REVIEW_DRIVE_TIMEOUT') {
+          return json(res, 503, { code: error.code, error: 'Checking the local review folder’s drive timed out. Try opening the review again.' });
+        }
         if (error.code === 'STUDIO_REVIEW_LOCATION' || error.code === 'CACHE_OVERLAP') {
           return json(res, 409, { code: 'STUDIO_REVIEW_LOCATION', error: 'A local review folder outside the indexed repositories is unavailable.' });
         }
