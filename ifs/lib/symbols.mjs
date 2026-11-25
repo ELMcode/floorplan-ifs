@@ -1,0 +1,111 @@
+import { dbName, keyForMember } from './parse.mjs';
+import { inLayer } from './queries.mjs';
+
+const kindsWithPackages = new Set(['plsql', 'plsvc', 'api', 'apy']);
+export const symbolRef = (id, key = '') => id + '/' + key;
+
+function resolveObject(index, reference) {
+  const [raw, ...rest] = String(reference ?? '').split('/');
+  const key = rest.join('/');
+  if (!/^\d+$/.test(raw)) return null;
+  const file = index.files[Number(raw)];
+  if (!file) return null;
+  const member = key ? file.members.find(m => keyForMember(m) === key) : null;
+  if (key && !member) return null;
+  return object(file, member);
+}
+
+function object(file, member) {
+  return { ref: symbolRef(file.id, member ? keyForMember(member) : ''), id: file.id,
+    name: member?.name ?? file.name, kind: member?.kind ?? file.kind, artifact: file.name,
+    artifactKind: file.kind, layer: file.layer, component: file.component, path: file.path,
+    line: member?.line ?? file.line,
+    ...(member ? { member: keyForMember(member), endLine: member.endLine, signature: member.signature,
+      annotation: member.annotation, scope: member.scope, inferred: member.inferred } : {}) };
+}
+
+export function searchSymbols(index, options = {}) {
+  const query = (options.q ?? '').trim().toUpperCase();
+  const names = query.split('.');
+  const qualified = names.length === 2;
+  const limit = number(options.limit, 50, 200);
+  const offset = number(options.offset, 0);
+  const files = options.component ? (index.components.get(options.component.toUpperCase()) ?? []).map(id => index.files[id]) : index.ordered;
+  const buckets = [[], [], []];
+  for (const file of files) {
+    if (!inLayer(index, file, options.layer)) continue;
+    if (qualified && file.name.toUpperCase() !== names[0] &&
+      !(kindsWithPackages.has(file.kind) && (file.packages?.some(p => p.toUpperCase() === names[0]) ||
+        dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API') === names[0])) &&
+      !(file.kind === 'entity' && dbName(file.name) + '_API' === names[0])) continue;
+    const pattern = qualified ? names[1] : query;
+    for (const m of file.members) {
+      if (m.reference) continue;
+      if (options.kind && options.kind !== m.kind) continue;
+      const name = m.name.toUpperCase();
+      const rank = !pattern || name === pattern ? 0 : name.startsWith(pattern) ? 1 : name.includes(pattern) ? 2 : -1;
+      if (rank < 0) continue;
+      const bucket = buckets[rank];
+      bucket.push([file, m]);
+    }
+  }
+  const all = buckets.flat();
+  return { total: all.length, offset, items: all.slice(offset, offset + limit).map(([f, m]) => object(f, m)) };
+}
+
+const number = (value, fallback, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(+value) && +value >= 0 ? Math.min(+value, max) : fallback;
+
+export function objectEdges(index, reference, direction = 'both') {
+  const item = resolveObject(index, reference);
+  if (!item) return null;
+  const edges = [];
+  if (direction !== 'incoming') for (const e of index.out[item.id]) {
+    if (item.member && item.member !== e.sourceMember) continue;
+    const targets = e.targetMember ? [e.targetMember] : e.targetMembers?.length ? e.targetMembers : [''];
+    for (const t of targets) edges.push({ ...e, from: symbolRef(e.source, e.sourceMember || ''), to: symbolRef(e.target, t),
+      other: resolveObject(index, symbolRef(e.target, t)), direction: 'outgoing', ...(targets.length > 1 ? { ambiguous: true } : {}) });
+  }
+  if (direction !== 'outgoing') for (const e of index.incoming[item.id]) {
+    const targets = e.targetMember ? [e.targetMember] : e.targetMembers ?? [''];
+    if (item.member && !targets.includes(item.member)) continue;
+    const from = symbolRef(e.source, e.sourceMember || '');
+    const to = symbolRef(e.target, item.member || e.targetMember || '');
+    edges.push({ ...e, from, to, other: resolveObject(index, from), direction: 'incoming', ...(targets.length > 1 ? { ambiguous: true } : {}) });
+  }
+  return { item, edges: edges.filter(e => e.other) };
+}
+
+export function inspectObject(index, reference, options = {}) {
+  const data = objectEdges(index, reference, options.direction);
+  if (!data) return null;
+  const list = data.edges.filter(e => !options.kind || options.kind === e.kind);
+  const offset = number(options.offset, 0);
+  return { item: data.item, total: list.length, offset, items: list.slice(offset, offset + number(options.limit, 50, 200)) };
+}
+
+export function objectImpact(index, reference, options = {}) {
+  const first = resolveObject(index, reference);
+  if (!first) return null;
+  const max = Math.max(1, number(options.limit, 70, 140));
+  const depth = number(options.depth, 2, 15);
+  const nodes = [{ ...first, distance: 0 }];
+  const seen = new Set([first.ref]);
+  const links = new Map();
+  let truncated = false;
+  for (const node of nodes) {
+    if (node.distance >= depth) continue;
+    for (const e of objectEdges(index, node.ref, options.direction)?.edges ?? []) {
+      if (options.kind && options.kind !== e.kind) continue;
+      if (!seen.has(e.other.ref)) {
+        if (nodes.length >= max) { truncated = true; continue; }
+        seen.add(e.other.ref);
+        nodes.push({ ...e.other, distance: node.distance + 1 });
+      }
+      const key = [e.from, e.to, e.kind, e.name, e.line].join('|');
+      if (links.size < max * 5) links.set(key, e);
+      else if (!links.has(key)) truncated = true;
+    }
+  }
+  return { nodes, links: [...links.values()], depth, truncated };
+}

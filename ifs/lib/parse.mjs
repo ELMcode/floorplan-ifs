@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { attributeOrigins, compilerGuards, marbleScopes } from './source-context.mjs';
+import { extractOracleModel } from './oracle-model.mjs';
 
 const modelKinds = new Set(['entity', 'enumeration', 'utility', 'client', 'projection', 'fragment', 'bo',
   'report', 'offline', 'app', 'lobbyelement', 'lobbydatasource', 'analysismodel', 'analysisdatasource',
@@ -33,7 +35,7 @@ export function decode(bytes) {
   try { return utf8.decode(bytes); } catch { return legacy.decode(bytes); }
 }
 
-function mask(text, sql, literal) {
+function mask(text, sql, literal, keepLiterals = false) {
   const tokens = sql ? /--|\/\*|(?<![\w$#])n?q'|["']/gi : /--|\/\/|\/\*|["']/g;
   const parts = [];
   let previous = 0;
@@ -66,7 +68,9 @@ function mask(text, sql, literal) {
       }
       if (literal && token === '"' && end > start + 1) literal(start, text.slice(start + 1, end - 1));
     }
-    parts.push(text.slice(previous, start), text.slice(start, end).replace(/[^\r\n]/g, ' '));
+    const fragment = text.slice(start, end);
+    const preserve = keepLiterals && !['--', '//', '/*'].includes(token);
+    parts.push(text.slice(previous, start), preserve ? fragment : fragment.replace(/[^\r\n]/g, ' '));
     previous = tokens.lastIndex = end;
   }
   return parts.length ? parts.join('') + text.slice(previous) : text;
@@ -111,7 +115,7 @@ function annotations(code, offset) {
   return found.reverse().join('\n');
 }
 
-function readSql(code, add, members) {
+function readSql(code, add, members, raw = code) {
   const packages = [];
   for (const m of code.matchAll(new RegExp('\\bPACKAGE\\s+(?:BODY\\s+)?(' + ident + ')\\s+(?:AS|IS|AUTHID)\\b', 'gi'))) packages.push(m[1]);
   for (const m of code.matchAll(/^[ \t]*(PROCEDURE|FUNCTION)\s+([A-Za-z][\w$#]*)\s*(\()?/gim)) {
@@ -120,14 +124,29 @@ function readSql(code, add, members) {
     if (close < 0) continue;
     const tail = /^\s*(?:RETURN\s+([\w.$#%]+(?:\s*\([^;()]*\))?))?\s*(?:(?:DETERMINISTIC|PIPELINED|RESULT_CACHE|PARALLEL_ENABLE)\b\s*)*(IS\b|AS\b|;)/i.exec(code.slice(close + 1, close + 1024));
     if (!tail) continue;
-    const annotation = /@(Override|Overtake)\b/i.exec(annotations(code, m.index));
+    const preceding = annotations(code, m.index);
+    const annotation = /@(Override|Overtake)\b/i.exec(preceding);
+    const guards = [...preceding.matchAll(/@DynamicComponentDependency\s+\(?\s*([A-Za-z]\w*)/gi)].map(m => upper(m[1]));
     const signature = code.slice(start, close).trim().replace(/\s+/g, ' ').replace(/\s*([,().%])\s*/g, '$1');
     const end = close + 1 + tail[0].length;
     members.push({ kind: m[1].toLowerCase(), name: m[2], offset: m.index, end,
       signature: upper(signature + (tail[1] ? ' RETURN ' + tail[1] : '')), declaration: tail[2] === ';',
-      ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
+      ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}), ...(guards.length ? { guards } : {}) });
   }
-  for (const m of code.matchAll(/\b([A-Za-z][\w$#]*_(?:API|SYS|RPI|SVC))\s*\.\s*([A-Za-z][\w$#]*)\s*\(/gi)) add('call', m[1] + '.' + m[2], m.index);
+  for (let i = 0; i < members.length; i++) {
+    if (!members[i].declaration) members[i].blockEnd = members[i + 1]?.offset ?? code.length;
+  }
+  const guardsAt = code.includes('$') ? compilerGuards(code, raw) : () => [];
+  for (const m of code.matchAll(/\b([A-Za-z][\w$#]*_(?:API|SYS|RPI|SVC))\s*\.\s*([A-Za-z][\w$#]*)\s*\(/gi)) {
+    add('call', m[1] + '.' + m[2], m.index, undefined, guardsAt(m.index));
+  }
+  if (members.length) {
+    const routines = new Set(members.map(member => upper(member.name)));
+    for (const m of code.matchAll(/(?<![\w.$#])([A-Za-z][\w$#]*)[ \t]*\(/g)) {
+      if (!routines.has(upper(m[1])) || /(?:\bPROCEDURE|\bFUNCTION|\.)\s*$/i.test(code.slice(Math.max(0, m.index - 32), m.index))) continue;
+      add('local-call', m[1], m.index, undefined, guardsAt(m.index));
+    }
+  }
   const ctes = new Map();
   if (/\bWITH\s+[A-Za-z]\w*\s*(?:\([^;]{0,250}\)\s*)?AS\s*\(/i.test(code)) {
     for (const m of code.matchAll(/\bWITH\s+([A-Za-z][\w$#]*)\s*(?:\([^;]{0,250}\)\s*)?AS\s*\(/gi)) {
@@ -146,15 +165,19 @@ function readSql(code, add, members) {
     }
   }
   for (const m of code.matchAll(/^\s*(?:(?:CREATE\s+(?:OR\s+REPLACE\s+)?)?(?:MATERIALIZED\s+)?VIEW|(?:CREATE\s+(?:GLOBAL\s+TEMPORARY\s+)?)?TABLE)\s+(?:(?:&\w+|\w+)\.\.?)?([A-Za-z][\w$#]*)/gim)) {
-    members.push({ kind: 'relation', name: m[1], offset: m.index, end: m.index + m[0].length });
+    const at = m.index + m[0].search(/\S/);
+    const annotation = /@(Override|Overtake)\b/i.exec(annotations(code, at));
+    members.push({ kind: 'relation', name: m[1], offset: at, end: m.index + m[0].length,
+      ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
   }
   return packages;
 }
 
-function readMarble(code, kind, add, members) {
+function readMarble(code, kind, add, members, raw) {
   for (const m of code.matchAll(/\binclude\s+fragment\s+([A-Za-z]\w*)\s*;/gi)) {
-    const annotation = /@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/i.exec(annotations(code, m.index));
-    add('include', m[1], m.index, annotation?.[1]);
+    const context = annotations(code, m.index);
+    const guards = [...context.matchAll(/@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/gi)].map(v => upper(v[1]));
+    add('include', m[1], m.index, guards[0], guards);
   }
   if (kind === 'client') {
     const target = /^\s*projection\s+([A-Za-z]\w*)\s*;/im.exec(code);
@@ -168,23 +191,32 @@ function readMarble(code, kind, add, members) {
     const binding = /\b(for|using)\s+([A-Za-z]\w*)/i.exec(m[3]);
     const context = annotations(code, m.index);
     const annotation = /@(Override|Overtake)\b/i.exec(context);
-    const qualifier = /@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/i.exec(context)?.[1];
+    const guards = [...context.matchAll(/@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/gi)].map(v => upper(v[1]));
+    const qualifier = guards[0];
     members.push({ kind: type, name, offset: m.index, end: m.index + m[0].length,
       signature: upper(m[3].trim().replace(/\s+/g, ' ')), ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
-    if (binding && /^(entityset|singleton)$/.test(type) && kind !== 'client') add('entity', binding[2], m.index, qualifier);
+    if (binding && /^(entityset|singleton)$/.test(type) && kind !== 'client') add('entity', binding[2], m.index, qualifier, guards);
     if (binding && /^(page|list|group|selector|dialog|assistant)$/.test(type)) add('binding', binding[2], m.index);
     if (type === 'entity' && kind !== 'client') {
       const using = /\busing\s+(?:(?:entity|query|virtual|structure)\s+)?([A-Za-z]\w*)/i.exec(m[3]);
-      add('entity', using?.[1] ?? name, m.index, qualifier);
+      add('entity', using?.[1] ?? name, m.index, qualifier, guards);
     }
     if (type === 'reference' || type === 'array' || type === 'aggregate') {
       const target = /\bto\s+([A-Za-z]\w*)/i.exec(m[3]) || /\)\s+([A-Za-z]\w*)/i.exec(m[3]);
-      if (target) add('entity', target[1], m.index, qualifier);
+      if (target) add('entity', target[1], m.index, qualifier, guards);
     }
   }
   for (const m of code.matchAll(/\bcall\s+([A-Za-z]\w*)\s*\(/gi)) add('action', m[1], m.index);
   for (const m of code.matchAll(/\b(?:Enumeration|EnumerationRef)\s*\(\s*([A-Za-z]\w*)\s*\)/gi)) add('enumeration', m[1], m.index);
   for (const m of code.matchAll(/\bmainentity\s+([A-Za-z]\w*)\b/gi)) add('entity', m[1], m.index);
+  marbleScopes(code, raw, members);
+  for (const member of members) {
+    if (member.depth && !member.blockEnd && ['command', 'group', 'list', 'selector', 'dialog', 'assistant'].includes(member.kind) &&
+        code[member.end] === ';') {
+      member.reference = true;
+      add('ui-use', member.name, member.offset);
+    }
+  }
 }
 
 function xmlModel(code, kind, logicalName, add, members) {
@@ -219,7 +251,7 @@ function tag(code, name) {
 export function parseArtifact(relative, kind, layer, bytes) {
   const raw = decode(bytes);
   const loc = locations(raw);
-  const refs = new Map();
+  const refs = [];
   const members = [];
   const file = path.posix.basename(relative);
   const fileName = file.replace(/\.[^.]+$/, '').replace(/-(Core|Cust|Base|Ext)$/i, '');
@@ -227,9 +259,8 @@ export function parseArtifact(relative, kind, layer, bytes) {
   const marker = segments.findIndex((s) => /^(?:model|source)$/i.test(s));
   const folderComponent = marker >= 0 && marker + 2 < segments.length ? segments[marker + 1] : segments[0];
   const fallback = /^[A-Za-z][\w$#]*$/.test(folderComponent) && segments.length > 1 ? upper(folderComponent) : 'UNASSIGNED';
-  const add = (kind, name, offset, qualifier) => {
-    const key = kind + ':' + upper(name) + ':' + (qualifier ? upper(qualifier) : '');
-    if (!refs.has(key)) refs.set(key, { kind, name: owned(name), line: loc.at(offset), ...(qualifier ? { qualifier: upper(qualifier) } : {}) });
+  const add = (kind, name, offset, qualifier, guards) => {
+    refs.push({ kind, name, offset, ...(qualifier ? { qualifier: upper(qualifier) } : {}), ...(guards?.length ? { guards } : {}) });
   };
   let component;
   let declaredLayer;
@@ -265,32 +296,53 @@ export function parseArtifact(relative, kind, layer, bytes) {
       if (!property) return;
       const local = (kind, name, offset) => add(kind, name, start + 1 + offset);
       if (/^from$/i.test(property[1]) && /^[A-Za-z][\w$#]*$/.test(value)) local('read', value, 0);
-      readSql(mask(value, true), local, []);
+      readSql(mask(value, true), local, [], value);
     });
     component = /^\s*component\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     declaredLayer = /^\s*layer\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     if (sql) {
-      packages = readSql(code, add, members);
+      packages = readSql(code, add, members, raw);
     } else {
       const keyword = kind === 'bo' ? 'businessobject' : kind === 'app' ? 'appname' : kind;
       const definition = new RegExp('^[ \\t]*' + keyword + '\\s+([A-Za-z]\\w*)\\s*;', 'im').exec(code);
       name = definition?.[1];
       if (definition) declaration = loc.at(definition.index);
-      readMarble(code, kind, add, members);
+      readMarble(code, kind, add, members, raw);
     }
+  }
+  attributeOrigins(members, refs, loc.at);
+  const references = new Map();
+  for (const { offset, origin: nearest, ...ref } of refs) {
+    const origin = ref.kind === 'ui-use' && nearest?.reference ? nearest.parent : nearest;
+    const sourceMember = origin ? keyForMember({ ...origin, line: loc.at(origin.offset) }) : undefined;
+    if (origin?.guards?.length) ref.guards = [...new Set([...(ref.guards ?? []), ...origin.guards])].sort();
+    const key = [ref.kind, upper(ref.name), ref.qualifier, ref.guards?.join(','), sourceMember].join(':');
+    if (!references.has(key)) references.set(key, { ...ref, name: owned(ref.name), line: loc.at(offset), ...(sourceMember ? { sourceMember } : {}) });
   }
   for (let i = 0; i < members.length; i++) {
     const member = members[i];
     member.name = owned(member.name);
     if (member.signature) member.signature = owned(member.signature);
     member.line = loc.at(member.offset);
-    if (member.end && (member.kind === 'procedure' || member.kind === 'function') && sqlKinds.has(kind) && !member.declaration) {
-      member.fingerprint = digest(raw.slice(member.end, members[i + 1]?.offset ?? raw.length).replace(/\r\n/g, '\n').trim());
+    if (member.blockEnd > member.end && !member.declaration) {
+      member.endLine = loc.at(member.blockEnd - 1);
+      const body = raw.slice(member.end, member.blockEnd);
+      const text = semanticText(body, sqlKinds.has(kind));
+      member.fingerprint = digest(text);
+      if (/\$(?:TEXT)?SEARCH\b/i.test(text)) member.searchPatch = true;
     }
+    delete member.parent;
     delete member.offset;
     delete member.end;
+    delete member.blockEnd;
   }
-  return { path: relative, kind, layer, component: component ? upper(component) : fallback,
+  const record = { path: relative, kind, layer, component: component ? upper(component) : fallback,
     declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
-    lines: loc.lines, hash: digest(bytes), members, refs: [...refs.values()], packages: packages.map(owned), relations: relations.map(owned) };
+    lines: loc.lines, hash: digest(bytes), members, refs: [...references.values()], packages: packages.map(owned), relations: relations.map(owned) };
+  const model = extractOracleModel(raw, record);
+  if (model) record.oracle = model;
+  return record;
 }
+
+export const keyForMember = ({ name, kind, line }) => [line, kind, upper(name)].join(':');
+export const semanticText = (text, sql = true) => mask(text, sql, undefined, true).replace(/\s+/g, ' ').trim();
