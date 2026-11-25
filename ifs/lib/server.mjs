@@ -272,6 +272,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         return json(res, 422, { error: 'This source layout cannot be exported to a Developer Studio review project.' });
       }
       res.setHeader('Content-Disposition', 'attachment; filename="floorplan-studio-' + target + '.zip"');
+      res.setHeader('X-IFS-Context-Limited', bundle.limited ? '1' : '0');
       return send(res, 200, 'application/zip', bundle.bytes);
     }
     if (studio && indexed()) {

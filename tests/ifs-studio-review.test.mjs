@@ -85,3 +85,44 @@ test('preserves paths and deployment profiles independently by layer for manual 
   assert.equal(flat.documents.length, 2);
   assert.equal(flat.entryLayer, undefined);
 });
+
+test('exports the unique same-component model when the implementation edge faces the selected file', async () => {
+  const implementation = 'syntest/source/syntest/database/Audit.plsql';
+  const model = 'syntest/model/syntest/Audit.entity';
+  const profile = 'syntest/deploy.ini';
+  const files = [
+    { path: implementation, kind: 'plsql', name: 'Audit' },
+    { path: model, kind: 'entity', name: 'audit' },
+    { path: profile, kind: 'component', name: 'SYNTEST' },
+    { path: 'unrelated/model/unrelated/Audit.entity', kind: 'entity', name: 'Audit', component: 'UNRELATED' },
+    { path: model, kind: 'entity', name: 'Audit', layer: 'Cust' },
+  ].map(file => ({ layer: 'Core', component: 'SYNTEST', bytes: 5, ...file }));
+  const index = { files, components: new Map([['SYNTEST', [0, 1, 2, 4]], ['UNRELATED', [3]]]),
+    out: [[], [{ kind: 'implementation', source: 1, target: 0 }], [], [], []] };
+  const copy = await studioSources(index, 0, async (_, id) => `file ${id}`, { separateLayers: true });
+  assert.deepEqual(copy.documents.map(document => document.path), [implementation, model, profile]);
+  assert.equal(copy.limited, false);
+  const archive = filesFromZip(studioReviewBundle({ ...copy, target: '23R2-GA' }).bytes);
+  assert.equal(archive.get(`workspace/${model}`), 'file 1');
+  assert.equal(archive.get(`workspace/${profile}`), 'file 2');
+  assert.deepEqual((await studioSources(index, 0, async (_, id) => `file ${id}`)).documents.map(document => document.path),
+    [implementation, profile]);
+});
+
+test('explains a missing or ambiguous companion and a missing deployment profile in the archive', async () => {
+  const implementation = 'syntest/source/syntest/database/Audit.plsql';
+  for (const modelPaths of [[], ['syntest/model/syntest/Audit.entity', 'syntest/alternate/model/syntest/Audit.entity']]) {
+    const files = [{ path: implementation, kind: 'plsql' }, ...modelPaths.map(path => ({ path, kind: 'entity' }))]
+      .map(file => ({ ...file, name: 'Audit', layer: 'Core', bytes: 4, component: 'SYNTEST' }));
+    const index = { files, components: new Map([['SYNTEST', files.map((_, id) => id)]]), out: files.map(() => []) };
+    const copy = await studioSources(index, 0, async () => 'text', { separateLayers: true });
+    assert.equal(copy.missingCompanion, true);
+    assert.equal(copy.missingDeployment, true);
+    const bundle = studioReviewBundle({ ...copy, target: '23R2-GA' });
+    assert.equal(bundle.limited, true);
+    assert.equal(bundle.files, 1);
+    const readme = filesFromZip(bundle.bytes).get('README.txt');
+    assert.match(readme, /could not identify a unique companion model/);
+    assert.match(readme, /could not find deploy.ini/);
+  }
+});

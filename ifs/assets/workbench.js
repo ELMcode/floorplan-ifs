@@ -365,6 +365,7 @@ function studioReviewPanel(file, release, target) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
       status.textContent = 'Review copy downloaded. Extract it locally, follow the included instructions and confirm ' + target + ' in the IDE.';
+      if (response.headers.get('X-IFS-Context-Limited') === '1') status.textContent += ' The source context is incomplete. See README.txt for details.';
     } catch (error) { status.textContent = error.message; }
     finally { download.disabled = false; }
   });

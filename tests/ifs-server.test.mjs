@@ -99,6 +99,7 @@ test('a dated release can export a local Studio copy without a standalone genera
   const download = await fetch(route, post);
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('content-type'), 'application/zip');
+  assert.equal(download.headers.get('x-ifs-context-limited'), '0');
   assert.match(download.headers.get('content-disposition'), /23R2-GA\.zip/);
   assert.equal(Buffer.from(await download.arrayBuffer()).readUInt32LE(0), 0x04034b50);
   await writeFile(file, 'client Changed;\n');

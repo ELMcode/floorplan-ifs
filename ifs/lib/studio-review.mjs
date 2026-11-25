@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { studioTarget } from './studio-engine.mjs';
-import { studioContextLimits, studioPathParts, studioSupports } from './studio-sources.mjs';
+import { studioContextLimits, studioPathParts, studioReviewSupports } from './studio-sources.mjs';
 
 export { discoverStudioDesktop } from './studio-engine.mjs';
 
@@ -27,7 +27,7 @@ function sourceFile(document) {
   if (!parts || !['Core', 'Cust'].includes(document.layer) || typeof document.text !== 'string') throw reviewInputError();
   const name = parts.at(-1);
   const kind = path.posix.extname(name).slice(1).toLowerCase();
-  if (name.toLowerCase() !== 'deploy.ini' && !studioSupports({ kind })) throw reviewInputError();
+  if (name.toLowerCase() !== 'deploy.ini' && !studioReviewSupports({ kind })) throw reviewInputError();
   return kind;
 }
 
@@ -71,7 +71,7 @@ function archive(entries) {
   return Buffer.concat([...chunks, ...directory, end], offset + directorySize + end.length);
 }
 
-function instructions(target, selected, entryLayer, coreContext, limited) {
+function instructions(target, selected, entryLayer, coreContext, { limited, missingCompanion, missingDeployment }) {
   const project = entryLayer === 'Cust' ? 'IFS Customization Project' : 'IFS R&D Core Project';
   return [
     'Floorplan for IFS Cloud',
@@ -81,16 +81,19 @@ function instructions(target, selected, entryLayer, coreContext, limited) {
     `Selected ${entryLayer} file: ${selected}`,
     '',
     '1. Extract this ZIP to a new local folder outside your IFS repositories.',
-    `2. In Developer Studio, choose New Project, then ${project}.`,
-    `3. Choose Existing as project folder type and select the extracted folder containing workspace/. Select ${target} as Target Version.`,
+    `2. Use a separate, disconnected ${project} for ${target}. In New Project, choose Existing and point Project Folder to the extracted folder containing workspace/.`,
+    `3. Confirm ${target} as Target Version and keep the project locations within the extracted folder.`,
     ...(entryLayer === 'Cust' ? [coreContext ?
       '   Set the Core files location to the extracted core/ directory.' :
       '   Core context is missing from this snapshot. An incomplete Core context can prevent or limit the analysis.'] : []),
-    '   Leave database and repository connection settings empty. Keep the project locations inside the extracted folder.',
+    '   If the wizard requires a database definition, use a separate offline project for this release and put the copied workspace there. Keep its database disconnected.',
+    '   File > Open File can display editor hints without a project. Project Settings provides the selected target, and project association enables the Static Code Analysis command.',
     `4. Open ${selected} in the new project. Use Static Code Analysis in the editor context menu.`,
     '5. Read the findings in Developer Studio’s Output pane. Review file and line evidence against the copied sources.',
     '',
     ...(limited ? ['The copied context is bounded or incomplete. Missing files can affect the findings.', ''] : []),
+    ...(missingCompanion ? ['Floorplan could not identify a unique companion model for at least one implementation file. Static Code Analysis can require that model.'] : []),
+    ...(missingDeployment ? ['Floorplan could not find deploy.ini for at least one component. Static Code Analysis can require this file.'] : []),
     'floorplan-snapshot.json records the copied file paths and SHA-256 checksums.',
     'Close the temporary Developer Studio project when finished, then remove the extracted copy and archive as appropriate.',
     '',
@@ -98,7 +101,7 @@ function instructions(target, selected, entryLayer, coreContext, limited) {
 }
 
 /** Packages the selected layer and bounded local context for the supported Developer Studio project wizard. */
-export function studioReviewBundle({ target, entry, entryLayer, documents, limited = false }) {
+export function studioReviewBundle({ target, entry, entryLayer, documents, limited = false, missingCompanion = false, missingDeployment = false }) {
   const expectedTarget = studioTarget({ studio: { expectedTarget: target } });
   if (!expectedTarget || !studioPathParts(entry) || !['Core', 'Cust'].includes(entryLayer) ||
     !Array.isArray(documents) || !documents.length || documents.length > studioContextLimits.files) throw reviewInputError();
@@ -118,16 +121,17 @@ export function studioReviewBundle({ target, entry, entryLayer, documents, limit
     if (names.has(key)) throw reviewInputError();
     names.add(key);
     copied.push({ path: archivePath, layer, bytes: Buffer.from(text) });
-    available ||= path === entry && layer === entryLayer && studioSupports({ kind });
+    available ||= path === entry && layer === entryLayer && studioReviewSupports({ kind });
     coreContext ||= folder === 'core';
   }
   if (!available || [...names].some(name => name.split('/').slice(0, -1).some((_, index) =>
     names.has(name.split('/').slice(0, index + 1).join('/'))))) throw reviewInputError();
-  limited = Boolean(limited || (entryLayer === 'Cust' && !coreContext));
+  limited = Boolean(limited || missingCompanion || missingDeployment || (entryLayer === 'Cust' && !coreContext));
   const manifest = { version: 1, target: expectedTarget, entry: selected, layer: entryLayer, limited,
     files: copied.map(({ path, layer, bytes }) => ({ path, layer, sha256: createHash('sha256').update(bytes).digest('hex') })) };
   const bytes = archive([
-    { path: 'README.txt', bytes: Buffer.from(instructions(expectedTarget, selected, entryLayer, coreContext, limited)) },
+    { path: 'README.txt', bytes: Buffer.from(instructions(expectedTarget, selected, entryLayer, coreContext,
+      { limited, missingCompanion, missingDeployment })) },
     { path: 'floorplan-snapshot.json', bytes: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') },
     ...copied,
   ]);
