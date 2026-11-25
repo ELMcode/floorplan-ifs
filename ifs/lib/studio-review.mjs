@@ -83,9 +83,10 @@ function instructions(target, selected, entryLayer, coreContext, { limited, miss
     '1. Extract this ZIP to a new local folder outside your IFS repositories.',
     `2. Use a separate, disconnected ${project} for ${target}. In New Project, choose Existing and point Project Folder to the extracted folder containing workspace/.`,
     `3. Confirm ${target} as Target Version and keep the project locations within the extracted folder.`,
-    ...(entryLayer === 'Cust' ? [coreContext ?
-      '   Set the Core files location to the extracted core/ directory.' :
-      '   Core context is missing from this snapshot. An incomplete Core context can prevent or limit the analysis.'] : []),
+    ...(entryLayer === 'Cust' ? [
+      '   Set Core Files to a separate, complete local copy of the matching IFS release checkout. Keep that copy outside the original IFS repositories.',
+      ...(coreContext ? ['   The included core/ directory contains a bounded subset for source reference. The project wizard expects the complete checkout.'] : []),
+    ] : []),
     '   If the wizard requires a database definition, use a separate offline project for this release and put the copied workspace there. Keep its database disconnected.',
     '   File > Open File can display editor hints without a project. Project Settings provides the selected target, and project association enables the Static Code Analysis command.',
     `4. Open ${selected} in the new project. Use Static Code Analysis in the editor context menu.`,
@@ -126,8 +127,9 @@ export function studioReviewBundle({ target, entry, entryLayer, documents, limit
   }
   if (!available || [...names].some(name => name.split('/').slice(0, -1).some((_, index) =>
     names.has(name.split('/').slice(0, index + 1).join('/'))))) throw reviewInputError();
-  limited = Boolean(limited || missingCompanion || missingDeployment || (entryLayer === 'Cust' && !coreContext));
-  const manifest = { version: 1, target: expectedTarget, entry: selected, layer: entryLayer, limited,
+  const requiresCoreFiles = entryLayer === 'Cust';
+  limited = Boolean(limited || missingCompanion || missingDeployment || requiresCoreFiles);
+  const manifest = { version: 1, target: expectedTarget, entry: selected, layer: entryLayer, limited, requiresCoreFiles,
     files: copied.map(({ path, layer, bytes }) => ({ path, layer, sha256: createHash('sha256').update(bytes).digest('hex') })) };
   const bytes = archive([
     { path: 'README.txt', bytes: Buffer.from(instructions(expectedTarget, selected, entryLayer, coreContext,

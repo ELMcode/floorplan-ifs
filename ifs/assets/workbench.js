@@ -350,6 +350,7 @@ function studioReviewPanel(file, release, target) {
   const panel = el('section');
   const status = el('p', 'Extract the source copy locally. In Developer Studio, choose ' + target +
     ' in the project wizard and follow the included instructions. Results appear in the IDE.');
+  if (file.layer === 'Cust') status.append(' For the Cust project, supply a separate full Core checkout of the matching release.');
   status.setAttribute('role', 'status');
   const download = button('Download Studio review copy', async () => {
     download.disabled = true;
