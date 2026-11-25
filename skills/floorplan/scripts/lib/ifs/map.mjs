@@ -1,0 +1,102 @@
+import { renderMap } from '../map-page.mjs';
+import { componentSummary, impact, shortestPath } from './queries.mjs';
+
+const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
+  layers: 'config', read: 'data', write: 'data' };
+const front = new Set(['client', 'fragment', 'app', 'offline', 'lobbyelement']);
+const database = new Set(['entity', 'enumeration', 'views', 'storage', 'ddlsource', 'dmlsource', 'cre', 'upg', 'cdb']);
+
+function toLink(edges, identify) {
+  const links = new Map();
+  for (const edge of edges) {
+    const a = identify(edge.source), b = identify(edge.target);
+    if (a === b) continue;
+    const k = kinds[edge.kind] ?? 'import';
+    const key = a + '|' + b + '|' + k;
+    const link = links.get(key) ?? { a, b, k, w: 0, labels: [] };
+    link.w++;
+    const label = edge.kind + ': ' + edge.name + ' · L' + edge.line + (edge.inferred ? ' (inferred)' : '');
+    if (link.labels.length < 8 && !link.labels.includes(label)) link.labels.push(label);
+    links.set(key, link);
+  }
+  return [...links.values()];
+}
+
+function node(id, label, kind, summary, files, loc = 0) {
+  return { id, parent: null, label, kind, summary, details: '', tags: [], paths: [], packages: [], hosts: [],
+    stats: { files, loc, repos: [], endpoints: 0 } };
+}
+
+export function renderIfsMap(index, release, generation, options) {
+  const items = {};
+  const home = '/?release=' + release;
+  let nodes, links, summary, flows = [], loc = 0, fileCount = 0;
+  if (options.id !== undefined) {
+    const origin = index.files[options.id];
+    if (!origin) return null;
+    const trace = options.target === undefined ? null : shortestPath(index, options.id, options.target);
+    if (options.target !== undefined && !trace) return null;
+    const graph = trace ? { nodes: trace.nodes.map((id, distance) => ({ ...index.files[id], distance })), links: trace.links } :
+      impact(index, options.id, options);
+    const identify = id => 'n:artifact-' + id;
+    nodes = graph.nodes.map(file => {
+      loc += file.lines;
+      items[identify(file.id)] = home + '&id=' + file.id + '&generation=' + generation;
+      const kind = front.has(file.kind) ? 'frontend' : database.has(file.kind) ? 'database' : 'backend';
+      return node('artifact-' + file.id, file.name + '.' + file.kind, kind,
+        file.component + ' · ' + file.layer + (file.id === origin.id ? ' · focus' : ' · ' + file.distance + ' hops'), 1, file.lines);
+    });
+    links = toLink(graph.links, identify);
+    summary = origin.name + ' · ' + origin.component + ' · ' + index.label +
+      (trace ? ' · shortest dependency path' : ' · ' + graph.direction + ' · depth ' + graph.depth) +
+      (graph.truncated ? ' · bounded view, narrow the filters to inspect more' : '');
+    fileCount = nodes.length;
+    if (trace && trace.nodes.length > 1) flows = [{ id: 'ifs-path', title: 'Dependency path', description: 'Follow the resolved references.',
+      steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
+        note: i ? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
+  } else {
+    const available = componentSummary(index);
+    const chosen = options.component ? available.filter(c => c.name === options.component) :
+      available.slice().sort((a, b) => b.cust - a.cust || b.core - a.core).slice(0, 42);
+    if (!chosen.length) return null;
+    const componentNames = new Set(chosen.map(c => c.name));
+    if (options.component) {
+      const neighbours = new Map();
+      for (const id of index.components.get(options.component)) {
+        for (const e of index.out[id]) {
+          const target = index.files[e.target].component;
+          if (target !== options.component) neighbours.set(target, (neighbours.get(target) ?? 0) + 1);
+        }
+        for (const e of index.incoming[id]) {
+          const target = index.files[e.source].component;
+          if (target !== options.component) neighbours.set(target, (neighbours.get(target) ?? 0) + 1);
+        }
+      }
+      for (const [name] of [...neighbours].sort((a, b) => b[1] - a[1]).slice(0, 27)) componentNames.add(name);
+    }
+    const identify = id => 'n:component-' + index.files[id].component;
+    nodes = available.filter(c => componentNames.has(c.name)).map(c => {
+      items['n:component-' + c.name] = home + '&component=' + encodeURIComponent(c.name);
+      fileCount += c.core + c.cust;
+      return node('component-' + c.name, c.name, c.cust ? 'feature' : 'backend',
+        c.core + ' Core · ' + c.cust + ' Cust', c.core + c.cust);
+    });
+    function* crossLinks() {
+      for (const component of componentNames) for (const id of index.components.get(component)) {
+        for (const edge of index.out[id]) if (componentNames.has(index.files[edge.target].component) &&
+          (edge.kind === 'component' || index.files[id].layer === 'Cust' || options.component)) yield edge;
+      }
+    }
+    links = toLink(crossLinks(), identify).sort((a, b) => b.w - a.w).slice(0, 115);
+    summary = index.label + ' · ' + nodes.length + ' of ' + available.length + ' components · strongest ' + links.length + ' connections';
+  }
+  const graph = {
+    schema: 'floorplan/graph@1',
+    meta: { rootName: 'IFS Cloud', root: null, audience: 'developer', agent: 'none', repos: [],
+      counts: { files: fileCount, loc, unassigned: 0 } },
+    project: { name: 'Floorplan for IFS Cloud', summary },
+    nodes, files: [], routes: [], links, flows, tour: [],
+    ifs: { home, items }
+  };
+  return renderMap(graph, { extensions: ['ui/05-theme.js', 'ifs-map.js'] });
+}

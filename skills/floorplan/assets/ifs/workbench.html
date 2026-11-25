@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Floorplan for IFS Cloud</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script defer src="/workbench.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span class="mark" aria-hidden="true">FP</span><strong>Floorplan <span>for IFS Cloud</span></strong></div>
+    <div class="mast-actions">
+      <span class="local">Local workspace</span>
+      <label class="sr-only" for="release">Active release</label><select id="release" disabled></select>
+      <button id="refresh" type="button" disabled>Reindex</button>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="title">
+      <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
+      <a id="components-map" class="button primary" hidden>Open component map <span aria-hidden="true">↗</span></a>
+    </section>
+    <dl id="metrics" class="metrics" hidden></dl>
+    <div id="warnings" class="notice" hidden></div>
+    <section id="workspace" class="workspace" hidden aria-label="IFS analysis">
+      <nav id="views" aria-label="Analysis views">
+        <button type="button" data-view="explore" aria-pressed="true">Explore</button>
+        <button type="button" data-view="issues" aria-pressed="false">Findings</button>
+        <button type="button" data-view="changes" aria-pressed="false" hidden>Compare</button>
+        <button type="button" data-view="trace" aria-pressed="false">Dependency paths</button>
+      </nav>
+      <div id="filters" class="filters">
+        <label class="search-label" for="search"><span class="sr-only">Search artifacts and findings</span><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search artifacts" autocomplete="off"></label>
+        <label id="component-control"><span class="sr-only">Component</span><select id="component"><option value="">All components</option></select></label>
+        <label id="layer-control"><span class="sr-only">Layer</span><select id="layer"><option value="">All layers</option><option>Core</option><option>Cust</option></select></label>
+        <label id="kind-control"><span class="sr-only">Artifact type</span><select id="kind"><option value="">All types</option></select></label>
+        <label id="symbols-control" class="check"><input type="checkbox" id="symbols"> Symbols</label>
+        <label id="compare-control" hidden><span class="sr-only">Comparison view</span><select id="compare"><option value="risks">Upgrade risks</option><option value="changes">File changes</option></select></label>
+      </div>
+      <div class="result-layout">
+        <section id="results" aria-label="Results"></section>
+        <aside id="detail" aria-label="Artifact inspection" hidden></aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="source" aria-labelledby="source-title">
+    <header><div><h2 id="source-title">Source evidence</h2><p id="source-path"></p></div><a id="editor" class="button" hidden>Open in VS Code</a><button id="close-source" aria-label="Close source">Close</button></header>
+    <div id="source-lines" class="source-lines"></div>
+  </dialog>
+</body>
+</html>
