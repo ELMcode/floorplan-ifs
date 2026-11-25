@@ -4,12 +4,35 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { indexRelease } from '../ifs/lib/index.mjs';
-import { buildOracleModel, extractOracleModel } from '../ifs/lib/oracle-model.mjs';
+import { buildOracleModel, extractOracleModel, sqlCallArity, sqlParameterRange } from '../ifs/lib/oracle-model.mjs';
 
 const attr = (name, type, options = '') => `<ATTRIBUTE><NAME>${name}</NAME><DATATYPE>${type}</DATATYPE>${options}</ATTRIBUTE>`;
 const entity = (name, attrs, options = '') => `<ENTITY><NAME>${name}</NAME>${options}<ATTRIBUTES>${attrs}</ATTRIBUTES></ENTITY>`;
 const expr = sql => `<IS_DERIVED>TRUE</IS_DERIVED><DB_SQL_IMPLEMENTATION><![CDATA[${sql}]]></DB_SQL_IMPLEMENTATION>`;
 const xmlFlag = name => `<${name}>TRUE</${name}>`;
+
+test('counts call arguments in masked SQL without retaining their contents', () => {
+  const from = (masked, raw = masked) => sqlCallArity(masked, raw, masked.indexOf('('));
+  const maskedArgument = text => from('API.Run(' + ' '.repeat(text.length) + ')', 'API.Run(' + text + ')');
+  assert.equal(from('API.Run(one => nvl(1, 2), two => 3)'), 2);
+  assert.equal(maskedArgument("'one,value'"), 1);
+  assert.equal(maskedArgument("  /* 'not a value' */ "), 0);
+  assert.equal(maskedArgument("q'[one,) ]'"), 1);
+  assert.equal(from('API.Run()'), 0);
+  assert.equal(from('API.Run(1,)'), null);
+  assert.equal(from('API.Run(nvl(1,2)'), null);
+  assert.equal(from('API.Run($IF test $THEN 1 $ELSE 1,2 $END)'), null);
+});
+
+test('extracts safe minimum and maximum parameter counts from SQL signatures', () => {
+  assert.deepEqual(sqlParameterRange({ kind: 'function', signature: 'id_ IN NUMBER, label_ VARCHAR2 DEFAULT NVL(NULL, NULL) RETURN NUMBER' }), { min: 1, max: 2 });
+  assert.deepEqual(sqlParameterRange({ kind: 'procedure', signature: 'label_ VARCHAR2 DEFAULT , count_ IN NUMBER' }), { min: 1, max: 2 });
+  assert.deepEqual(sqlParameterRange({ kind: 'procedure', signature: '' }), { min: 0, max: 0 });
+  assert.equal(sqlParameterRange({ kind: 'procedure', signature: 'args_ VARIADIC VARCHAR2' }), null);
+  assert.equal(sqlParameterRange({ kind: 'procedure', signature: 'args_ VARCHAR2...' }), null);
+  assert.equal(sqlParameterRange({ kind: 'function', signature: 'UNCERTAIN' }), null);
+  assert.equal(sqlParameterRange({ kind: 'projection', signature: '' }), null);
+});
 
 function model(sources) {
   const files = sources.map(([kind, layer, name, text, members = []], id) => {
@@ -35,6 +58,7 @@ END;`]]);
   assert.equal(issues.length, 1);
   assert.deepEqual([issues[0].code, issues[0].severity, issues[0].name, issues[0].line],
     ['COLUMN_AMBIGUOUS', 'error', 'CARRIER_CODE', 2]);
+  assert.equal(issues[0].fromLine, 2);
   assert.deepEqual(issues[0].candidates.sort((a, b) => a - b), [1, 2]);
 });
 
@@ -56,6 +80,17 @@ END;`;
   assert.deepEqual(result.issues[3], []);
 });
 
+test('distinguishes a datetime field name in EXTRACT from an unqualified table column', () => {
+  const result = model([
+    ['entity', 'Core', 'Depot', entity('Depot', attr('OpenedOn', 'DATE'))],
+    ['entity', 'Core', 'Calendar', entity('Calendar', attr('Year', 'NUMBER'))],
+    ['entity', 'Cust', 'Depot', entity('Depot', attr('Year', 'NUMBER'))],
+    ['plsql', 'Core', 'Loader', `SELECT EXTRACT(YEAR FROM d.opened_on) FROM depot d, calendar c;
+SELECT year FROM depot d, calendar c;`],
+  ]);
+  assert.deepEqual(result.issues[3].map(issue => issue.line), [2]);
+});
+
 test('analyzes CTE bodies, sibling UNION branches and nested queries independently', () => {
   const input = `WITH dispatch AS (
   SELECT carrier_code FROM parcel p, carrier c
@@ -64,6 +99,46 @@ UNION ALL SELECT p.carrier_code FROM parcel p, carrier c;
 SELECT (SELECT carrier_code FROM parcel p, carrier c) item FROM dual;`;
   const result = model([...relations, ['plsvc', 'Cust', 'Dispatch', input]]);
   assert.deepEqual(result.issues[3].map(issue => issue.line), [2, 5]);
+});
+
+test('exposes exact physical relation offsets from each SELECT scope', () => {
+  const input = `WITH active_units AS (SELECT id FROM unit_base),
+  approved AS (SELECT unit_id FROM approve_base)
+SELECT d.id, (SELECT value_ FROM checkpoints) checkpoint
+FROM &AO..delivery_tab d, carrier_tab c
+JOIN "SHIPMENT_TAB" p ON p.id = c.id
+JOIN approved a ON a.unit_id = p.id
+JOIN active_units u ON u.id = d.id
+JOIN &AO..active_units own ON own.id = d.id
+JOIN external_schema.inbound_tab v ON v.id = p.id
+JOIN remote_tab@external_site r ON r.id = p.id
+WHERE d.id IN (SELECT id FROM routing);
+-- SELECT * FROM comment_tab;
+Log(q'[SELECT * FROM quoted_tab]');
+DELETE FROM deletion_target WHERE id IN (SELECT id FROM obsolete_tab);`;
+  const result = model([['plsvc', 'Core', 'Dispatch', input]]);
+  assert.deepEqual(result.files[0].oracle.relationRefs.map(ref => [ref.name, ref.offset]), [
+    ['UNIT_BASE', input.indexOf('unit_base')], ['APPROVE_BASE', input.indexOf('approve_base')],
+    ['CHECKPOINTS', input.indexOf('checkpoints')], ['DELIVERY_TAB', input.indexOf('delivery_tab')],
+    ['CARRIER_TAB', input.indexOf('carrier_tab')], ['SHIPMENT_TAB', input.indexOf('"SHIPMENT_TAB"')],
+    ['ACTIVE_UNITS', input.indexOf('active_units own')], ['ROUTING', input.indexOf('routing')],
+    ['OBSOLETE_TAB', input.indexOf('obsolete_tab')],
+  ]);
+});
+
+test('reports possible physical reads even when conditional SQL branches preclude column analysis', () => {
+  const input = `SELECT code
+$IF Component_Delivery_SYS.INSTALLED $THEN FROM delivery_tab
+$ELSE FROM warehouse_tab $END;`;
+  const result = model([['plsvc', 'Core', 'Dispatch', input]]);
+  assert.deepEqual(result.files[0].oracle.relationRefs.map(ref => ref.name), ['DELIVERY_TAB', 'WAREHOUSE_TAB']);
+  assert.deepEqual(result.issues[0], []);
+});
+
+test('ORDER BY on a compound query resolves the first SELECT output name', () => {
+  const result = model([...relations, ['plsvc', 'Core', 'Dispatch', `SELECT 1 AS carrier_code FROM dual
+UNION ALL SELECT 2 AS other FROM parcel p, carrier c ORDER BY carrier_code;`]]);
+  assert.deepEqual(result.issues[3], []);
 });
 
 test('handles added expressions in overridden views and leaves existing ambiguous queries alone', () => {
@@ -167,6 +242,8 @@ test('selects function overloads by arity and suppresses uncertain types', () =>
     { kind: 'function', name: 'Unclear', signature: 'X_ IN NUMBER RETURN NUMBER', line: 8 },
     { kind: 'function', name: 'Unclear', signature: 'X_ IN VARCHAR2 RETURN VARCHAR2', line: 11 },
     { kind: 'function', name: 'Cycle', signature: ' RETURN DISPATCH.MISSING%TYPE', line: 14 },
+    { kind: 'function', name: 'UncertainArity', signature: 'X_ IN NUMBER RETURN VARCHAR2', line: 17 },
+    { kind: 'function', name: 'UncertainArity', signature: 'X_ VARIADIC NUMBER RETURN NUMBER', line: 20 },
   ];
   const result = model([
     ['plsql', 'Core', 'Carrier', '', authored],
@@ -174,7 +251,8 @@ test('selects function overloads by arity and suppresses uncertain types', () =>
       attr('Wrong', 'NUMBER', expr("Carrier_API.Read_Item(1, 'abc')")) +
       attr('Maybe', 'NUMBER', expr('Carrier_API.Unclear(x)')) +
       attr('Missing', 'NUMBER', expr('Carrier_API.Cycle()')) +
-      attr('Intentional', 'NUMBER', expr('TO_NUMBER(Carrier_API.Unclear(x))')))],
+      attr('Intentional', 'NUMBER', expr('TO_NUMBER(Carrier_API.Unclear(x))')) +
+      attr('UnknownArity', 'NUMBER', expr('Carrier_API.UncertainArity(x)')))],
   ]);
   assert.deepEqual(result.issues[1].map(x => x.name), ['Wrong']);
 });
@@ -190,6 +268,14 @@ test('indexes only public enabled attribute getters, with keys, lines and typed 
     ['TEST_PART_API.GET', 'TEST_PART_API.GET_MODE', 'TEST_PART_API.GET_MODE_DB', 'TEST_PART_API.GET_TITLE']);
   const [generated] = result.generated.get('TEST_PART_API.GET_TITLE');
   assert.deepEqual([generated.id, generated.line, generated.arity, generated.returnType, generated.attribute], [0, 2, 1, 'TEXT(40)', 'Title']);
+});
+
+test('generates a database getter for an enumerated lookup only', () => {
+  const attrs = attr('Currency', 'LOOKUP', xmlFlag('IS_PUBLIC') + '<ENUMERATION_NAME>CurrencyCode</ENUMERATION_NAME>') +
+    attr('Label', 'LOOKUP', xmlFlag('IS_PUBLIC'));
+  const result = model([['entity', 'Core', 'Warehouse', entity('Warehouse', attrs)]]);
+  assert.equal(result.generated.get('WAREHOUSE_API.GET_CURRENCY_DB')[0].returnType, 'TEXT');
+  assert.equal(result.generated.has('WAREHOUSE_API.GET_LABEL_DB'), false);
 });
 
 test('records dependency evidence for generated methods backed by a derived public field', () => {
@@ -227,6 +313,54 @@ test('derives types from explicit table definitions and omits text of literal va
   assert.doesNotMatch(JSON.stringify(result.files[1].oracle), /value for inference only/);
 });
 
+test('uses column declarations in IFS TABLE IS storage', () => {
+  const result = model([
+    ['storage', 'Core', 'Supply', 'TABLE Supply_Registry_Tab IS\n (description VARCHAR2(28), item_no NUMBER NOT NULL);'],
+    ['plsql', 'Core', 'Supply', '', [{ kind: 'function', name: 'Describe_Item', signature: 'RETURN SUPPLY_REGISTRY_TAB.DESCRIPTION%TYPE', line: 2 }]],
+    ['entity', 'Cust', 'Delivery', entity('Delivery', attr('ItemLabel', 'TEXT', '<LENGTH>20</LENGTH>' + expr('Supply_API.Describe_Item()')))],
+  ]);
+  assert.deepEqual(result.issues[2].map(issue => issue.actual), ['TEXT(28)']);
+  assert.equal(result.files[0].oracle.relations[0].complete, true);
+});
+
+test('follows a straight return to a local or package variable declared with %TYPE', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'floorplan-return-anchor-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const core = path.join(root, 'core'), cust = path.join(root, 'cust');
+  await Promise.all([mkdir(core), mkdir(cust)]);
+  const implementations = `layer Core;
+package_code_ PUBLISHER_TAB.title%TYPE;
+FUNCTION Load_Title RETURN VARCHAR2 IS
+BEGIN
+  RETURN package_code_;
+END Load_Title;
+FUNCTION Read_Local RETURN VARCHAR2 IS
+  local_code_ PUBLISHER_TAB.title%TYPE;
+BEGIN
+  IF local_code_ IS NULL THEN RETURN NULL; END IF;
+  RETURN local_code_;
+END Read_Local;
+FUNCTION Conflicting RETURN VARCHAR2 IS
+  local_code_ PUBLISHER_TAB.title%TYPE;
+BEGIN
+  IF local_code_ IS NULL THEN RETURN local_code_; END IF;
+  RETURN 'an unconstrained fallback';
+END Conflicting;`;
+  const customAttrs = ['Load_Title', 'Read_Local', 'Conflicting'].map((method, i) =>
+    attr('RequestedTitle' + i, 'TEXT', '<LENGTH>12</LENGTH>' + expr('Publisher_API.' + method + '()'))).join('\n');
+  await Promise.all([
+    writeFile(path.join(core, 'Publisher.entity'), entity('Publisher', attr('Title', 'TEXT', '<LENGTH>42</LENGTH>'))),
+    writeFile(path.join(core, 'Publisher.plsql'), implementations),
+    writeFile(path.join(cust, 'Delivery-Cust.entity'), entity('Delivery', customAttrs)),
+  ]);
+  const index = await indexRelease({ label: 'return anchors', core, cust, workers: 0 });
+  const delivery = index.files.find(file => file.name === 'Delivery');
+  const issues = index.issues[delivery.id].filter(issue => issue.code === 'DATATYPE_MISMATCH');
+  assert.deepEqual(issues.map(issue => [issue.name, issue.actual]), [['RequestedTitle0', 'TEXT(42)'], ['RequestedTitle1', 'TEXT(42)']]);
+  assert.deepEqual(issues[0].evidence.map(step => step.line), [3, 5, 2, 1]);
+  assert.deepEqual(issues[1].evidence.map(step => step.line), [7, 11, 8, 1]);
+});
+
 test('locates legacy table creation in installation scripts without evaluating PL/SQL', async t => {
   const sources = [
     ['cre', 'Core', 'LegacyShipping', `BEGIN
@@ -241,6 +375,13 @@ test('locates legacy table creation in installation scripts without evaluating P
   EXECUTE IMMEDIATE 'CREATE TABLE Partial' || Get_Configured_Name();
   -- Database_SYS.Create_Table('Never_Created_Tab', columns_);
   Log('CREATE TABLE Also_Not_Created_Tab');
+  Installation_SYS.Create_Temporary_Table('Event_Queue_Tab', columns_, TRUE);
+END;
+/
+DECLARE
+  staging_name_ VARCHAR2(30) := 'Supply_Event_Tab';
+BEGIN
+  Installation_SYS.Create_Temporary_Table(staging_name_, columns_, TRUE);
 END;
 /`],
     ['plsql', 'Cust', 'Dispatch', 'BEGIN SELECT COUNT(*) INTO count_ FROM Ship_Registry_Tab; END;'],
@@ -249,7 +390,7 @@ END;
   const declarations = result.files[0].oracle.relations;
   assert.deepEqual(declarations.map(x => [x.name, x.line, x.complete]), [
     ['SHIP_REGISTRY_TAB', 3, false], ['BATCH_STAGING_TAB', 6, false],
-    ['DRIVER_CACHE_TAB', 7, false], ['SHIPMENT_CACHE_TAB', 9, false],
+    ['DRIVER_CACHE_TAB', 7, false], ['SHIPMENT_CACHE_TAB', 9, false], ['EVENT_QUEUE_TAB', 13, false], ['SUPPLY_EVENT_TAB', 19, false],
   ]);
   const root = await mkdtemp(path.join(tmpdir(), 'floorplan-db-script-'));
   t.after(() => rm(root, { recursive: true, force: true }));

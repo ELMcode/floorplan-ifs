@@ -1,4 +1,5 @@
 import { keyForMember } from './parse.mjs';
+import { inspectContractChanges } from './upgrade-contracts.mjs';
 
 const bounded = (value, fallback, min, max) => {
   const n = Number.parseInt(value, 10);
@@ -234,12 +235,14 @@ export function compareReleases(before, after) {
       const nextBase = only(right.get(key.replace(/^Cust:/, 'Core:')));
       overrideRisks(file, previousBase, nextBase, oldFile, before, after, risks);
       if (oldFile) {
+        const lostReferences = new Set();
         const prior = new Set(before.issues[oldFile.id].filter(i => i.code === 'UNRESOLVED' || i.code === 'AMBIGUOUS')
           .map(i => i.kind + ':' + codeKey(i.name)));
         const previousEdges = new Set(before.out[oldFile.id].map(e => e.kind + ':' + codeKey(e.name)));
         for (const issue of after.issues[newFile.id]) {
           const ref = issue.kind + ':' + codeKey(issue.name);
           if ((issue.code === 'UNRESOLVED' || issue.code === 'AMBIGUOUS') && !prior.has(ref) && previousEdges.has(ref)) {
+            lostReferences.add(ref);
             risks.push({ code: 'DEPENDENCY_LOST', reason: 'A previously resolved reference is now unresolved or ambiguous.',
               member: issue.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
               component: file.component, line: issue.line, before: oldFile.id, after: newFile.id,
@@ -258,6 +261,7 @@ export function compareReleases(before, after) {
             member: issue.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
             component: file.component, line: issue.line, before: oldFile.id, after: newFile.id, afterLine: issue.line });
         }
+        risks.push(...inspectContractChanges(before, after, oldFile, newFile, lostReferences, target => only(right.get(keyOf(target)))));
       }
     }
   }

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { attributeOrigins, compilerGuards, marbleScopes } from './source-context.mjs';
-import { extractOracleModel } from './oracle-model.mjs';
+import { extractOracleModel, sqlCallArity } from './oracle-model.mjs';
 
 const modelKinds = new Set(['entity', 'enumeration', 'utility', 'client', 'projection', 'fragment', 'bo',
   'report', 'offline', 'app', 'lobbyelement', 'lobbydatasource', 'analysismodel', 'analysisdatasource',
@@ -115,7 +115,9 @@ function annotations(code, offset) {
   return found.reverse().join('\n');
 }
 
-function readSql(code, add, members, raw = code) {
+const guardsFor = (code, raw) => code.includes('$') ? compilerGuards(code, raw) : () => [];
+
+function readSql(code, add, members, raw = code, guardsAt = guardsFor(code, raw)) {
   const packages = [];
   for (const m of code.matchAll(new RegExp('\\bPACKAGE\\s+(?:BODY\\s+)?(' + ident + ')\\s+(?:AS|IS|AUTHID)\\b', 'gi'))) packages.push(m[1]);
   for (const m of code.matchAll(/^[ \t]*(PROCEDURE|FUNCTION)\s+([A-Za-z][\w$#]*)\s*(\()?/gim)) {
@@ -136,15 +138,21 @@ function readSql(code, add, members, raw = code) {
   for (let i = 0; i < members.length; i++) {
     if (!members[i].declaration) members[i].blockEnd = members[i + 1]?.offset ?? code.length;
   }
-  const guardsAt = code.includes('$') ? compilerGuards(code, raw) : () => [];
   for (const m of code.matchAll(/\b([A-Za-z][\w$#]*_(?:API|SYS|RPI|SVC))\s*\.\s*([A-Za-z][\w$#]*)\s*\(/gi)) {
-    add('call', m[1] + '.' + m[2], m.index, undefined, guardsAt(m.index));
+    add('call', m[1] + '.' + m[2], m.index, undefined, guardsAt(m.index), sqlCallArity(code, raw, m.index + m[0].length - 1));
+  }
+  for (const m of code.matchAll(/(?:^[ \t]*|\b(?:RETURN|THEN|ELSE|BEGIN)[ \t]+|:=[ \t]*)([A-Za-z][\w$#]*_(?:API|SYS|RPI|SVC))[ \t]*\.[ \t]*([A-Za-z][\w$#]*)[ \t]*;/gim)) {
+    const offset = m.index + m[0].indexOf(m[1]);
+    add('call', m[1] + '.' + m[2], offset, undefined, guardsAt(offset), 0, { bare: true });
   }
   if (members.length) {
     const routines = new Set(members.map(member => upper(member.name)));
     for (const m of code.matchAll(/(?<![\w.$#])([A-Za-z][\w$#]*)[ \t]*\(/g)) {
-      if (!routines.has(upper(m[1])) || /(?:\bPROCEDURE|\bFUNCTION|\.)\s*$/i.test(code.slice(Math.max(0, m.index - 32), m.index))) continue;
-      add('local-call', m[1], m.index, undefined, guardsAt(m.index));
+      const declared = routines.has(upper(m[1]));
+      if ((!declared && !/[A-Za-z0-9]__{1,3}$/.test(m[1])) ||
+          /(?:\bPROCEDURE|\bFUNCTION|\.)\s*$/i.test(code.slice(Math.max(0, m.index - 32), m.index))) continue;
+      add('local-call', m[1], m.index, undefined, guardsAt(m.index),
+        sqlCallArity(code, raw, m.index + m[0].length - 1), declared ? undefined : { localCandidate: true });
     }
   }
   const ctes = new Map();
@@ -167,7 +175,9 @@ function readSql(code, add, members, raw = code) {
   for (const m of code.matchAll(/^\s*(?:(?:CREATE\s+(?:OR\s+REPLACE\s+)?)?(?:MATERIALIZED\s+)?VIEW|(?:CREATE\s+(?:GLOBAL\s+TEMPORARY\s+)?)?TABLE)\s+(?:(?:&\w+|\w+)\.\.?)?([A-Za-z][\w$#]*)/gim)) {
     const at = m.index + m[0].search(/\S/);
     const annotation = /@(Override|Overtake)\b/i.exec(annotations(code, at));
-    members.push({ kind: 'relation', name: m[1], offset: at, end: m.index + m[0].length,
+    const end = m.index + m[0].length;
+    const terminator = code.indexOf(';', end);
+    members.push({ kind: 'relation', name: m[1], offset: at, end, blockEnd: terminator < 0 ? code.length : terminator + 1,
       ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
   }
   return packages;
@@ -186,7 +196,7 @@ function readMarble(code, kind, add, members, raw) {
   if (kind === 'app') for (const m of code.matchAll(/^\s*clientmodel\s+([A-Za-z]\w*)\s*;/gim)) {
     add('client', m[1], m.index + m[0].toLowerCase().indexOf('clientmodel'));
   }
-  for (const m of code.matchAll(/^[ \t]*(entityset|singleton|entity|query|virtual|structure|action|function|page|list|group|selector|command|reference|array|aggregate|attribute|dialog|assistant)\s+([A-Za-z]\w*)([^;{\r\n]*)/gim)) {
+  for (const m of code.matchAll(/^[ \t]*(entityset|singleton|entity|query|virtual|structure|action|function|parameter|enumeration|page|list|group|selector|command|initcontext|reference|array|aggregate|attribute|dialog|assistant)\s+([A-Za-z]\w*)([^;{\r\n]*)/gim)) {
     const [type, name] = [m[1].toLowerCase(), m[2]];
     const binding = /\b(for|using)\s+([A-Za-z]\w*)/i.exec(m[3]);
     const context = annotations(code, m.index);
@@ -196,7 +206,7 @@ function readMarble(code, kind, add, members, raw) {
     members.push({ kind: type, name, offset: m.index, end: m.index + m[0].length,
       signature: upper(m[3].trim().replace(/\s+/g, ' ')), ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
     if (binding && /^(entityset|singleton)$/.test(type) && kind !== 'client') add('entity', binding[2], m.index, qualifier, guards);
-    if (binding && /^(page|list|group|selector|dialog|assistant)$/.test(type)) add('binding', binding[2], m.index);
+    if (binding && /^(page|list|group|selector|command|dialog|assistant)$/.test(type)) add('binding', binding[2], m.index);
     if (type === 'entity' && kind !== 'client') {
       const using = /\busing\s+(?:(?:entity|query|virtual|structure)\s+)?([A-Za-z]\w*)/i.exec(m[3]);
       add('entity', using?.[1] ?? name, m.index, qualifier, guards);
@@ -206,18 +216,31 @@ function readMarble(code, kind, add, members, raw) {
       if (target) add('entity', target[1], m.index, qualifier, guards);
     }
   }
-  for (const m of code.matchAll(/\bcall\s+([A-Za-z]\w*)\s*\(/gi)) add('action', m[1], m.index);
+  for (const m of code.matchAll(/\b(?:call|bulkcall)\s+([A-Za-z]\w*)\s*\(/gi)) add('action', m[1], m.index);
   for (const m of code.matchAll(/\b(?:Enumeration|EnumerationRef)\s*\(\s*([A-Za-z]\w*)\s*\)/gi)) add('enumeration', m[1], m.index);
   for (const m of code.matchAll(/\bmainentity\s+([A-Za-z]\w*)\b/gi)) add('entity', m[1], m.index);
   marbleScopes(code, raw, members);
+  const operationParameters = new Map();
   for (const member of members) {
+    if (member.kind === 'parameter' && ['action', 'function'].includes(member.parent?.kind)) {
+      if (!operationParameters.has(member.parent)) operationParameters.set(member.parent, []);
+      const mandatory = /^\s*\{\s*mandatory\s*=\s*true\s*;\s*\}/i.test(code.slice(member.end, member.blockEnd));
+      operationParameters.get(member.parent).push([upper(member.name), normalizeType(member.signature), mandatory]);
+    }
     if (member.depth && !member.blockEnd && ['command', 'group', 'list', 'selector', 'dialog', 'assistant'].includes(member.kind) &&
         code[member.end] === ';') {
       member.reference = true;
       add('ui-use', member.name, member.offset);
     }
   }
+  for (const operation of members) {
+    if (operation.kind === 'action' || operation.kind === 'function') {
+      operation.contractSignature = JSON.stringify([normalizeType(operation.signature), operationParameters.get(operation) ?? []]);
+    }
+  }
 }
+
+const normalizeType = type => type.replace(/\s*([()<>,.])\s*/g, '$1');
 
 function xmlModel(code, kind, logicalName, add, members) {
   for (const m of code.matchAll(/<(ATTRIBUTE|VALUE|ASSOCIATION)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi)) {
@@ -236,7 +259,7 @@ function xmlModel(code, kind, logicalName, add, members) {
     const expression = /<DB_SQL_IMPLEMENTATION>\s*(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?\s*<\/DB_SQL_IMPLEMENTATION>/i.exec(m[0]);
     if (expression) {
       const offset = m.index + expression.index + expression[0].indexOf(expression[1]);
-      readSql(mask(expression[1], true), (kind, name, local) => add(kind, name, offset + local), []);
+      readSql(mask(expression[1], true), (kind, name, local, ...target) => add(kind, name, offset + local, ...target), [], expression[1]);
     }
   }
   if (kind !== 'entity') return [];
@@ -259,14 +282,16 @@ export function parseArtifact(relative, kind, layer, bytes) {
   const marker = segments.findIndex((s) => /^(?:model|source)$/i.test(s));
   const folderComponent = marker >= 0 && marker + 2 < segments.length ? segments[marker + 1] : segments[0];
   const fallback = /^[A-Za-z][\w$#]*$/.test(folderComponent) && segments.length > 1 ? upper(folderComponent) : 'UNASSIGNED';
-  const add = (kind, name, offset, qualifier, guards) => {
-    refs.push({ kind, name, offset, ...(qualifier ? { qualifier: upper(qualifier) } : {}), ...(guards?.length ? { guards } : {}) });
+  const add = (kind, name, offset, qualifier, guards, arity, metadata) => {
+    refs.push({ kind, name, offset, ...(qualifier ? { qualifier: upper(qualifier) } : {}),
+      ...(guards?.length ? { guards } : {}), ...(Number.isInteger(arity) ? { arity } : {}), ...metadata });
   };
   let component;
   let declaredLayer;
   let name;
   let packages = [];
   let relations = [];
+  let sourceGuards;
   let declaration = 1;
   if (kind === 'component') {
     name = fallback;
@@ -294,14 +319,15 @@ export function parseArtifact(relative, kind, layer, bytes) {
     const code = mask(raw, sql, sql ? undefined : (start, value) => {
       const property = /\b(from|where|fetch|implementation|sql)\s*=\s*$/i.exec(raw.slice(Math.max(0, start - 70), start));
       if (!property) return;
-      const local = (kind, name, offset) => add(kind, name, start + 1 + offset);
+      const local = (kind, name, offset, ...target) => add(kind, name, start + 1 + offset, ...target);
       if (/^from$/i.test(property[1]) && /^[A-Za-z][\w$#]*$/.test(value)) local('read', value, 0);
       readSql(mask(value, true), local, [], value);
     });
     component = /^\s*component\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     declaredLayer = /^\s*layer\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     if (sql) {
-      packages = readSql(code, add, members, raw);
+      sourceGuards = guardsFor(code, raw);
+      packages = readSql(code, add, members, raw, sourceGuards);
     } else {
       const keyword = kind === 'bo' ? 'businessobject' : kind === 'app' ? 'appname' : kind;
       const definition = new RegExp('^[ \\t]*' + keyword + '\\s+([A-Za-z]\\w*)\\s*;', 'im').exec(code);
@@ -310,17 +336,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
       readMarble(code, kind, add, members, raw);
     }
   }
-  attributeOrigins(members, refs, loc.at);
-  const references = new Map();
-  for (const { offset, origin: nearest, ...ref } of refs) {
-    const origin = ref.kind === 'ui-use' && nearest?.reference ? nearest.parent : nearest;
-    const sourceMember = origin ? keyForMember({ ...origin, line: loc.at(origin.offset) }) : undefined;
-    if (origin?.guards?.length) ref.guards = [...new Set([...(ref.guards ?? []), ...origin.guards])].sort();
-    const key = [ref.kind, upper(ref.name), ref.qualifier, ref.guards?.join(','), sourceMember].join(':');
-    if (!references.has(key)) references.set(key, { ...ref, name: owned(ref.name), line: loc.at(offset), ...(sourceMember ? { sourceMember } : {}) });
-  }
-  for (let i = 0; i < members.length; i++) {
-    const member = members[i];
+  for (const member of members) {
     member.name = owned(member.name);
     if (member.signature) member.signature = owned(member.signature);
     member.line = loc.at(member.offset);
@@ -331,16 +347,32 @@ export function parseArtifact(relative, kind, layer, bytes) {
       member.fingerprint = digest(text);
       if (/\$(?:TEXT)?SEARCH\b/i.test(text)) member.searchPatch = true;
     }
+  }
+  const record = { path: relative, kind, layer, component: component ? upper(component) : fallback,
+    declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
+    lines: loc.lines, hash: digest(bytes), members, packages: packages.map(owned), relations: relations.map(owned) };
+  const model = extractOracleModel(raw, record);
+  if (model) {
+    for (const source of model.relationRefs ?? []) add('read', source.name, source.offset, undefined, sourceGuards?.(source.offset));
+    delete model.relationRefs;
+    if (Object.keys(model).length) record.oracle = model;
+  }
+  attributeOrigins(members, refs, loc.at);
+  const references = new Map();
+  for (const { offset, origin: nearest, ...ref } of refs) {
+    const origin = ref.kind === 'ui-use' && nearest?.reference ? nearest.parent : nearest;
+    const sourceMember = origin ? keyForMember(origin) : undefined;
+    if (origin?.guards?.length) ref.guards = [...new Set([...(ref.guards ?? []), ...origin.guards])].sort();
+    const key = [ref.kind, upper(ref.name), ref.qualifier, ref.guards?.join(','), sourceMember, ref.arity].join(':');
+    if (!references.has(key)) references.set(key, { ...ref, name: owned(ref.name), line: loc.at(offset), ...(sourceMember ? { sourceMember } : {}) });
+  }
+  for (const member of members) {
     delete member.parent;
     delete member.offset;
     delete member.end;
     delete member.blockEnd;
   }
-  const record = { path: relative, kind, layer, component: component ? upper(component) : fallback,
-    declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
-    lines: loc.lines, hash: digest(bytes), members, refs: [...references.values()], packages: packages.map(owned), relations: relations.map(owned) };
-  const model = extractOracleModel(raw, record);
-  if (model) record.oracle = model;
+  record.refs = [...references.values()];
   return record;
 }
 

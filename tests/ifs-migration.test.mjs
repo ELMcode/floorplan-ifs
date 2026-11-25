@@ -60,3 +60,87 @@ test('migration replay keeps unmodified Cust risks visible and avoids a causal c
   assert.equal(result.counts.unchanged, 1);
   assert.equal(listReplay(result, { status: 'addressed' }).total, 0);
 });
+
+test('forecasts changed and missing Core routines when their package name still resolves', async t => {
+  const packageBody = (type, keepRemoved) => `layer Core;
+PROCEDURE Post(value_ IN ${type}) IS
+BEGIN
+  NULL;
+END Post;
+${keepRemoved ? 'PROCEDURE Legacy(value_ IN NUMBER) IS\nBEGIN\n NULL;\nEND Legacy;' : ''}
+PROCEDURE Stable(value_ IN NUMBER) IS
+BEGIN
+  NULL;
+END Stable;`;
+  const caller = body => `layer Cust;
+PROCEDURE Run IS
+BEGIN
+${body}
+END Run;`;
+  const oldCore = await input(t, { 'demo/Plan.plsql': packageBody('NUMBER', true) });
+  const newCore = await input(t, { 'demo/Plan.plsql': packageBody('VARCHAR2', false) });
+  const oldCust = await input(t, { 'demo/Work-Cust.plsql': caller(
+    '  Plan_API.Post(1);\n  Plan_API.Legacy(1);\n  Plan_API.Stable(1);') });
+  const delivered = await input(t, { 'demo/Work-Cust.plsql': caller(
+    '  Plan_API.Post(\'1\');\n  Plan_API.Stable(1);') });
+  const config = [{ label: '23.2.7', core: oldCore, cust: oldCust }, { label: '25.2.6', core: newCore, cust: delivered }];
+  const before = await indexRelease(config[0]);
+  const after = await indexRelease(config[1]);
+  const replay = await migrationReplay(config, before, after);
+  const risks = new Map(replay.rows.map(item => [item.code, item]));
+  assert.equal(replay.rows.length, 2);
+  const changed = risks.get('REFERENCED_SIGNATURE_CHANGED');
+  assert.equal(changed.member, 'Plan_API.Post');
+  assert.equal(changed.status, 'still-reported');
+  assert.equal(changed.beforeLine, 2);
+  assert.equal(after.files[changed.newCore].name, 'Plan');
+  const removed = risks.get('REFERENCED_MEMBER_MISSING');
+  assert.equal(removed.member, 'Plan_API.Legacy');
+  assert.equal(removed.status, 'addressed');
+  assert.equal(removed.oldCustLine, 5);
+  assert.equal(replay.changedCustWithAlarm, 1);
+});
+
+test('compares Marble action parameters without confusing their formatting with a new signature', async t => {
+  const api = (datatype, indent) => `projection Orders;
+component DEMO;
+layer Core;
+action Submit {
+${indent}parameter OrderNo ${datatype};
+}
+action Retry {
+${indent}parameter Attempts Number ${indent}(6, 0);
+}
+`;
+  const from = await input(t, { 'demo/Orders.projection': api('Text', '  ') });
+  const to = await input(t, { 'demo/Orders.projection': api('Integer', '    ') });
+  const cust = await input(t, { 'demo/OrdersPage-Cust.client': `client OrdersPage;
+component DEMO;
+layer Cust;
+projection Orders;
+command SubmitOrder {
+  execute {
+    call Submit(OrderNo);
+    call Retry(3);
+  }
+}
+` });
+  const releases = [{ label: 'initial', core: from, cust }, { label: 'target', core: to, cust }];
+  const before = await indexRelease(releases[0]);
+  const after = await indexRelease(releases[1]);
+  const replay = await migrationReplay(releases, before, after);
+  assert.deepEqual(replay.rows.map(({ code, member }) => [code, member]), [
+    ['REFERENCED_SIGNATURE_CHANGED', 'Submit'],
+  ]);
+});
+
+test('forecasts a changed view declaration underneath its Cust override', async t => {
+  const oldCore = await input(t, { 'demo/Orders.views': 'VIEW Orders IS\n  SELECT id FROM orders_tab;\n' });
+  const newCore = await input(t, { 'demo/Orders.views': 'VIEW Orders IS\n  SELECT id, status FROM orders_tab;\n' });
+  const cust = await input(t, { 'demo/Orders-Cust.views': '@Override\nVIEW Orders IS\n  SELECT id, notes FROM orders_tab;\n' });
+  const config = [{ label: 'before', core: oldCore, cust }, { label: 'after', core: newCore, cust }];
+  const before = await indexRelease(config[0]), after = await indexRelease(config[1]);
+  const replay = await migrationReplay(config, before, after);
+  assert.ok(replay.rows.some(item => item.code === 'CORE_DECLARATION_CHANGED' && item.member === 'Orders' &&
+    item.beforeLine === 1 && item.afterLine === 1));
+});

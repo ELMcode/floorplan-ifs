@@ -8,13 +8,20 @@ const projectionDefinitions = new Set(['entityset', 'entity', 'query', 'virtual'
 const clientDefinitions = new Set(['page', 'list', 'group', 'selector', 'command', 'dialog', 'assistant', 'card',
   'fieldset', 'sheet', 'searchcontext', 'menu', 'navigator', 'chart', 'calendar', 'tree', 'map', 'workflow']);
 const sharedDefinitions = new Set(['singleton']);
+const datasourceNames = new Set(['entity', 'query', 'virtual', 'structure', 'summary', 'singleton']);
 const generatedEntities = new Set(['entity', 'utility', 'enumeration']);
 const generatedServices = new Set(['projection', 'fragment']);
 const overrideAnnotation = member => ['override', 'overtake'].includes(member.annotation?.toLowerCase());
-const definitionKey = member => member.kind + ':' + upper(member.name);
+const definitionKey = member => {
+  const nameSpace = datasourceNames.has(member.kind) ? 'datasource' : member.kind;
+  const binding = member.kind === 'command' ? /^FOR\s+([A-Z]\w*)\b/i.exec(member.signature ?? '')?.[1] : undefined;
+  return nameSpace + ':' + upper(member.name) + (binding ? ':' + upper(binding) : '');
+};
 const fragmentKey = file => [file.kind, file.component, upper(file.name)].join(':');
 const modelKey = file => file.component + ':' + folded(file.name);
 const location = (file, line, message) => ({ id: file.id, line, message });
+const includeLocation = (files, edge) => location(files[edge.source], edge.line,
+  files[edge.source].name + ' includes ' + files[edge.target].name + '.');
 
 function groupBy(map, key, value) {
   const group = map.get(key);
@@ -183,7 +190,7 @@ function section(file, member) {
 }
 
 function marbleDefinition(member) {
-  return (member.depth ?? 0) === 0 && member.definition !== false &&
+  return (member.depth ?? 0) === 0 && member.definition !== false && !member.reference &&
     (projectionDefinitions.has(member.kind) || clientDefinitions.has(member.kind) || sharedDefinitions.has(member.kind));
 }
 
@@ -192,24 +199,30 @@ function allDefinitions(closure, coreOnly, expectedSection, includeBound = false
   for (const unit of closure.keys()) {
     for (const file of unit.files) {
       if (coreOnly && file.layer !== 'Core') continue;
+      let owner;
       for (const member of file.members) {
+        if ((member.depth ?? 0) === 0) owner = member;
         const namespace = section(file, member);
         if (namespace && expectedSection && namespace !== expectedSection) continue;
-        const bound = includeBound && member.depth === 1 && member.definition !== false && namespace === 'projection' &&
+        const bound = includeBound && member.depth === 1 && member.definition !== false && !member.reference && namespace === 'projection' &&
           (member.kind === 'action' || member.kind === 'function') && /^(entity|query|virtual|summary|singleton):/i.test(member.scope ?? '');
         if (!bound && !marbleDefinition(member)) continue;
+        const inheritsOverride = Boolean(bound && owner && owner.endLine >= member.line && overrideAnnotation(owner) &&
+          upper(owner.kind + ':' + owner.name) === upper(member.scope));
         const key = definitionKey(member) + (bound ? ':' + upper(member.scope) : '');
-        groupBy(symbols, key, { file, member, unit, namespace });
+        groupBy(symbols, key, { file, member, unit, namespace, inheritsOverride });
       }
     }
   }
   return symbols;
 }
 
-function custIncludeOnPath(unit, reached, byFile, files) {
+function includePath(unit, reached, byFile) {
+  const path = [];
   for (let edge = reached.get(unit); edge; edge = reached.get(byFile[edge.source])) {
-    if (files[edge.source].layer === 'Cust') return edge;
+    path.push(edge);
   }
+  return path.reverse();
 }
 
 function checkDuplicates(files, graph, issues, scope, redeclared) {
@@ -227,19 +240,26 @@ function checkDuplicates(files, graph, issues, scope, redeclared) {
     function report(consumer, reached, coreOnly) {
       if (reached.size < 2) return;
       for (const definitions of allDefinitions(reached, coreOnly, origin.kind, true).values()) {
-        const bases = definitions.filter(({ member }) => !overrideAnnotation(member) && !redeclared.has(member));
+        let bases = definitions.filter(({ member }) => !overrideAnnotation(member) && !redeclared.has(member));
+        if (bases.some(entry => entry.inheritsOverride) && bases.some(entry => !entry.inheritsOverride)) {
+          bases = bases.filter(entry => !entry.inheritsOverride);
+        }
         if (bases.length < 2) continue;
         const left = coreOnly ? bases[0] : bases.find(entry => entry.file.layer === 'Cust' || !baseline.has(entry.unit));
         if (!left) continue;
         const right = bases.find(entry => entry.unit !== left.unit);
         if (!right) continue;
-        const definingInclude = !coreOnly && left.file.layer === 'Core' ? custIncludeOnPath(left.unit, reached, byFile, files) : null;
+        const leftPath = includePath(left.unit, reached, byFile);
+        const rightPath = includePath(right.unit, reached, byFile);
+        const definingInclude = !coreOnly && left.file.layer === 'Core' ?
+          leftPath.findLast(edge => files[edge.source].layer === 'Cust') : null;
         const source = definingInclude ? files[definingInclude.source] : left.file.layer === 'Cust' ? left.file : consumer;
         const line = definingInclude?.line ?? (source.id === left.file.id ? left.member.line : consumer.line);
         const evidence = [location(consumer, consumer.line, 'The two fragment scopes reach this ' + origin.kind + '.'),
+          ...leftPath.map(edge => includeLocation(files, edge)),
           location(left.file, left.member.line, 'One declaration of ' + left.member.name + '.'),
+          ...rightPath.map(edge => includeLocation(files, edge)),
           location(right.file, right.member.line, 'Another declaration of ' + right.member.name + '.')];
-        if (definingInclude) evidence.push(location(source, line, 'This Cust include adds the conflicting declaration.'));
         const owner = left.member.scope ? ' under ' + left.member.scope.replace(':', ' ') : '';
         issues[source.id].push({ code: 'DUPLICATE_DEFINITION', severity: 'error', kind: left.member.kind,
           name: left.member.name, line, consumer: consumer.id, candidates: [left.file.id, right.file.id], evidence,
@@ -250,8 +270,11 @@ function checkDuplicates(files, graph, issues, scope, redeclared) {
   }
 }
 
-function generatedRoutine(file, member, models) {
+function generatedRoutine(file, member, models, hasCorePackage) {
   const name = upper(member.name);
+  const origin = file.kind === 'plsvc' ? generatedServices : generatedEntities;
+  const sources = models.filter(model => origin.has(model.kind));
+  if (file.kind !== 'views' && sources.length && !hasCorePackage && sources.every(model => model.layer === 'Cust')) return true;
   if (file.kind === 'plsvc') {
     return /^(?:(?:CRUD_)?(?:CREATE|READ|UPDATE|DELETE)|CHECK_(?:INSERT|UPDATE|DELETE))___$/.test(name) &&
       models.some(model => generatedServices.has(model.kind));
@@ -300,7 +323,7 @@ function checkOverrides(files, out, graph, issues) {
           !entry.unit?.files.some(base => base.layer === 'Core');
       }) ?? [];
       const base = lower.find(entry => entry.file.layer === 'Core' &&
-        (marbleUnit || entry.member.signature === member.signature));
+        (marbleUnit ? entry.unit === marbleUnit : entry.member.signature === member.signature));
       if (base && !marked) {
         redeclared.add(member);
         issues[file.id].push({ code: 'MISSING_OVERRIDE', severity: 'error', kind: member.kind, name: member.name,
@@ -313,9 +336,9 @@ function checkOverrides(files, out, graph, issues) {
       }
       if (lower.length || !marked) continue;
       const models = modelsByName.get(modelKey(file)) ?? [];
-      if (!marbleUnit && generatedRoutine(file, member, models)) continue;
-      const mayBeGenerated = !marbleUnit ? models.length > 0 : member.kind === 'entity';
-      issues[file.id].push({ code: 'OVERRIDE_NO_BASE', severity: mayBeGenerated ? 'info' : 'warning',
+      if (!marbleUnit && generatedRoutine(file, member, models, coreFiles.has(fragmentKey(file)))) continue;
+      const mayBeGenerated = Boolean(marbleUnit || models.length);
+      issues[file.id].push({ code: 'OVERRIDE_NO_BASE', severity: marbleUnit ? 'info' : 'warning',
         kind: member.kind, name: member.name, line: member.line,
         evidence: [location(file, member.line, 'The declaration is marked @' + (member.annotation.toLowerCase() === 'override' ? 'Override' : 'Overtake') + '.')],
         reason: 'No source declaration was found for the base of ' + member.name + '.',
@@ -324,6 +347,35 @@ function checkOverrides(files, out, graph, issues) {
     }
   }
   return redeclared;
+}
+
+function annotateFileCycles(files, out, byFile, issues, scope) {
+  const moves = [];
+  for (const file of files) {
+    for (const issue of issues[file.id]) {
+      if (issue.code !== 'INCLUDE_CYCLE' || !issue.candidates?.length) continue;
+      const members = issue.candidates;
+      const path = members.map((id, i) => out[id].find(edge =>
+        edge.kind === 'include' && edge.target === members[(i + 1) % members.length]));
+      if (path.some(edge => !edge)) continue;
+      const custom = path.filter(edge => files[edge.source].layer === 'Cust');
+      if (custom.length && scope === 'core') continue;
+      const anchor = custom.find(edge => byFile[edge.source]?.files.some(variant => variant.layer === 'Core')) ??
+        custom[0] ?? path.at(-1);
+      const start = path.indexOf(anchor);
+      const explanation = [...path.slice(start), ...path.slice(0, start)];
+      Object.assign(issue, { name: anchor.name, line: anchor.line, severity: 'error',
+        candidates: explanation.map(edge => edge.source), evidence: explanation.map(edge => includeLocation(files, edge)),
+        reason: custom.length ? 'The fragment includes form a cycle when Cust is included.' : 'The fragment includes form a cycle in Core.',
+        ...(custom.length ? { fix: 'Review the Cust include at the start of this path and break the cycle.' } : {}),
+      });
+      if (anchor.source !== file.id) moves.push({ from: file.id, to: anchor.source, issue });
+    }
+  }
+  for (const { from, to, issue } of moves) {
+    issues[from].splice(issues[from].indexOf(issue), 1);
+    issues[to].push(issue);
+  }
 }
 
 function checkCustCycles(files, { units, byFile }, issues) {
@@ -347,8 +399,7 @@ function checkCustCycles(files, { units, byFile }, issues) {
       reported.add(key);
       issues[start.source].push({ code: 'CUST_INCLUDE_CYCLE', severity: 'error', kind: 'include', name: start.name,
         line: start.line, candidates: path.map(edge => edge.target),
-        evidence: path.map(edge => location(files[edge.source], edge.line,
-          files[edge.source].name + ' includes ' + files[edge.target].name + '.')),
+        evidence: path.map(edge => includeLocation(files, edge)),
         reason: 'The effective fragment cycle appears after Core and Cust are combined.',
         fix: 'Break the circular include path by moving the shared declarations into a separate fragment.' });
     }
@@ -359,6 +410,7 @@ export function analyzeDependencies({ files, out, issues = files.map(() => []) }
   const layer = scope.toLowerCase();
   checkDeployment(files, out, issues, layer);
   const graph = marbleGraph(files, out);
+  annotateFileCycles(files, out, graph.byFile, issues, layer);
   const redeclared = layer === 'core' ? new Set() : checkOverrides(files, out, graph, issues);
   if (layer !== 'core') checkCustCycles(files, graph, issues);
   checkDuplicates(files, graph, issues, layer, redeclared);
