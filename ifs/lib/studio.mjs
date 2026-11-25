@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,7 @@ const languages = new Set(`abnf analysisdatasource analysismodel annotations4 an
 const messages = {
   STUDIO_INPUT: 'The Developer Studio input or scratch location is invalid.',
   STUDIO_RUNTIME: 'The configured Developer Studio Java runtime or language server could not start.',
+  STUDIO_SIGNATURE: 'The IFS engine signature did not match the installed vendor trust configuration.',
   STUDIO_TARGET: 'The Developer Studio language server did not report the required release.',
   STUDIO_PROTOCOL: 'The Developer Studio language server returned an invalid or oversized response.',
   STUDIO_TIMEOUT: 'The Developer Studio language server did not publish diagnostics before the time limit.',
@@ -136,6 +137,32 @@ function childEnvironment(java, temporary) {
     ...(process.env.WINDIR && { WINDIR: process.env.WINDIR }),
     PATH: path.dirname(java), TEMP: temporary, TMP: temporary, TMPDIR: temporary,
   };
+}
+
+async function verifyJar({ java, jar, verifier, profile, signal }, { verifyExec, timeoutMs }) {
+  try {
+    const helper = await runtimeFile(verifier.jar, (name) => name === 'jar-signature-verifier.jar');
+    const trusted = new Set(verifier.fingerprints);
+    if (verifier.algorithm !== 'SHA-256' || !trusted.size || [...trusted].some(value => !/^[A-F0-9]{64}$/.test(value))) throw Error();
+    const identity = (stat) => [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+    const before = identity(await fs.stat(jar, { bigint: true }));
+    const args = [`-Duser.home=${profile}`, `-Djava.io.tmpdir=${profile}`, `-Djdk.jar.maxSignatureFileSize=${signatureFileLimit}`,
+      '-XX:-UsePerfData', '-cp', helper, 'com.ifs.devtools.verifier.JarSignatureVerifier', jar, verifier.algorithm];
+    const stdout = await new Promise((resolve, reject) => {
+      verifyExec(java, args, { cwd: profile, env: childEnvironment(java, profile), signal,
+        encoding: 'utf8', timeout: Math.min(timeoutMs, 15000), maxBuffer: 16384, windowsHide: true,
+      }, (error, output) => error ? reject(error) : resolve(output));
+    });
+    const result = JSON.parse(stdout);
+    const reported = Array.isArray(result.fingerprints) ? result.fingerprints : [result.fingerprint];
+    const fingerprints = reported.map(value => typeof value === 'string' ? value.replaceAll(':', '').toUpperCase() : '');
+    if (result.ok !== true || result.algorithm !== verifier.algorithm || !Number.isSafeInteger(result.signedEntryCount) ||
+        result.signedEntryCount <= 0 || !fingerprints.length || !fingerprints.every(value => trusted.has(value)) ||
+        identity(await fs.stat(jar, { bigint: true })) !== before) throw Error();
+  } catch {
+    checkAbort(signal);
+    throw new StudioError('STUDIO_SIGNATURE');
+  }
 }
 
 function exchange({ java, jar, profile, workspace, selected, languageId, expectedTarget, signal }, { spawnProcess, timeoutMs }) {
@@ -264,8 +291,8 @@ function exchange({ java, jar, profile, workspace, selected, languageId, expecte
 }
 
 /** Ask the configured IFS language server to validate a single source file in an isolated local snapshot. */
-export async function studioDiagnostics({ java, jar, documents, entry, expectedTarget, signal }, {
-  tempRoot = os.tmpdir(), protectedRoots = [], timeoutMs = 25000, spawn: spawnProcess = spawn,
+export async function studioDiagnostics({ java, jar, verifier, documents, entry, expectedTarget, signal }, {
+  tempRoot = os.tmpdir(), protectedRoots = [], timeoutMs = 25000, spawn: spawnProcess = spawn, verifyExec = execFile,
 } = {}) {
   checkAbort(signal);
   const { files, selected, languageId } = sourceSet(documents, entry);
@@ -282,6 +309,7 @@ export async function studioDiagnostics({ java, jar, documents, entry, expectedT
     const profile = path.join(isolated, 'profile');
     const workspace = path.join(isolated, 'workspace');
     await fs.mkdir(profile, { mode: 0o700 });
+    if (verifier) await verifyJar({ java: javaFile, jar: jarFile, verifier, profile, signal }, { verifyExec, timeoutMs });
     for (const file of files) {
       checkAbort(signal);
       const destination = path.join(workspace, ...file.parts);
@@ -289,8 +317,9 @@ export async function studioDiagnostics({ java, jar, documents, entry, expectedT
       await fs.writeFile(destination, file.text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     }
     checkAbort(signal);
-    return await exchange({ java: javaFile, jar: jarFile, profile, workspace, selected, languageId,
+    const result = await exchange({ java: javaFile, jar: jarFile, profile, workspace, selected, languageId,
       expectedTarget: expectedTarget.toUpperCase(), signal }, { spawnProcess, timeoutMs });
+    return { ...result, ...(verifier && { verified: true }) };
   } catch (error) {
     if (error instanceof StudioError) throw error;
     throw new StudioError('STUDIO_INPUT');

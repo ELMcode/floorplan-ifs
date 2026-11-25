@@ -12,21 +12,30 @@ import { askArtifact } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { projectTrace, traceRoutine } from './trace.mjs';
-import { dbName, folded } from './parse.mjs';
+import { dbName, keyForMember } from './parse.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
+import { discoverStudioEngine, studioTarget } from './studio-engine.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
 
+const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
+  ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
+  ['/floorplan/theme.js', [new URL('theme.js', floorplanAssets), 'text/javascript; charset=utf-8']],
+  ...['logo', 'favicon'].map(name => ['/floorplan/' + name + '.png', [new URL(name + '.png', floorplanAssets), 'image/png']]),
+  ...['inter', 'jetbrains-mono'].flatMap(family => ['latin', 'latin-ext'].map(subset => {
+    const name = family + '-' + subset + '-wght-normal.woff2';
+    return ['/floorplan/fonts/' + name, [new URL('vendor/fonts/' + name, floorplanAssets), 'font/woff2']];
+  })),
 ]);
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const integer = value => /^\d+$/.test(value ?? '') && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
 const fileUrl = filename => 'vscode://file/' + filename.replaceAll('\\', '/').split('/').map((part, i) =>
   i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join('/').replace(/^\//, '');
@@ -46,7 +55,8 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, validateStudio = studioDiagnostics } = {}) {
+export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, validateStudio = studioDiagnostics,
+  discoverStudio = discoverStudioEngine } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -59,12 +69,26 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let running;
   let asking = false;
   let validating = false;
+  let studioEngines = [], discoveringStudio;
   let replay, replayRun, replayProgress, replayError;
   const supportsReplay = config.length === 2 && Boolean(config[0].cust && config[1].cust);
   let destination;
   let initialized = false, snapshot;
   const plans = new Map();
   let reviews;
+
+  function refreshStudio() {
+    if (!discoveringStudio) {
+      discoveringStudio = Promise.all(config.map(release => Promise.resolve().then(() => discoverStudio(release))
+        .catch(() => ({ status: { status: 'discovery-error', target: studioTarget(release) } }))))
+        .then(engines => { studioEngines = engines; }).finally(() => { discoveringStudio = undefined; });
+    }
+    return discoveringStudio;
+  }
+
+  function studioMetadata(release) {
+    return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status };
+  }
 
   async function indexedSource(index, id) {
     const file = index.files[id];
@@ -85,6 +109,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     generation++;
     progress = { phase: 'discover', label: config[0].label };
     running = (async () => {
+      await refreshStudio();
       const next = [];
       destination = cacheDir ? await prepareCache(cacheDir, config) : undefined;
       reviews ??= await reviewStore(destination);
@@ -179,6 +204,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       refresh();
       return json(res, 202, { accepted: true });
     }
+    if (req.method === 'POST' && route === '/api/studio/refresh') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
+      await refreshStudio();
+      return json(res, 200, { releases: config.map(({ label }, i) => ({ label, ...studioMetadata(i) })) });
+    }
     if (req.method === 'POST' && route === '/api/replay') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid replay token.' });
       if (!comparison || !supportsReplay || running) return json(res, 409, { error: 'Index both Core and Cust releases first.' });
@@ -200,13 +230,13 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     if (assets.has(route)) {
       const [name, type] = assets.get(route);
       res.setHeader('Content-Security-Policy', policy);
-      return send(res, 200, type, readFileSync(new URL('../assets/' + name, import.meta.url)));
+      return send(res, 200, type, readFileSync(name instanceof URL ? name : new URL('../assets/' + name, import.meta.url)));
     }
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, persistentReview: Boolean(reviews?.persistent),
         replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
-        releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, studio: config[i]?.studio?.expectedTarget,
+        releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, ...studioMetadata(i),
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
@@ -225,8 +255,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     let payload;
     if (studio && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
-      const engine = config[release]?.studio;
-      if (!engine || !studioSupports(index.files[id])) return json(res, 404, { error: 'Local IFS validation is unavailable for this artifact.' });
+      const backend = studioEngines[release];
+      const engine = backend?.engine;
+      if (!studioSupports(index.files[id])) return json(res, 404, { error: 'Local IFS validation is unavailable for this artifact.' });
+      if (!engine) return json(res, 409, { code: 'STUDIO_UNAVAILABLE', error: 'No exact local IFS engine is ready for this release.',
+        studioEngine: backend?.status });
       if (validating) return json(res, 429, { error: 'Another local IFS validation is running.' });
       validating = true;
       try {
@@ -240,17 +273,20 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen this artifact.' });
         const diagnostics = result.diagnostics.filter(item => copy.byUri.has(item.path))
           .map(item => ({ ...item, id: copy.byUri.get(item.path).id }));
-        return json(res, 200, { target: result.target, version: result.version, files: copy.documents.length,
+        return json(res, 200, { target: result.target, version: result.version, verified: result.verified,
+          source: backend?.status?.source, files: copy.documents.length,
           limited: copy.limited, truncated: result.truncated || diagnostics.length !== result.diagnostics.length, diagnostics });
       } catch (error) {
         const detail = {
-          STUDIO_RUNTIME: 'Check the installed Java and IFS build tools paths.',
+          STUDIO_RUNTIME: 'The installed Java runtime or IFS engine could not start. Refresh engine detection after checking the installation.',
+          STUDIO_SIGNATURE: 'The IFS engine signature could not be verified. Reinstall it through the IFS Cloud Development Kit.',
           STUDIO_TARGET: 'The IFS engine reports a different release.',
           STUDIO_TIMEOUT: 'The IFS engine did not publish diagnostics before its time limit.',
           STUDIO_VALIDATION: 'The IFS engine could not finish checking this source.',
           STUDIO_INPUT: 'The selected context could not be copied safely for validation.',
         }[error.code];
-        return json(res, 502, { error: detail ?? 'The local IFS engine did not return a usable diagnostic result.' });
+        return json(res, 502, { code: detail ? error.code : 'STUDIO_ERROR',
+          error: detail ?? 'The local IFS engine did not return a usable diagnostic result.' });
       } finally { validating = false; }
     }
     if (editReview && indexed()) {
@@ -317,7 +353,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (route === '/api/artifact' && indexed()) {
       payload = describeArtifact(index, id, options);
-      payload.studio = studioSupports(index.files[id]) ? config[release]?.studio?.expectedTarget : undefined;
+      if (studioSupports(index.files[id])) Object.assign(payload, studioMetadata(release));
       payload.reviewNote = reviews?.get(reviewKey(index, index.files[id]));
       payload.issues.items = payload.issues.items.map(issue => {
         const note = reviews?.get(reviewKey(index, index.files[id], issue));
@@ -339,18 +375,31 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         let selections = {};
         try { selections = JSON.parse(options.select || '{}') ?? {}; } catch { /* The default scenario is still usable. */ }
         const rows = projectTrace(trace.steps, selections);
+        const routine = keyForMember(trace.routine);
+        const outgoing = [...index.out[id], ...(index.objectOut?.[id] ?? [])].filter(edge =>
+          !edge.effectiveOnly && (!edge.sourceMember || edge.sourceMember === routine));
         for (const row of rows) {
           if (row.kind !== 'call') continue;
-          const candidate = row.method?.toUpperCase();
-          const edges = index.out[id].filter(e => e.kind === (row.base ? 'overrides' : row.local ? 'local-call' : 'call') &&
-            (row.base || e.name.split('.').at(-1).toUpperCase() === candidate));
-          const exact = edges.filter(e => e.line === row.line);
-          const matches = exact.length ? exact : edges.filter(e => !row.package || e.kind !== 'call' || folded(e.name.split('.')[0]) === folded(row.package));
+          const name = (row.local ? row.method : `${row.package}.${row.method}`).toUpperCase();
+          const edges = outgoing.filter(edge => {
+            if (row.base) return edge.kind === 'overrides' && edge.sourceMember === routine;
+            const kind = row.local ? edge.kind === 'local-call' : ['call', 'generated-call'].includes(edge.kind);
+            return kind && edge.name.toUpperCase() === name && (edge.sourceMember || edge.line === row.line) &&
+              (row.arity === undefined || edge.arity === undefined || edge.arity === row.arity);
+          });
+          const exact = edges.filter(edge => edge.line === row.line);
           const targets = new Map();
-          for (const e of matches) {
-            const target = index.files[e.target];
-            const members = target.members.filter(m => ['procedure', 'function'].includes(m.kind) && m.name.toUpperCase() === candidate && !m.declaration);
-            for (const member of members) targets.set(target.id + ':' + member.line, { id: target.id, line: member.line, name: member.name, layer: target.layer });
+          for (const edge of exact.length ? exact : edges) {
+            const target = index.files[edge.target];
+            const keys = edge.targetMember ? [edge.targetMember] : edge.targetMembers ?? [];
+            for (const key of keys.length ? keys : edge.inferred ? [''] : []) {
+              const member = key ? target.members.find(candidate => keyForMember(candidate) === key) : undefined;
+              if (key && !member) continue;
+              const executable = member && !member.declaration && ['procedure', 'function'].includes(member.kind);
+              targets.set(target.id + '/' + key, { id: target.id, line: member?.line ?? target.line,
+                name: member?.name ?? target.name, layer: target.layer, kind: member?.kind ?? target.kind,
+                action: executable ? 'trace' : 'source', inferred: Boolean(member?.inferred || edge.inferred) });
+            }
           }
           row.targets = [...targets.values()].slice(0, 12);
         }

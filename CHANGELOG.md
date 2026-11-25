@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Apply Floorplan's shared design styles and theme across the IFS workbench and graph viewer.
+- Detect installed IFS Development Kit engines by target, verify their signatures, and refresh their status without reindexing.
+- Check exact dependency targets and Cust lineage in the reference audit. Resolve projection bindings and package aliases more precisely, and surface dynamic SQL evidence in traces.
+
 - Validate individual IFS source files with the installed release-specific language engine and link diagnostics to indexed source lines.
 - Improve effective Cust object resolution, named SQL dependencies and overload handling. Compare referenced Core routines, view overrides and Marble operation parameters during upgrade replay.
 

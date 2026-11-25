@@ -46,6 +46,7 @@ async function renderAdvanced(current) {
     component: $('component').value, limit: 35, offset: state.offset }));
   if (current !== state.resultRequest) return;
   const results = $('results');
+  updateViewCount(data.total, screen ? 'entries' : 'declarations');
   results.replaceChildren(objectKindControl(screen), fillTable(['Declaration', 'Artifact', 'Layer', 'Type'], data.items.map(item => {
     const label = el('div');
     label.append(button(item.name, () => selectObject(item), 'link'));
@@ -148,7 +149,7 @@ function renderBlueprintView() {
 
 async function selectObject(item, release = state.release, options = {}) {
   const serial = ++state.detailRequest;
-  state.focus = { id: item.id, release };
+  state.focus = { id: item.id, release, kind: 'object' };
   const root = $('detail');
   root.hidden = false;
   root.setAttribute('aria-busy', 'true');
@@ -192,7 +193,7 @@ async function selectObject(item, release = state.release, options = {}) {
     if (data.offset + data.items.length < data.total) page.append(button('Next', () => selectObject(item, release, { ...options, offset: data.offset + 16 })));
     area.append(page);
     root.replaceChildren(heading, controls, area);
-    if (matchMedia('(max-width: 850px)').matches) root.scrollIntoView({ block: 'nearest' });
+    if (matchMedia('(max-width: 1060px)').matches) root.scrollIntoView({ block: 'nearest' });
   } catch (error) {
     if (serial === state.detailRequest) root.replaceChildren(el('p', error.message, 'empty'), button('Close', closeDetail));
   } finally { if (serial === state.detailRequest) root.removeAttribute('aria-busy'); }
@@ -255,27 +256,36 @@ async function renderRoutine(current) {
   box.append(crumbs);
   const data = await request(url('/api/routine', { id: active.id, line: active.line, select: JSON.stringify(active.selections) }, active.release));
   if (state.resultRequest !== current) return;
-  const filters = choose('Steps', [['all','All effects'], ['call','Calls'], ['read','Reads'], ['write','Writes'],
-    ['error','Errors'], ['return','Returns']], state.traceEffect ?? 'all');
+  const filters = choose('Steps', [['all', 'All effects'], ['call', 'Calls'], ['read', 'Reads'], ['write', 'Writes'],
+    ['dynamic', 'Dynamic SQL'], ['error', 'Errors'], ['return', 'Returns']], state.traceEffect ?? 'all');
   const top = el('div', undefined, 'pagination');
   top.append(el('strong', data.routine.label), filters.label);
   box.append(top);
   const list = el('ol', undefined, 'routine-steps');
   const draw = () => {
     const select = filters.input.value;
-    list.replaceChildren(...data.rows.filter(row => select === 'all' || row.kind === 'branch' || row.kind === 'loop' || row.kind === select).map(row => {
+    list.replaceChildren(...data.rows.filter(row => select === 'all' || row.kind === 'branch' || row.kind === 'loop' ||
+      row.kind === select || (select === 'dynamic' && row.dynamic)).map(row => {
       const line = el('li', undefined, 'trace-depth-' + Math.min(row.depth, 6) + (!row.reachable ? ' unreachable' : ''));
       const content = el('div', undefined, 'row-actions');
       content.append(el('strong', row.kind), el('span', row.label),
         button('L' + row.line, () => showSource(active.id, row.line, active.release), 'link'));
+      if (row.dynamic) content.append(el('small', row.textKnown === false ? 'Target depends on execution' : 'Dynamic SQL'));
       if (row.inLoop) content.append(el('small', 'In loop'));
       if (row.branches) {
         const branch = choose('Branch', row.branches.map((b, i) => [String(i), b.label]), String(row.branchIndex));
         branch.input.addEventListener('change', () => { active.selections[row.id] = Number(branch.input.value); renderResults(); });
         content.append(branch.label);
       }
-      for (const target of row.targets ?? []) content.append(button('Trace ' + target.name + ' · ' + target.layer,
-        () => openRoutine(target, active.release, true), 'link'));
+      for (const target of row.targets ?? []) {
+        const source = target.action === 'source';
+        const caption = (source ? 'Source ' : 'Trace ') + target.name + ' · ' + target.layer + ' · L' + target.line +
+          (target.inferred ? ' · inferred' : '');
+        content.append(button(caption, () => {
+          if (source) showSource(target.id, target.line, active.release);
+          else openRoutine(target, active.release, true);
+        }, 'link'));
+      }
       line.append(content);
       return line;
     }));
@@ -329,6 +339,7 @@ async function renderReplay(current) {
   filter.input.addEventListener('change', () => { state.replayFilter = filter.input.value; state.offset = 0; renderResults(); });
   const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView, limit: 35, offset: state.offset }));
   if (current !== state.resultRequest) return;
+  updateViewCount(data.total, edits ? 'changes' : 'alerts');
   const counts = el('div', undefined, 'pagination');
   counts.append(el('span', data.update + ' · ' + data.before + ' → ' + data.target + ' · ' + fmt(data.changedCustWithAlarm) + ' of ' +
     fmt(data.custChanges) + ' changed Cust artifacts had a forecast alert'), viewControl.label, filter.label);
