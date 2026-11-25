@@ -12,9 +12,27 @@
     return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button></div></div>',
       bind(el) { el.querySelector('button').onclick = () => location.assign(item); } };
   });
-  map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, progress, signal }) => {
+  map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, mode, progress, signal }) => {
     const index = map.query;
     const selected = typeof map.state.selected === 'string' ? [map.state.selected] : [];
+    if (mode === 'flow') {
+      const names = /(?:\bfrom\s+(.+?)\s+to\s+(.+)|\bde\s+(.+?)\s+à\s+(.+))$/i.exec(question.trim());
+      const source = names ? index.find(names[1] ?? names[3])[0] : index.find(question)[0];
+      const target = names ? index.find((names[2] ?? names[4]).replace(/[?!]$/, ''))[0] : null;
+      if (!source || (names && !target)) return { steps: [] };
+      if (target) {
+        const path = index.path(source.id, target.id);
+        return { title: source.name + ' → ' + target.name, description: 'Resolved dependency path',
+          steps: path.found ? [{ id: source.id, note: 'Start here.' }, ...path.hops.map(hop => ({ id: hop.to.id, note: hop.via }))] : [] };
+      }
+      const steps = [{ id: source.id, note: 'Start here.' }];
+      for (const step of steps) {
+        if (steps.length >= 6) break;
+        const next = (index.show(step.id).dependsOn ?? []).find(item => !steps.some(s => s.id === item.id));
+        if (next) steps.push({ id: next.id, note: next.via });
+      }
+      return { title: source.name + ' dependencies', steps };
+    }
     const items = [...new Set([...context, ...selected, ...index.find(question).map(i => i.id)])].filter(index.exists).slice(0, 12);
     const file = items.map(id => cfg.filesByNode[id]).find(id => id !== undefined);
     if (cfg.localAi && file !== undefined) {

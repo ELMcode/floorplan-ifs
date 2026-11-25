@@ -113,7 +113,8 @@ export function renderIfsMap(index, release, generation, options) {
   const graph = {
     schema: 'floorplan/graph@1',
     meta: { rootName: 'IFS Cloud', root: null, audience: 'developer', agent: 'none', repos: [],
-      counts: { files: fileCount, loc, unassigned: 0 }, ...(offline ? { exported: { at: new Date().toISOString() } } : {}) },
+      counts: { files: fileCount, loc, unassigned: 0 }, ...(offline ? { exported: { at: new Date().toISOString() } } : {
+        flowScope: [generation, release, options.ref ?? options.id ?? options.component ?? 'overview', options.direction, options.depth].join('|') }) },
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
     ...(offline ? {} : { ifs: { home, items, filesByNode, release, generation, localAi: options.localAi } })
