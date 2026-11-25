@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { gzip, gunzip } from 'node:zlib';
+import { resolveReleaseRoots } from './index.mjs';
 
 const pack = promisify(gzip);
 const unpack = promisify(gunzip);
@@ -15,7 +16,7 @@ export async function snapshotStore(directory, config) {
   for (const file of implementation) version.update(await fs.readFile(new URL(file, import.meta.url)));
   const digest = version.digest('hex');
   const key = async release => {
-    const roots = { Core: await fs.realpath(release.core), ...(release.cust ? { Cust: await fs.realpath(release.cust) } : {}) };
+    const roots = await resolveReleaseRoots(release);
     const suffix = createHash('sha256').update(JSON.stringify([digest, roots])).digest('hex');
     return { filename: path.join(directory, suffix + '.index.gz'), roots };
   };
@@ -38,16 +39,18 @@ export async function snapshotStore(directory, config) {
       return indexes;
     },
     async save(indexes) {
+      let completed = true;
       for (const [i, index] of indexes.entries()) {
         const { filename } = destinations[i];
         const tmp = filename + '.' + randomUUID() + '.tmp';
         try {
           const raw = serialize(index);
-          if (raw.length > maxBytes) continue;
+          if (raw.length > maxBytes) { completed = false; continue; }
           await fs.writeFile(tmp, await pack(raw, { level: 1 }), { flag: 'wx', mode: 0o600 });
           await fs.rename(tmp, filename);
         } finally { await fs.rm(tmp, { force: true }).catch(() => {}); }
       }
+      return completed;
     }
   };
 }

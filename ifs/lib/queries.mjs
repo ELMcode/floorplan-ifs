@@ -7,6 +7,7 @@ const bounded = (value, fallback, min, max) => {
 };
 const keyOf = f => [f.layer, f.component, f.kind, f.name.toUpperCase()].join(':');
 const codeKey = s => s.toUpperCase();
+const errorRules = new Set(['INCLUDE_CYCLE', 'CUST_INCLUDE_CYCLE', 'DUPLICATE_DEFINITION', 'MISSING_OVERRIDE', 'COLUMN_AMBIGUOUS']);
 export const inLayer = (index, file, layer) => !layer || layer === 'all' ||
   (layer === 'touched' ? index.touched[file.id] : file.layer === layer);
 const publicFile = ({ id, path, kind, layer, component, name, line, lines, bytes }) =>
@@ -42,35 +43,95 @@ export function searchArtifacts(index, filters = {}) {
   return result;
 }
 
+function groupLinks(index, edges, peer, filters) {
+  const groups = new Map();
+  for (const edge of edges) {
+    const id = edge[peer];
+    let group = groups.get(id);
+    if (!group) {
+      group = { id, count: 0, kinds: new Set(), first: edge };
+      groups.set(id, group);
+    }
+    group.count++;
+    group.kinds.add(edge.kind);
+  }
+  const result = page([...groups.values()], filters);
+  return { ...result, items: result.items.map(group => ({ file: publicFile(index.files[group.id]),
+    count: group.count, kinds: [...group.kinds], first: group.first })) };
+}
+
+export function linkOccurrences(index, id, peer, filters = {}) {
+  const incoming = filters.direction === 'incoming';
+  if (!index.files[id] || !index.files[peer] || (!incoming && filters.direction !== 'outgoing')) return null;
+  const edges = incoming ? index.incoming[id] : index.out[id];
+  return page(edges.filter(edge => (incoming ? edge.source : edge.target) === peer), filters, 10);
+}
+
 export function describeArtifact(index, id, filters = {}) {
   const file = index.files[id];
   if (!file) return null;
   const link = e => ({ ...e, file: publicFile(index.files[e.source === id ? e.target : e.source]) });
+  const issues = page(index.issues[id], { offset: filters.issueOffset, limit: filters.limit });
+  if (filters.groupLinks === '1') issues.items = issues.items.map(issue => ({
+    ...issue, severity: severityOf(issue),
+    ...(issue.candidates?.length ? { relatedFiles: issue.candidates.map(candidate => index.files[candidate]).filter(Boolean).map(publicFile) } : {}),
+  }));
+  const links = (edges, offset, peer) => {
+    if (filters.groupLinks === '1') return groupLinks(index, edges, peer, { offset, limit: filters.limit });
+    const result = page(edges, { offset, limit: filters.limit });
+    return { ...result, items: result.items.map(link) };
+  };
   return { file: publicFile(file), declaredLayer: file.declaredLayer,
     members: page(file.members, { offset: filters.memberOffset, limit: filters.limit }),
     databaseRelations: file.databaseRelations ?? [],
-    outgoing: page(index.out[id].map(link), { offset: filters.outOffset, limit: filters.limit }),
-    incoming: page(index.incoming[id].map(link), { offset: filters.inOffset, limit: filters.limit }),
-    issues: page(index.issues[id], { offset: filters.issueOffset, limit: filters.limit }) };
+    outgoing: links(index.out[id], filters.outOffset, 'target'),
+    incoming: links(index.incoming[id], filters.inOffset, 'source'),
+    issues };
+}
+
+function issueScope(index, filters) {
+  const layer = filters.layer || 'Cust';
+  const pathQuery = filters.file?.trim().replaceAll('\\', '/').toLowerCase();
+  const unit = filters.unit?.trim().toUpperCase();
+  const component = filters.component?.toUpperCase();
+  return file => inLayer(index, file, layer) && (!component || component === file.component) &&
+    (!pathQuery || file.path.toLowerCase().includes(pathQuery)) && (!unit || codeKey(file.name) === unit);
+}
+
+function severityOf(issue) {
+  return issue.severity ?? (errorRules.has(issue.code) ? 'error' : 'warning');
+}
+
+function severityCounts() {
+  return { error: 0, warning: 0, info: 0 };
 }
 
 export function listIssues(index, filters = {}, review) {
   const items = [];
-  const layer = filters.layer || 'Cust';
+  const inScope = issueScope(index, filters);
   const q = filters.q?.trim().toLowerCase();
+  const offset = bounded(filters.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = bounded(filters.limit, 50, 1, 200);
+  const counts = filters.counts ? severityCounts() : undefined;
+  let total = 0;
   for (const file of index.files) {
-    if (!inLayer(index, file, layer)) continue;
-    if (filters.component && filters.component.toUpperCase() !== file.component) continue;
-    for (const issue of index.issues[file.id]) {
+    if (!inScope(file)) continue;
+    for (const [issueIndex, issue] of index.issues[file.id].entries()) {
       if (filters.code && issue.code !== filters.code) continue;
       if (q && !(file.name + ' ' + issue.name + ' ' + file.component).toLowerCase().includes(q)) continue;
+      const severity = severityOf(issue);
+      if (filters.severity && filters.severity !== severity) continue;
       const note = review?.(file, issue);
       if (note !== undefined && filters.dismissed !== '1') continue;
-      items.push({ id: file.id, file: file.name, component: file.component, layer: file.layer, ...issue,
+      if (counts) counts[Object.hasOwn(counts, severity) ? severity : 'warning']++;
+      if (total++ < offset || items.length >= limit) continue;
+      items.push({ id: file.id, file: file.name, path: file.path, component: file.component, layer: file.layer, ...issue,
+        ...(counts || filters.withIssueIndex === '1' ? { severity } : {}),
+        ...(filters.withIssueIndex === '1' ? { issueIndex } : {}),
         ...(note !== undefined ? { dismissed: true, reviewNote: note } : {}) });
     }
   }
-  return page(items, filters);
+  return { total, offset, items, ...(counts ? { counts } : {}) };
 }
 
 export function impact(index, id, options = {}) {
@@ -189,7 +250,9 @@ function overrideRisks(file, oldBase, newBase, oldCust, before, after, output) {
     } else if (previousSignature && !exactNew && handWritten.length &&
       !handWritten.some(m => m.signature === previousSignature.signature) &&
       (member.kind === 'function' || member.kind === 'procedure')) {
-      add(member, 'OVERRIDE_SIGNATURE_CHANGED', 'The target Core declares this routine with a different captured signature.', evidence);
+      const oldSignatureRetained = previousSignature.signature === member.signature && handWritten.length === 1;
+      add(member, 'OVERRIDE_SIGNATURE_CHANGED', 'The target Core declares this routine with a different captured signature.',
+        { ...evidence, severity: oldSignatureRetained ? 'error' : 'warning' });
     } else if (member.annotation === 'overtake' && exactOld?.fingerprint && exactNew?.fingerprint &&
       exactOld.fingerprint !== exactNew.fingerprint) {
       add(member, 'OVERTAKEN_BODY_CHANGED', 'The target Core changed the implementation replaced by Cust.', evidence);
@@ -290,6 +353,24 @@ export function listChanges(comparison, filters = {}) {
       .some(value => value?.toLowerCase().includes(q))));
   return { ...page(items, filters), before: comparison.before, after: comparison.after,
     changeCount: comparison.items.length, riskCount: comparison.risks.length };
+}
+
+export function listUpgradeIssues(before, after, comparison, filters = {}) {
+  const inScope = issueScope(after, filters);
+  const q = filters.q?.trim().toLowerCase();
+  const counts = severityCounts();
+  const risks = comparison.risks.filter(risk => {
+    const source = after.files[risk.id];
+    if (!source || !inScope(source) || (filters.code && filters.code !== risk.code)) return false;
+    if (q && !(risk.file + ' ' + risk.member + ' ' + risk.component).toLowerCase().includes(q)) return false;
+    const severity = severityOf(risk);
+    if (filters.severity && filters.severity !== severity) return false;
+    counts[severity]++;
+    return true;
+  });
+  const result = page(risks, filters);
+  return { ...result, counts, items: result.items.map(risk => ({ ...risk, severity: severityOf(risk), path: after.files[risk.id].path,
+    beforePath: before.files[risk.before]?.path, afterPath: after.files[risk.after]?.path })) };
 }
 
 export function componentSummary(index) {

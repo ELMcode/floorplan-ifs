@@ -32,15 +32,20 @@ export function searchSymbols(index, options = {}) {
   const offset = number(options.offset, 0);
   const files = options.component ? (index.components.get(options.component.toUpperCase()) ?? []).map(id => index.files[id]) : index.ordered;
   const buckets = [[], [], []];
+  const routines = options.routines === '1';
   for (const file of files) {
+    if (routines && !kindsWithPackages.has(file.kind)) continue;
     if (!inLayer(index, file, options.layer)) continue;
     if (qualified && file.name.toUpperCase() !== names[0] &&
       !(kindsWithPackages.has(file.kind) && (file.packages?.some(p => p.toUpperCase() === names[0]) ||
         dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API') === names[0])) &&
       !(file.kind === 'entity' && dbName(file.name) + '_API' === names[0])) continue;
-    const pattern = qualified ? names[1] : query;
+    const packageMatch = routines && !qualified && (file.name.toUpperCase() === query ||
+      file.packages?.some(name => name.toUpperCase() === query) || dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API') === query);
+    const pattern = qualified ? names[1] : packageMatch ? '' : query;
     for (const m of file.members) {
       if (m.reference) continue;
+      if (routines && (m.declaration || !['procedure', 'function'].includes(m.kind))) continue;
       if (options.kind && options.kind !== m.kind && options.kind !== m.relationKind) continue;
       const name = m.name.toUpperCase();
       const rank = !pattern || name === pattern ? 0 : name.startsWith(pattern) ? 1 : name.includes(pattern) ? 2 : -1;
@@ -60,7 +65,7 @@ const dispatchKinds = new Set(['call', 'local-call', 'action-implementation']);
 const flowKinds = new Set([...dispatchKinds, 'action', 'generated-call', 'overrides']);
 const memberTargets = edge => edge.targetMember ? [edge.targetMember] : edge.targetMembers?.length ? edge.targetMembers : [''];
 
-function dispatched(index, edge, effective) {
+export function dispatched(index, edge, effective) {
   if (!effective || !edge.targetMember || !dispatchKinds.has(edge.kind)) return edge;
   const baselineTarget = symbolRef(edge.target, edge.targetMember);
   const target = index.runtimeOverrides?.get(baselineTarget);

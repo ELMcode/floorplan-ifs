@@ -35,25 +35,34 @@ function collect(map, key, value) {
 }
 
 async function checkedRoot(configured) {
-  if (typeof configured !== 'string' || !configured.trim()) throw new Error('Each release needs a Core directory.');
+  if (typeof configured !== 'string' || !configured.trim()) throw new Error('Enter a Core or Cust input directory.');
   const resolved = await fs.realpath(configured);
   if (!(await fs.stat(resolved)).isDirectory()) throw new Error('An IFS input is not a directory.');
   return resolved;
 }
 
+export async function resolveReleaseRoots({ core, cust }) {
+  const roots = {};
+  if (core != null) roots.Core = await checkedRoot(core);
+  if (cust != null) roots.Cust = await checkedRoot(cust);
+  if (!roots.Core && !roots.Cust) throw new Error('Each release needs a Core or Cust directory.');
+  if (roots.Core && roots.Cust && (contains(roots.Core, roots.Cust) || contains(roots.Cust, roots.Core))) {
+    throw new Error('Core and Cust directories overlap.');
+  }
+  return roots;
+}
+
 export async function prepareCache(directory, config) {
   const roots = [];
-  for (const release of config) {
-    roots.push(await checkedRoot(release.core));
-    if (release.cust) roots.push(await checkedRoot(release.cust));
-  }
+  for (const release of config) roots.push(...Object.values(await resolveReleaseRoots(release)));
   return cacheDirectory(directory, roots);
 }
 
-async function discover(root, layer, stats, report) {
+async function discover(root, layer, stats, report, signal) {
   const pending = [''];
   const result = [];
   for (let relative; (relative = pending.pop()) !== undefined;) {
+    signal?.throwIfAborted();
     let entries;
     try { entries = await fs.readdir(path.join(root, relative), { withFileTypes: true }); }
     catch (error) {
@@ -610,13 +619,10 @@ function detectFragmentCycles(files, out, issues) {
   }
 }
 
-export async function indexRelease({ label, core, cust, cacheDir, workers = defaultWorkers() }, progress = () => {}) {
+export async function indexRelease({ label, core, cust, cacheDir, workers = defaultWorkers(), signal }, progress = () => {}) {
   const start = performance.now();
   if (typeof label !== 'string' || !label.trim()) throw new Error('Enter a release label.');
-  const roots = { Core: await checkedRoot(core), ...(cust ? { Cust: await checkedRoot(cust) } : {}) };
-  if (roots.Cust && (contains(roots.Core, roots.Cust) || contains(roots.Cust, roots.Core))) {
-    throw new Error('Core and Cust directories overlap.');
-  }
+  const roots = await resolveReleaseRoots({ core, cust });
   const stats = { discovered: 0, skippedLinks: 0, skippedFiles: 0, warnings: [], bytes: 0, reused: 0 };
   const report = (layer, file, code) => {
     stats.skippedFiles++;
@@ -624,7 +630,7 @@ export async function indexRelease({ label, core, cust, cacheDir, workers = defa
   };
   const records = [];
   for (const [layer, root] of Object.entries(roots)) {
-    for (const record of await discover(root, layer, stats, report)) records.push(record);
+    for (const record of await discover(root, layer, stats, report, signal)) records.push(record);
   }
   const found = performance.now();
   const caches = new Map();
@@ -649,6 +655,7 @@ export async function indexRelease({ label, core, cust, cacheDir, workers = defa
   let offset = 0;
   async function batch(size) {
     while (offset < records.length) {
+      signal?.throwIfAborted();
       const from = offset;
       offset += size;
       const items = records.slice(from, offset).map((record, i) => ({ record, id: from + i }));
@@ -678,6 +685,7 @@ export async function indexRelease({ label, core, cust, cacheDir, workers = defa
   const files = parsed.filter(Boolean);
   const parsedAt = performance.now();
   for (const [layer, cache] of caches) {
+    signal?.throwIfAborted();
     const parsedLayer = files.filter(file => file.layer === layer);
     if (cache.reused === parsedLayer.length && cache.storage.count === parsedLayer.length) continue;
     progress({ label, phase: 'cache-write' });
@@ -686,6 +694,7 @@ export async function indexRelease({ label, core, cust, cacheDir, workers = defa
   for (const [id, file] of files.entries()) file.id = id;
   const read = performance.now();
   progress({ label, phase: 'resolve', indexed: files.length, total: records.length });
+  signal?.throwIfAborted();
   const edges = wire(files);
   const ordered = files.slice().sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id);
   const end = performance.now();
@@ -706,14 +715,15 @@ export async function readSource(index, id) {
   return (await readArtifact(index.roots[file.layer], file)).bytes;
 }
 
-export async function checkIndexedInputs(index) {
+export async function checkIndexedInputs(index, signal) {
   const started = performance.now();
   const scan = { discovered: 0, skippedLinks: 0 };
   let inaccessible = 0, changed = 0, added = 0;
   const pending = new Map(index.files.map(f => [f.layer + ':' + f.path, f.stamp]));
   for (const [layer, root] of Object.entries(index.roots)) {
-    const records = await discover(root, layer, scan, () => { inaccessible++; });
+    const records = await discover(root, layer, scan, () => { inaccessible++; }, signal);
     for (let i = 0; i < records.length; i += 64) {
+      signal?.throwIfAborted();
       await Promise.all(records.slice(i, i + 64).map(async record => {
         const key = layer + ':' + record.path;
         const known = pending.get(key);

@@ -4,12 +4,14 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { loadReleases } from './lib/config.mjs';
 import { createWorkbench } from './lib/server.mjs';
+import { promptReleases } from './lib/setup.mjs';
 
 const help = 'Floorplan for IFS Cloud\n\n' +
   '  node ifs/workbench.mjs --core DIRECTORY [--cust DIRECTORY] [--label RELEASE]\n' +
+  '  node ifs/workbench.mjs --cust DIRECTORY [--label RELEASE]\n' +
   '  node ifs/workbench.mjs --config FILE [--port PORT]\n\n' +
   'The config lists one or two releases in chronological order. The service listens on 127.0.0.1 only.\n' +
-  'Optional: --setup prompts for release paths for this session.\n' +
+  'Optional: --setup prompts for release paths. On Windows, enter ? at a directory prompt to browse.\n' +
   'Optional: --previous-core DIRECTORY [--previous-cust DIRECTORY] analyzes an older Core.\n' +
   'Optional: --open opens the local workbench in your browser.\n' +
   'Optional: --cache-dir DIRECTORY reuses parsed artifacts across sessions.\n' +
@@ -22,12 +24,14 @@ async function main() {
     'cache-dir': { type: 'string' }, 'local-ai-port': { type: 'string' },
     'local-ai-model': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) { console.log(help); return; }
-  if (!values.core && !values.config && !values.setup) throw new Error('Provide --core, --config or --setup. Use --help for examples.');
-  if (values.setup && (values.core || values.cust || values.config || values['previous-core'])) throw new Error('Use --setup separately from the other source options.');
+  if (!values.core && !values.cust && !values.config && !values.setup) throw new Error('Provide --core, --cust, --config or --setup. Use --help for examples.');
+  if (values.setup && ['core', 'cust', 'config', 'label', 'previous-core', 'previous-cust', 'previous-label']
+    .some(option => values[option] !== undefined)) throw new Error('Use --setup separately from the other source options.');
   if (values.config && (values.core || values.cust || values.label || values['previous-core'] || values['previous-cust'] || values['previous-label'])) {
     throw new Error('Use --config or individual release flags.');
   }
   if ((values['previous-cust'] || values['previous-label']) && !values['previous-core']) throw new Error('Provide --previous-core first.');
+  if (values['previous-core'] && !values.core) throw new Error('Provide --core when comparing with --previous-core.');
   const port = Number(values.port ?? 0);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Enter a port from 0 to 65535.');
   const localAiPort = Number(values['local-ai-port'] ?? 0);
@@ -35,7 +39,7 @@ async function main() {
     throw new Error('Enter a valid inference port different from the workbench port.');
   }
   if (values['local-ai-model'] !== undefined && !localAiPort) throw new Error('--local-ai-model requires --local-ai-port.');
-  const releases = values.setup ? await promptReleases() : values.config ? await loadReleases(values.config) :
+  const releases = values.setup ? await interactiveSetup() : values.config ? await loadReleases(values.config) :
     [{ label: values.label ?? 'Current', core: values.core, cust: values.cust }];
   if (values['previous-core']) releases.unshift({ label: values['previous-label'] ?? 'Previous',
     core: values['previous-core'], cust: values['previous-cust'] ?? values.cust });
@@ -67,24 +71,11 @@ async function main() {
   });
 }
 
-async function promptReleases() {
+async function interactiveSetup() {
   if (!process.stdin.isTTY) throw new Error('Interactive setup requires a terminal. Supply --config for unattended runs.');
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
-  const read = async label => (await prompt.question(label)).trim().replace(/^"(.*)"$/, '$1');
-  try {
-    const core = await read('Target Core directory (required): ');
-    if (!core) throw new Error('A target Core directory is required.');
-    const cust = await read('Target Cust directory (optional): ');
-    const label = await read('Target release label (optional): ');
-    const beforeCore = await read('Previous Core directory (optional): ');
-    const releases = [{ label: label || 'Target', core, cust: cust || undefined }];
-    if (beforeCore) {
-      const beforeCust = await read('Previous Cust directory (blank to reuse target Cust): ');
-      const beforeLabel = await read('Previous release label (optional): ');
-      releases.unshift({ label: beforeLabel || 'Previous', core: beforeCore, cust: beforeCust || cust || undefined });
-    }
-    return releases;
-  } finally { prompt.close(); }
+  try { return await promptReleases(prompt); }
+  finally { prompt.close(); }
 }
 
 main().catch(error => {

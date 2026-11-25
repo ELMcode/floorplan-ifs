@@ -23,8 +23,11 @@ export async function loadReleases(filename) {
     }
     return result;
   });
-  if (releases.some(entry => typeof entry.label !== 'string' || !entry.label.trim() || !entry.core)) {
-    throw new Error('Each release needs a label and a Core directory.');
+  if (releases.some(entry => typeof entry.label !== 'string' || !entry.label.trim() || (!entry.core && !entry.cust))) {
+    throw new Error('Each release needs a label and a Core or Cust directory.');
+  }
+  if (releases.length === 2 && Boolean(releases[0].core) !== Boolean(releases[1].core)) {
+    throw new Error('Provide Core in both releases to compare a Core upgrade.');
   }
   return releases;
 }

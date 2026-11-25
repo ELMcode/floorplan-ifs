@@ -115,7 +115,7 @@ function correlate(projected, delivered, predictions, observed, baseline, delive
 
 // Forecasting is deliberately finished before the delivered Cust is used for correlation.
 export async function migrationReplay(config, baseline, delivered, { cacheDir, onProgress = () => {} } = {}) {
-  if (!config[0]?.cust || !config[1]?.core) return null;
+  if (config.length !== 2 || !config.every(release => release.core && release.cust)) return null;
   const projected = await indexRelease({ label: 'Baseline Cust on target Core',
     core: config[1].core, cust: config[0].cust, cacheDir }, onProgress);
   const inputs = new Map([...baseline.files.filter(f => f.layer === 'Cust'), ...delivered.files.filter(f => f.layer === 'Core')]
