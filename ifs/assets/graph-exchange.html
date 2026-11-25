@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Graph exchange · Floorplan</title>
+  <link rel="icon" href="/floorplan/favicon.png" type="image/png">
+  <script src="/floorplan/theme.js"></script>
+  <link rel="stylesheet" href="/floorplan/design.css">
+  <link rel="stylesheet" href="/graph-exchange.css">
+  <script type="module" src="/graph-exchange.js"></script>
+</head>
+<body>
+  <header class="exchange-header">
+    <a class="brand" href="/"><img class="mark" src="/floorplan/logo.png" alt="" width="22" height="22">Floorplan / IFS Cloud</a>
+    <a class="btn soft" href="/graph-exchange">Graph exchange</a>
+  </header>
+  <main>
+    <section class="exchange-intro" aria-labelledby="exchange-title">
+      <div>
+        <h1 id="exchange-title">Dependency Map review</h1>
+        <p>Open a Dependency Map graph JSON saved on this device.</p>
+      </div>
+      <label class="file-chooser"><span>Graph JSON</span><input id="graph-file" type="file" accept=".json,application/json"></label>
+    </section>
+    <p id="load-status" class="status" role="status"></p>
+    <dl id="graph-totals" class="totals"></dl>
+    <section class="review-grid" id="workspace" hidden>
+      <div class="review-panel" aria-labelledby="list-title">
+        <div class="view-switch" aria-label="Review mode">
+          <button class="btn primary" id="nodes-mode" type="button" aria-pressed="true">Graph nodes</button>
+          <button class="btn soft" id="findings-mode" type="button" aria-pressed="false">Findings</button>
+        </div>
+        <h2 id="list-title">Search graph nodes</h2>
+        <form id="graph-filters">
+          <label id="search-field">Search <input id="graph-search" type="search" placeholder="Name, path or component"></label>
+          <label id="section-field">Type <select id="graph-section"><option value="">All nodes</option><option value="components">Components</option><option value="files">Files</option><option value="units">Units</option><option value="objects">Objects</option><option value="relations">SQL relations</option></select></label>
+          <label id="severity-field" hidden>Severity <select id="graph-severity"><option value="">All severities</option><option>error</option><option>warning</option><option>info</option></select></label>
+          <label id="cust-field" class="check-field" hidden><input id="graph-cust" type="checkbox"> Involves Cust</label>
+          <button class="btn soft" type="submit">Apply</button>
+        </form>
+        <ul id="matches" class="result-list"></ul>
+        <div class="pager" id="results-pager"></div>
+      </div>
+      <section class="review-panel detail-panel" id="detail-panel" aria-label="Selected graph item">
+        <div id="selected-detail"><p>Select a node to see its dependency links.</p></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
