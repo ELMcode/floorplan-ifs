@@ -3,7 +3,7 @@ import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
-const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.member.toUpperCase()].join(':');
+const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
 const fileFinding = risk => ['DEPENDENCY_LOST', 'NEW_DIAGNOSTIC'].includes(risk.code);
 
 export function updateKind(before, after) {

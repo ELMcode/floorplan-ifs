@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
 import { decode } from './parse.mjs';
@@ -16,6 +17,8 @@ import { inspectPatchAnchors } from './patch-impact.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
+import { studioDiagnostics } from './studio.mjs';
+import { studioSources, studioSupports } from './studio-sources.mjs';
 
 const assets = new Map([
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
@@ -43,7 +46,7 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir } = {}) {
+export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, validateStudio = studioDiagnostics } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -55,6 +58,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let failure = null;
   let running;
   let asking = false;
+  let validating = false;
   let replay, replayRun, replayProgress, replayError;
   const supportsReplay = config.length === 2 && Boolean(config[0].cust && config[1].cust);
   let destination;
@@ -183,7 +187,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     const ask = req.method === 'POST' && route === '/api/ask';
     const editReview = req.method === 'POST' && route === '/api/review';
-    if (req.method !== 'GET' && !ask && !editReview) return json(res, 405, { error: 'Method is unavailable.' });
+    const studio = req.method === 'POST' && route === '/api/studio';
+    if (req.method !== 'GET' && !ask && !editReview && !studio) return json(res, 405, { error: 'Method is unavailable.' });
     if (route === '/blueprint') {
       const plan = plans.get(url.searchParams.get('plan'));
       if (!plan) return json(res, 404, { error: 'This blueprint is no longer available.' });
@@ -201,7 +206,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, persistentReview: Boolean(reviews?.persistent),
         replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
-        releases: indexes.map(index => ({ label: index.label, stats: index.stats,
+        releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, studio: config[i]?.studio?.expectedTarget,
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
@@ -218,6 +223,36 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (studio && indexed()) {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
+      const engine = config[release]?.studio;
+      if (!engine || !studioSupports(index.files[id])) return json(res, 404, { error: 'Local IFS validation is unavailable for this artifact.' });
+      if (validating) return json(res, 429, { error: 'Another local IFS validation is running.' });
+      validating = true;
+      try {
+        const copy = await studioSources(index, id, indexedSource);
+        if (!copy || integer(options.generation) !== generation) {
+          return json(res, 409, { error: 'The validation inputs changed or exceed the local size limit.' });
+        }
+        const tempRoot = destination ?? await prepareCache(path.join(os.tmpdir(), 'floorplan-ifs-validation'), config);
+        const result = await validateStudio({ ...engine, documents: copy.documents, entry: copy.entry,
+          signal: AbortSignal.timeout(30000) }, { tempRoot, protectedRoots: indexes.flatMap(indexed => Object.values(indexed.roots)) });
+        if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen this artifact.' });
+        const diagnostics = result.diagnostics.filter(item => copy.byUri.has(item.path))
+          .map(item => ({ ...item, id: copy.byUri.get(item.path).id }));
+        return json(res, 200, { target: result.target, version: result.version, files: copy.documents.length,
+          limited: copy.limited, truncated: result.truncated || diagnostics.length !== result.diagnostics.length, diagnostics });
+      } catch (error) {
+        const detail = {
+          STUDIO_RUNTIME: 'Check the installed Java and IFS build tools paths.',
+          STUDIO_TARGET: 'The IFS engine reports a different release.',
+          STUDIO_TIMEOUT: 'The IFS engine did not publish diagnostics before its time limit.',
+          STUDIO_VALIDATION: 'The IFS engine could not finish checking this source.',
+          STUDIO_INPUT: 'The selected context could not be copied safely for validation.',
+        }[error.code];
+        return json(res, 502, { error: detail ?? 'The local IFS engine did not return a usable diagnostic result.' });
+      } finally { validating = false; }
+    }
     if (editReview && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid review token.' });
       const length = integer(req.headers['content-length']);
@@ -282,6 +317,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (route === '/api/artifact' && indexed()) {
       payload = describeArtifact(index, id, options);
+      payload.studio = studioSupports(index.files[id]) ? config[release]?.studio?.expectedTarget : undefined;
       payload.reviewNote = reviews?.get(reviewKey(index, index.files[id]));
       payload.issues.items = payload.issues.items.map(issue => {
         const note = reviews?.get(reviewKey(index, index.files[id], issue));

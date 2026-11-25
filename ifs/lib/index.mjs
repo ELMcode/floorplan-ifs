@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { dbName, folded, keyForMember, kindOf } from './parse.mjs';
 import { cacheDirectory, contains, loadCache } from './cache.mjs';
 import { analyzeDependencies } from './diagnostics.mjs';
-import { buildOracleModel } from './oracle-model.mjs';
+import { buildOracleModel, sqlParameterRange } from './oracle-model.mjs';
 import { parseRecord, readArtifact } from './reader.mjs';
 import { defaultWorkers, parseInWorkers } from './parallel.mjs';
 
@@ -15,7 +15,18 @@ const primary = { plsql: ['entity', 'utility', 'enumeration'], plsvc: ['projecti
   views: ['entity', 'utility'], storage: ['entity', 'utility'], rdf: ['report'], pltst: ['plsql', 'plsvc'] };
 const runtimePackage = /^(?:DBMS_|UTL_|OWA_|APEX_|STANDARD$)/i;
 const someSymbol = 1;
-const flags = { entityset: 2, singleton: 2, entity: 4, query: 4, virtual: 4, structure: 4, action: 8, function: 8 };
+const flags = { entityset: 2, singleton: 2, entity: 4, query: 4, virtual: 4, structure: 4, summary: 4, action: 8, function: 8 };
+const routineKinds = ['procedure', 'function'];
+const datasourceKinds = ['entity', 'query', 'virtual', 'structure', 'summary'];
+const boundOperations = new Set(['action', 'function']);
+const projectionChildren = new Set(['action', 'function', 'attribute', 'array', 'aggregate', 'reference']);
+const ownedDependencies = new Set(['call', 'generated-call', 'entity', 'enumeration', 'read', 'write']);
+const plannedRelations = /_(?:PUB|CFV|CLV|VIEW|VRT|MV)$/i;
+const symbolId = (id, member) => id + '/' + member;
+
+function canAcceptArity(range, arity) {
+  return arity === undefined || !range || (arity >= range.min && arity <= range.max);
+}
 
 function collect(map, key, value) {
   let values = map.get(key);
@@ -71,9 +82,31 @@ function wire(files) {
   const relations = new Map();
   const generatedModels = new Map();
   const componentMap = new Map();
+  const coreUnits = new Set();
+  const inheritedOverrides = new Map();
+  const runtimeOverrides = new Map();
+  const arities = new WeakMap();
   const out = files.map(() => []);
   const incoming = files.map(() => []);
+  const objectOut = [];
+  const objectIncoming = [];
   const { generated, issues } = buildOracleModel(files);
+  for (const file of files) {
+    const definitions = file.oracle?.relations;
+    if (!definitions?.length) continue;
+    const authored = new Map();
+    for (const member of file.members) if (member.kind === 'relation') collect(authored, codeKey(member.name), member);
+    for (const relation of definitions) {
+      const matches = authored.get(relation.name) ?? [];
+      let member = matches.find(candidate => candidate.line === relation.line) ?? (matches.length === 1 ? matches[0] : undefined);
+      if (!member) {
+        member = { kind: 'relation', name: relation.name, line: relation.line };
+        file.members.push(member);
+      }
+      member.relationKind = relation.kind;
+      if (relation.generated) member.inferred = true;
+    }
+  }
   for (const [name, candidates] of generated) for (const entry of candidates) {
     const method = name.split('.').at(-1);
     files[entry.id].members.push({ kind: 'generated-method', name: method, line: entry.line,
@@ -85,8 +118,21 @@ function wire(files) {
     out[source.id].push(edge);
     incoming[target].push(edge);
   };
+  function objectLinks(source, target, ref) {
+    const edge = { ...ref, source: source.id, target };
+    (objectOut[source.id] ??= []).push(edge);
+    (objectIncoming[target] ??= []).push(edge);
+  }
   const knownSymbols = [];
   const declarations = [];
+  function routineMatches(id, name, arity) {
+    const list = objects(id, name, routineKinds);
+    if (arity === undefined) return list;
+    return list.filter(member => {
+      if (!arities.has(member)) arities.set(member, sqlParameterRange(member));
+      return canAcceptArity(arities.get(member), arity);
+    });
+  }
   function symbols(id) {
     if (knownSymbols[id]) return knownSymbols[id];
     const map = new Map();
@@ -107,6 +153,7 @@ function wire(files) {
     return bodies.length ? bodies : matches;
   }
   for (const f of files) {
+    if (f.layer === 'Core') coreUnits.add(unitKey(f));
     collect(named, f.kind + ':' + codeKey(f.name), f.id);
     collect(componentMap, f.component, f.id);
     if (['entity', 'utility', 'projection'].includes(f.kind)) collect(generatedModels, folded(f.name), f.id);
@@ -134,20 +181,72 @@ function wire(files) {
   function diagnostic(file, code, ref, candidates = []) {
     issues[file.id].push({ code, kind: ref.kind, name: ref.name, line: ref.line, ...(candidates.length ? { candidates } : {}) });
   }
-  function connect(file, ref, matches, missing = true) {
+  function arityMismatch(file, ref, candidates) {
+    issues[file.id].push({ code: 'CALL_ARITY_MISMATCH', kind: ref.kind, name: ref.name, line: ref.line, arity: ref.arity,
+      candidates: [...new Set(candidates)].slice(0, 20), severity: 'warning',
+      reason: 'The indexed declarations for this call take a different number of arguments.',
+      assumption: 'The check uses call arguments and parameter lists recognized in the indexed source.' });
+  }
+  function connect(file, ref, matches, missing = true, { attach = links, membersFor } = {}) {
     if (matches.length === 1) {
       const id = matches[0];
-      const kinds = { binding: ['entityset', 'singleton', 'entity', 'query', 'virtual', 'structure'], action: ['action', 'function'],
-        call: ['procedure', 'function'], 'local-call': ['procedure', 'function'], read: ['relation'], write: ['relation'],
+      const kinds = { binding: ['entityset', 'singleton', ...datasourceKinds], action: ['action', 'function'],
+        entity: datasourceKinds, enumeration: ['enumeration'],
+        call: routineKinds, 'local-call': routineKinds, read: ['relation'], write: ['relation'],
         'ui-use': ['command', 'group', 'list', 'selector', 'dialog', 'assistant'] }[ref.kind];
       const name = ref.kind === 'call' ? ref.name.split('.').at(-1) : ref.name;
-      const members = kinds ? objects(id, name, kinds).map(keyForMember) : [];
-      links(file, id, { ...ref, ...(members.length === 1 ? { targetMember: members[0] } :
+      const found = membersFor ? membersFor(id) : kinds === routineKinds ? routineMatches(id, name, ref.arity) :
+        kinds ? objects(id, name, kinds) : [];
+      const members = found.map(keyForMember);
+      attach(file, id, { ...ref, ...(members.length === 1 ? { targetMember: members[0] } :
         members.length > 1 ? { targetMembers: members.slice(0, 20) } : {}) });
     }
     else if (matches.length > 1) diagnostic(file, 'AMBIGUOUS', ref, matches.slice(0, 20));
     else if (missing) diagnostic(file, 'UNRESOLVED', ref);
     return matches;
+  }
+
+  function relationCandidates(file, name) {
+    const all = relations.get(codeKey(name)) ?? [];
+    const declared = all.filter(id => files[id].kind !== 'entity' && visible(file, id));
+    return { declared: declared.length > 0, matches: resolve(file, declared.length ? declared : all) };
+  }
+
+  function linkProjectionContents(file) {
+    const stack = [];
+    const owners = new Map();
+    for (const member of file.members) {
+      const depth = member.depth ?? 0;
+      stack.length = depth;
+      const owner = stack.at(-1);
+      stack.push(member);
+      if (!owner || owner.endLine < member.line || member.reference || !projectionChildren.has(member.kind) ||
+        codeKey(member.scope ?? '') !== codeKey(owner.kind + ':' + owner.name)) continue;
+      const child = keyForMember(member);
+      const parent = keyForMember(owner);
+      objectLinks(file, file.id, { kind: 'contains', name: member.name, line: member.line,
+        sourceMember: parent, targetMember: child });
+      if (boundOperations.has(member.kind)) {
+        objectLinks(file, file.id, { kind: 'binding', name: owner.name, line: member.line,
+          sourceMember: child, targetMember: parent });
+        if (owner.annotation) collect(inheritedOverrides, file.id, member);
+      } else if (datasourceKinds.includes(owner.kind)) {
+        owners.set(child, parent);
+      }
+    }
+    return owners;
+  }
+
+  function linkOwnedDependencies(file, owners) {
+    if (!owners?.size) return;
+    const extra = objectOut[file.id] ?? [];
+    for (const edges of [out[file.id], extra.slice()]) {
+      for (const edge of edges) {
+        if (!ownedDependencies.has(edge.kind)) continue;
+        const owner = owners.get(edge.sourceMember);
+        if (owner) objectLinks(file, edge.target, { ...edge, sourceMember: owner, viaMember: edge.sourceMember });
+      }
+    }
   }
 
   // Establish layer, implementation and include edges before resolving names scoped to consumers.
@@ -196,42 +295,168 @@ function wire(files) {
     return queue;
   }
 
+  function consumerScope(file) {
+    const seen = new Set([file.id]);
+    const visibleScopes = new Set();
+    for (const id of seen) {
+      for (const edge of out[id]) if (edge.kind === 'layers') seen.add(edge.target);
+      for (const edge of incoming[id]) {
+        if (edge.kind !== 'include' || !visible(file, edge.source)) continue;
+        if (files[edge.source].kind === 'fragment') seen.add(edge.source);
+        if (files[edge.source].kind === 'projection') {
+          for (const member of scope(files[edge.source])) if (visible(file, member)) visibleScopes.add(member);
+        }
+      }
+    }
+    return visibleScopes;
+  }
+
+  function sourceMember(file, id) {
+    if (!id) return undefined;
+    const [line, kind, name] = id.split(':', 3);
+    return objects(file.id, name, [kind]).find(member => member.line === Number(line));
+  }
+
+  function operationDatasource(file, ref, visibleScope) {
+    let origin = sourceMember(file, ref.sourceMember);
+    for (; origin;) {
+      const binding = /^(FOR|USING)\s+([A-Z]\w*)\b/i.exec(origin.signature ?? '');
+      if (binding) {
+        if (codeKey(binding[1]) === 'FOR') return codeKey(binding[2]);
+        const targets = new Set();
+        for (const id of visibleScope) {
+          for (const view of objects(id, binding[2], ['entityset', 'singleton'])) {
+            const target = /^FOR\s+([A-Z]\w*)\b/i.exec(view.signature ?? '')?.[1];
+            if (target) targets.add(codeKey(target));
+          }
+        }
+        return targets.size === 1 ? targets.values().next().value : undefined;
+      }
+      if (!origin.scope) break;
+      const [kind, name] = origin.scope.split(':', 2);
+      const line = origin.line;
+      origin = objects(file.id, name, [kind]).findLast(owner => owner.line < line && owner.endLine >= line);
+    }
+  }
+
+  function connectOperation(file, ref, local, visibleScope) {
+    if (!local.length) return;
+    const declared = new Map(local.map(id => [id, objects(id, ref.name, ['action', 'function'])]));
+    const datasource = operationDatasource(file, ref, visibleScope);
+    let membersFor = id => declared.get(id);
+    if (datasource) {
+      const matches = new Map(local.map(id => [id, declared.get(id).filter(member =>
+        codeKey(member.scope?.split(':', 2)[1] ?? '') === datasource)]));
+      const hasBound = [...matches.values()].some(list => list.length);
+      membersFor = hasBound ? id => matches.get(id) : id => declared.get(id).filter(member => !member.scope);
+    }
+    const candidates = resolve(file, local.filter(id => membersFor(id).length), ref.qualifier);
+    connect(file, ref, candidates.includes(file.id) ? [file.id] : candidates, false, { membersFor });
+  }
+
+  function connectPotentialLocal(file, ref) {
+    if (file.layer !== 'Core' || !ref.sourceMember) return;
+    const overlays = byName(file.kind, file.name).filter(id => files[id].layer === 'Cust' && files[id].component === file.component);
+    if (overlays.length !== 1) return;
+    const [id] = overlays;
+    const matches = routineMatches(id, ref.name, ref.arity).filter(member => member.annotation);
+    if (matches.length !== 1) return;
+    objectLinks(file, id, { ...ref, targetMember: keyForMember(matches[0]), effectiveOnly: true, inferred: true,
+      assumption: 'The call matches one annotated method in the Cust layer of this unit.' });
+  }
+
   for (const file of files) {
     let visibleScope;
+    let includedBy;
+    let usageRelations;
+    const projectionCode = file.kind === 'projection' || file.kind === 'fragment';
+    const owningMembers = projectionCode ? linkProjectionContents(file) : undefined;
     for (const ref of file.refs) {
       if (ref.kind === 'binding' || ref.kind === 'action' || ref.kind === 'entity') {
         const allowed = ref.kind === 'action' ? flags.action : ref.kind === 'binding' ? flags.entityset | flags.entity : flags.entity;
         visibleScope ??= scope(file);
         const symbol = codeKey(ref.name);
         const local = visibleScope.filter(id => (symbols(id).get(symbol) ?? 0) & allowed);
-        const candidates = resolve(file, local, ref.qualifier);
-        if (ref.kind === 'entity') {
+        if (ref.kind === 'action') connectOperation(file, ref, local, visibleScope);
+        else if (ref.kind === 'entity') {
           const entities = resolve(file, byName('entity', ref.name), ref.qualifier);
-          if (entities.length || !local.length) connect(file, ref, entities, !local.length);
-          else if (!local.includes(file.id)) connect(file, ref, candidates);
-        } else connect(file, ref, candidates.includes(file.id) ? [file.id] : candidates, ref.kind === 'binding' && file.kind === 'client');
+          const candidates = resolve(file, local, ref.qualifier);
+          if (entities.length) connect(file, ref, entities);
+          else if (candidates.includes(file.id)) {
+            const membersFor = id => objects(id, ref.name, datasourceKinds).filter(member => keyForMember(member) !== ref.sourceMember);
+            if (membersFor(file.id).length) connect(file, ref, [file.id], false, { membersFor });
+          } else if (candidates.length) connect(file, ref, candidates);
+          else if (file.kind === 'fragment' && /:(?:reference|array|aggregate):/.test(ref.sourceMember ?? '')) {
+            includedBy ??= consumerScope(file);
+            const inherited = [...includedBy].filter(id => (symbols(id).get(symbol) ?? 0) & flags.entity);
+            connect(file, { ...ref, inferred: true }, resolve(file, inherited, ref.qualifier));
+          } else connect(file, ref, []);
+        } else {
+          let candidates = resolve(file, local, ref.qualifier);
+          let binding = ref;
+          if (!candidates.length && file.kind === 'fragment' && /:command:/.test(ref.sourceMember ?? '')) {
+            includedBy ??= consumerScope(file);
+            const inherited = [...includedBy].filter(id => (symbols(id).get(symbol) ?? 0) & allowed);
+            candidates = resolve(file, inherited, ref.qualifier);
+            binding = { ...ref, inferred: true };
+          }
+          connect(file, binding, candidates.includes(file.id) ? [file.id] : candidates, file.kind === 'client');
+        }
       }
-      if (ref.kind === 'local-call') connect(file, ref, [file.id], false);
+      if (ref.kind === 'local-call') {
+        if (ref.localCandidate) connectPotentialLocal(file, ref);
+        else if (ref.arity !== undefined && objects(file.id, ref.name, routineKinds).length &&
+          !routineMatches(file.id, ref.name, ref.arity).length) arityMismatch(file, ref, [file.id]);
+        else connect(file, ref, [file.id], false);
+      }
       if (ref.kind === 'ui-use') {
         visibleScope ??= scope(file);
         const kinds = ['command', 'group', 'list', 'selector', 'dialog', 'assistant'];
         const local = visibleScope.filter(id => objects(id, ref.name, kinds).length);
         connect(file, ref, local.includes(file.id) ? [file.id] : resolve(file, local), false);
       }
-      if (ref.kind === 'enumeration') connect(file, ref, resolve(file, byName('enumeration', ref.name)));
+      if (ref.kind === 'enumeration') {
+        let local = [];
+        if (['client', 'projection', 'fragment'].includes(file.kind)) {
+          visibleScope ??= scope(file);
+          local = visibleScope.filter(id => objects(id, ref.name, ['enumeration']).length);
+        }
+        const candidates = local.includes(file.id) ? [file.id] : resolve(file, local.length ? local : byName('enumeration', ref.name));
+        connect(file, ref, candidates);
+      }
       if (ref.kind === 'read' || ref.kind === 'write') {
-        const all = relations.get(codeKey(ref.name)) ?? [];
-        const declared = all.filter(id => files[id].kind !== 'entity' && visible(file, id));
-        connect(file, declared.length ? ref : { ...ref, inferred: true }, resolve(file, declared.length ? declared : all), /_TAB$/i.test(ref.name));
+        const { declared, matches } = relationCandidates(file, ref.name);
+        const namedTable = /_TAB$/i.test(ref.name);
+        connect(file, declared ? ref : { ...ref, inferred: true }, matches, namedTable);
+        const relationSource = namedTable || plannedRelations.test(ref.name) ||
+          (projectionCode && /:(?:entity|query|virtual|summary|singleton):/.test(ref.sourceMember ?? ''));
+        if (!matches.length && relationSource && ref.sourceMember) {
+          usageRelations ??= new Map();
+          const name = codeKey(ref.name);
+          let member = usageRelations.get(name);
+          if (!member) {
+            member = { kind: 'relation', relationKind: namedTable ? 'table' : 'view', name, line: ref.line, inferred: true, usageOnly: true };
+            usageRelations.set(name, member);
+            file.members.push(member);
+          }
+          objectLinks(file, file.id, { ...ref, inferred: true, usageOnly: true, targetMember: keyForMember(member) });
+        }
       }
       if (ref.kind === 'call') {
         const [pkg, method] = ref.name.split('.');
         const exact = packages.get(codeKey(pkg)) ?? packages.get(folded(pkg) + ':folded') ?? [];
         const candidates = exact.filter(id => visible(file, id));
-        const implementations = candidates.filter(id => symbols(id).has(codeKey(method)));
+        const named = candidates.filter(id => symbols(id).has(codeKey(method)) && objects(id, method, routineKinds).length);
+        const implementations = ref.arity === undefined ? named : named.filter(id => routineMatches(id, method, ref.arity).length);
         const authored = implementations.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
         const packageSources = candidates.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
-        const generatedRoutines = generated.get(codeKey(ref.name)) ?? [];
+        const generatedNamed = (generated.get(codeKey(ref.name)) ?? []).filter(entry => visible(file, entry.id));
+        const generatedRoutines = generatedNamed.filter(entry => ref.arity === undefined || entry.arity === ref.arity);
+        if (ref.bare && !implementations.length && !generatedRoutines.length) continue;
+        if (ref.arity !== undefined && (named.length || generatedNamed.length) && !implementations.length && !generatedRoutines.length) {
+          arityMismatch(file, ref, [...named, ...generatedNamed.map(entry => entry.id)]);
+          continue;
+        }
         const generatedIds = resolve(file, [...new Set(generatedRoutines.map(entry => entry.id))]);
         if (generatedIds.length === 1) {
           const id = generatedIds[0];
@@ -251,17 +476,28 @@ function wire(files) {
         }
       }
     }
-    if (file.kind === 'projection' || file.kind === 'fragment') {
-      const implementations = out[file.id].filter(e => e.kind === 'implementation' && files[e.target].kind === 'plsvc');
+    linkOwnedDependencies(file, owningMembers);
+    if (projectionCode) {
+      const layers = out[file.id].filter(edge => edge.kind === 'layers').flatMap(edge => out[edge.target]);
+      const implementations = [...out[file.id], ...layers].filter(e => e.kind === 'implementation' && files[e.target].kind === 'plsvc');
       for (const member of file.members.filter(m => m.kind === 'action' || m.kind === 'function')) {
-        for (const e of implementations) {
-          if (symbols(e.target).has(dbName(member.name) + '___')) {
-            const implementation = objects(e.target, dbName(member.name) + '___', ['procedure', 'function']);
-            links(file, e.target, { kind: 'action-implementation', line: member.line, name: member.name,
-              sourceMember: keyForMember(member), ...(implementation.length === 1 ? { targetMember: keyForMember(implementation[0]) } : {}) });
-          }
+        const method = dbName(member.name) + '___';
+        const candidates = implementations.filter(edge => symbols(edge.target).has(method));
+        const targets = resolve(file, [...new Set(candidates.map(edge => edge.target))]);
+        for (const id of targets) {
+          const definitions = objects(id, method, routineKinds).map(keyForMember);
+          links(file, id, { kind: 'action-implementation', line: member.line, name: member.name,
+            sourceMember: keyForMember(member), ...(definitions.length === 1 ? { targetMember: definitions[0] } :
+              definitions.length > 1 ? { targetMembers: definitions.slice(0, 20) } : {}) });
         }
       }
+    }
+    for (const relation of file.oracle?.relations ?? []) {
+      if (!relation.generated || !relation.table) continue;
+      const view = objects(file.id, relation.name, ['relation'])[0];
+      const { matches } = relationCandidates(file, relation.table);
+      if (view && matches.length === 1) connect(file, { kind: 'read', name: relation.table, line: relation.line,
+        sourceMember: keyForMember(view), inferred: true }, matches, false, { attach: objectLinks });
     }
   }
   for (const [name, candidates] of generated) for (const entry of candidates) {
@@ -270,38 +506,67 @@ function wire(files) {
     const source = files[entry.id];
     const member = objects(entry.id, method, ['generated-method']).find(item => item.line === entry.line);
     if (!member) continue;
+    const baseCandidates = source.layer === 'Cust' && candidates.filter(candidate => files[candidate.id].layer === 'Core' &&
+      unitKey(files[candidate.id]) === unitKey(source) && candidate.signature === entry.signature);
+    const base = baseCandidates?.length === 1 ? baseCandidates[0] : undefined;
+    const baseMember = base && objects(base.id, method, ['generated-method']).find(item => item.line === base.line);
+    const attributes = source.members.filter(item => item.kind === 'attribute');
     for (const dependency of entry.dependencies) {
-      const edge = out[entry.id].find(e => e.kind === dependency.kind && codeKey(e.name) === codeKey(dependency.name));
+      const next = attributes.findIndex(attribute => attribute.line > dependency.line);
+      const start = (next < 0 ? attributes.at(-1) : attributes[next - 1])?.line ?? dependency.line;
+      const end = next < 0 ? Infinity : attributes[next].line;
+      const edge = out[entry.id].find(e => e.kind === dependency.kind && e.line >= start && e.line < end &&
+        !e.sourceMember?.includes(':generated-method:') && codeKey(e.name) === codeKey(dependency.name));
       if (!edge) continue;
       links(source, edge.target, { ...edge, line: dependency.line, sourceMember: keyForMember(member) });
+      if (baseMember) objectLinks(files[base.id], edge.target, { ...edge, line: baseMember.line, sourceMember: keyForMember(baseMember),
+        effectiveOnly: true, inferred: true, evidence: { id: source.id, line: edge.line } });
     }
   }
   detectFragmentCycles(files, out, issues);
   analyzeDependencies({ files, out, incoming, issues }, { scope: 'all' });
   for (const file of files) {
     if (file.layer !== 'Cust' || !file.members.some(m => m.annotation)) continue;
-    const baseQueue = out[file.id].filter(e => ['layers', 'include'].includes(e.kind) && files[e.target].layer === 'Core')
+    const baseQueue = out[file.id].filter(e => e.kind === 'layers' || e.kind === 'include')
       .map(e => ({ id: e.target, distance: e.kind === 'layers' ? 0 : 1 }));
-    const seen = new Set();
+    const seen = new Set([file.id]);
     const baseFiles = [];
     for (const base of baseQueue) {
       if (seen.has(base.id)) continue;
       seen.add(base.id);
-      baseFiles.push(base);
-      for (const e of out[base.id]) if (e.kind === 'include' && files[e.target].layer === 'Core') {
-        baseQueue.push({ id: e.target, distance: base.distance + 1 });
+      const variant = files[base.id];
+      if (variant.layer === 'Core' || !coreUnits.has(unitKey(variant))) baseFiles.push(base);
+      for (const e of out[base.id]) if (e.kind === 'include' || e.kind === 'layers') {
+        baseQueue.push({ id: e.target, distance: base.distance + Number(e.kind === 'include') });
       }
     }
-    for (const member of file.members.filter(m => m.annotation)) {
+    const annotated = new Set([...file.members.filter(m => m.annotation), ...(inheritedOverrides.get(file.id) ?? [])]);
+    for (const member of annotated) {
       const candidates = baseFiles.flatMap(base => objects(base.id, member.name, [member.kind])
-        .filter(m => !member.scope || !m.scope || m.scope.toUpperCase() === member.scope.toUpperCase())
+        .filter(m => (files[base.id].layer === 'Core' || !m.annotation) &&
+          codeKey(m.scope ?? '') === codeKey(member.scope ?? ''))
         .map(m => ({ ...base, member: m })));
       const exact = candidates.filter(c => c.member.signature === member.signature);
       const subset = exact.length ? exact : candidates;
       const min = Math.min(Infinity, ...subset.map(c => c.distance));
       const matches = subset.filter(c => c.distance === min);
-      if (matches.length === 1) links(file, matches[0].id, { kind: 'overrides', line: member.line, name: member.name,
-        sourceMember: keyForMember(member), targetMember: keyForMember(matches[0].member) });
+      if (matches.length === 1) {
+        const [base] = matches;
+        const sourceMember = keyForMember(member);
+        const targetMember = keyForMember(base.member);
+        links(file, base.id, { kind: 'overrides', line: member.line, name: member.name, sourceMember, targetMember });
+        if (routineKinds.includes(member.kind) && files[base.id].layer === 'Core' && member.signature === base.member.signature) {
+          const key = symbolId(base.id, targetMember);
+          runtimeOverrides.set(key, runtimeOverrides.has(key) ? null : { source: file.id, sourceMember });
+        }
+      } else if (!matches.length && file.kind === 'plsql' && routineKinds.includes(member.kind)) {
+        const models = resolve(file, byName('entity', file.name), file.component);
+        if (models.length !== 1) continue;
+        const model = models[0];
+        const targets = objects(model, member.name, ['generated-method']);
+        if (targets.length === 1) links(file, model, { kind: 'overrides', line: member.line, name: member.name, inferred: true,
+          sourceMember: keyForMember(member), targetMember: keyForMember(targets[0]) });
+      }
     }
   }
   for (const file of files) {
@@ -311,7 +576,7 @@ function wire(files) {
   }
   const touched = files.map(file => file.layer === 'Cust' || incoming[file.id].some(e => files[e.source].layer === 'Cust') ||
     issues[file.id].some(i => i.evidence?.some(e => files[e.id]?.layer === 'Cust')));
-  return { out, incoming, issues, touched, components: componentMap };
+  return { out, incoming, objectOut, objectIncoming, issues, touched, components: componentMap, runtimeOverrides };
 
   function unitKey(file) {
     return file.component + ':' + file.kind + ':' + codeKey(file.name);

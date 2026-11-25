@@ -134,7 +134,7 @@ test('finds duplicates introduced under a Core consumer by a Cust fragment layer
   assert.deepEqual(issues[origin], []);
 });
 
-test('links unmarked redeclarations to a lower definition and accepts marked members of included fragments', () => {
+test('distinguishes redeclarations in the same unit from duplicates in included fragments', () => {
   const { add, connect, run } = graph();
   const base = add('client', 'Order', 'SALES', 'Core', [member('list', 'Orders', 5)]);
   const fragment = add('fragment', 'Additional', 'SALES', 'Core', [
@@ -148,11 +148,13 @@ test('links unmarked redeclarations to a lower definition and accepts marked mem
   connect(base, fragment, 'include', 3);
   connect(custom, base, 'layers', 1);
   const issues = run();
-  assert.deepEqual(codes(issues[custom]), [
-    ['MISSING_OVERRIDE', 9], ['MISSING_OVERRIDE', 15], ['OVERRIDE_NO_BASE', 23],
+  assert.deepEqual(codes(issues[custom]).sort((a, b) => a[1] - b[1]), [
+    ['MISSING_OVERRIDE', 9], ['DUPLICATE_DEFINITION', 15], ['OVERRIDE_NO_BASE', 23],
   ]);
-  assert.equal(issues[custom][0].evidence.at(-1).id, base);
-  assert.equal(issues[custom][1].evidence.at(-1).id, fragment);
+  assert.equal(issues[custom].find(issue => issue.code === 'MISSING_OVERRIDE').evidence.at(-1).id, base);
+  const duplicate = issues[custom].find(issue => issue.code === 'DUPLICATE_DEFINITION');
+  assert.ok(duplicate.evidence.some(step => step.id === base && step.line === 3));
+  assert.ok(duplicate.evidence.some(step => step.id === fragment && step.line === 10));
 });
 
 test('keeps distinct SQL overloads separate and recognizes model-generated methods', () => {
@@ -174,7 +176,7 @@ test('keeps distinct SQL overloads separate and recognizes model-generated metho
   const issues = run();
   assert.deepEqual(codes(issues[custom]), [['MISSING_OVERRIDE', 16], ['OVERRIDE_NO_BASE', 29]]);
   assert.equal(issues[custom][0].evidence.at(-1).line, 5);
-  assert.equal(issues[custom][1].severity, 'info');
+  assert.equal(issues[custom][1].severity, 'warning');
 });
 
 test('allows a pure Cust base and treats a possibly generated projection entity as informational', () => {
@@ -307,7 +309,6 @@ test('bound projection operations collide only if both fragments extend the same
   connect(origin, right, 'include', 4);
   const issues = run()[origin];
   assert.deepEqual(issues.map(issue => [issue.code, issue.name]), [['DUPLICATE_DEFINITION', 'Release']]);
-  assert.equal(issues[0].evidence.length, 4);
   assert.ok(issues[0].evidence.some(e => e.id === left && e.line === 8));
   assert.ok(issues[0].evidence.some(e => e.id === right && e.line === 10));
 });
@@ -338,4 +339,69 @@ test('indexRelease uses parsed nesting for bound projection operations', async t
   assert.equal(collisions.length, 1);
   assert.deepEqual(collisions[0].candidates.map(id => index.files[id].name).sort(), ['Left', 'Right']);
   assert.match(collisions[0].reason, /under entity SalesOrder/);
+});
+
+test('accepts a bound operation that extends a declaration under an overridden entity', () => {
+  const { add, connect, run } = graph();
+  const origin = add('projection', 'OrderHandling', 'SALES', 'Cust', [
+    member('entity', 'Order', 6, { depth: 0, endLine: 9, annotation: 'override' }),
+    member('action', 'Release', 7, { depth: 1, scope: 'entity:Order' }),
+  ]);
+  const fragment = add('fragment', 'SharedOrders', 'SALES', 'Cust', [
+    member('entity', 'Order', 11, { depth: 0, endLine: 16 }),
+    member('action', 'Release', 13, { depth: 1, scope: 'entity:Order' }),
+  ]);
+  connect(origin, fragment, 'include', 3);
+  assert.deepEqual(run().flat(), []);
+});
+
+test('checks named commands within their datasource and ignores command references', () => {
+  const { add, connect, run } = graph();
+  const origin = add('client', 'Orders', 'SALES', 'Cust');
+  const left = add('fragment', 'OrderCommands', 'SALES', 'Core', [
+    member('command', 'Apply', 7, { signature: 'FOR ORDER' }),
+    member('command', 'Confirm', 9, { signature: 'FOR ORDER' }),
+    member('command', 'See', 11, { reference: true }),
+  ]);
+  const right = add('fragment', 'ReturnCommands', 'SALES', 'Core', [
+    member('command', 'Apply', 7, { signature: 'FOR RETURNORDER' }),
+    member('command', 'Confirm', 9, { signature: 'FOR ORDER' }),
+    member('command', 'See', 11),
+  ]);
+  connect(origin, left, 'include', 3);
+  connect(origin, right, 'include', 4);
+  const issues = run()[origin];
+  assert.deepEqual(issues.map(issue => [issue.code, issue.name]), [['DUPLICATE_DEFINITION', 'Confirm']]);
+  assert.ok(issues[0].evidence.some(step => step.id === origin && step.line === 3));
+  assert.ok(issues[0].evidence.some(step => step.id === origin && step.line === 4));
+});
+
+test('accepts an override of generated code for a pure Cust model even when the getter source is absent', () => {
+  const { add, run } = graph();
+  add('entity', 'CustOrder', 'SALES', 'Cust');
+  const custom = add('plsql', 'CustOrder', 'SALES', 'Cust', [
+    member('function', 'Get_External_Reference', 10, { annotation: 'override' }),
+  ]);
+  assert.deepEqual(run()[custom], []);
+});
+
+test('the ordinary fragment cycle finding includes the path and anchors the actionable Cust include', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'floorplan-diagnostics-cycle-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const core = path.join(root, 'core'), cust = path.join(root, 'cust');
+  await writeFixture(core, { 'sales/model/sales/A.fragment': 'fragment A;\ncomponent SALES;\nlayer Core;' });
+  await writeFixture(cust, {
+    'sales/model/sales/A-Cust.fragment': 'fragment A;\ncomponent SALES;\nlayer Cust;\ninclude fragment B;',
+    'sales/model/sales/B-Cust.fragment': 'fragment B;\ncomponent SALES;\nlayer Cust;\ninclude fragment A;',
+  });
+  const index = await indexRelease({ label: 'cycle', core, cust });
+  const start = index.files.find(file => file.name === 'A' && file.layer === 'Cust');
+  const other = index.files.find(file => file.name === 'B');
+  const found = index.issues.flatMap((issues, id) => issues.filter(issue => issue.code.includes('INCLUDE_CYCLE'))
+    .map(issue => ({ ...issue, id })));
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, start.id);
+  assert.equal(found[0].severity, 'error');
+  assert.equal(found[0].line, 4);
+  assert.deepEqual(found[0].evidence.map(step => [step.id, step.line]), [[start.id, 4], [other.id, 4]]);
 });

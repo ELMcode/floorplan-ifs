@@ -5,7 +5,8 @@ const number = new Intl.NumberFormat();
 const fmt = value => number.format(value);
 const initial = new URLSearchParams(location.search);
 const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: null, info: null,
-  traceFrom: null, traceTo: null, offsets: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0 };
+  traceFrom: null, traceTo: null, offsets: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
+  objectExecution: initial.get('execution') === 'source' ? 'source' : 'effective' };
 const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved reference', INCLUDE_CYCLE: 'Fragment include cycle',
   LAYER_MISMATCH: 'Layer mismatch', OVERRIDE_BASE_MISSING: 'Previous base member missing',
   OVERRIDE_SIGNATURE_CHANGED: 'Override signature changed', OVERTAKEN_BODY_CHANGED: 'Overtaken body changed',
@@ -14,10 +15,13 @@ const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved refer
   MISSING_OVERRIDE: 'Override annotation missing', OVERRIDE_NO_BASE: 'No visible base declaration',
   CONNECTION_MISSING: 'Component connection missing', DYNAMIC_NOT_GUARDED: 'Optional component needs a guard',
   COLUMN_AMBIGUOUS: 'Unqualified Oracle column became ambiguous', DATATYPE_MISMATCH: 'Derived datatype mismatch',
+  CALL_ARITY_MISMATCH: 'Call argument count does not match the declared routines',
   CORE_DECLARATION_CHANGED: 'Core declaration changed', ENTITY_MODEL_CHANGED: 'Core attributes changed',
-  NEW_DIAGNOSTIC: 'New target finding', SEARCH_ANCHOR_LOST: 'Search anchor lost or ambiguous' };
+  NEW_DIAGNOSTIC: 'New target finding', SEARCH_ANCHOR_LOST: 'Search anchor lost or ambiguous',
+  REFERENCED_SIGNATURE_CHANGED: 'Referenced signature changed', REFERENCED_MEMBER_MISSING: 'Referenced declaration missing' };
 const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH', 'CUST_INCLUDE_CYCLE', 'DUPLICATE_DEFINITION',
-  'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS', 'DATATYPE_MISMATCH'];
+  'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS',
+  'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
@@ -262,6 +266,35 @@ function detailRow(title, caption, action) {
   return row;
 }
 
+function studioPanel(file, release, target) {
+  const panel = el('section');
+  const status = el('p', target + ' · Validates the selected artifact with locally available dependencies.');
+  status.setAttribute('role', 'status');
+  const results = el('ul');
+  const run = button('Run IFS validation', async () => {
+    run.disabled = true;
+    results.replaceChildren();
+    status.textContent = 'Waiting for the local IFS engine…';
+    try {
+      const data = await request(url('/api/studio', { id: file.id }, release), {
+        method: 'POST', headers: { 'x-ifs-token': state.info.token },
+      });
+      status.textContent = data.target + ' · ' + fmt(data.files) + (data.files === 1 ? ' source file' : ' source files') + ' supplied · ' +
+        (data.diagnostics.length ? fmt(data.diagnostics.length) + (data.diagnostics.length === 1 ? ' diagnostic' : ' diagnostics') :
+          'No diagnostics returned for this check') +
+        (data.limited ? ' · Context limit reached' : '') + (data.truncated ? ' · Diagnostic list is limited' : '');
+      for (const diagnostic of data.diagnostics) {
+        results.append(detailRow(el('span', diagnostic.message),
+          [diagnostic.severity, diagnostic.code].filter(Boolean).join(' · '),
+          button('L' + diagnostic.line, () => showSource(diagnostic.id, diagnostic.line, release), 'link')));
+      }
+    } catch (error) { status.textContent = error.message; }
+    finally { run.disabled = false; }
+  });
+  panel.append(el('h3', 'IFS engine diagnostics'), status, run, results);
+  return panel;
+}
+
 async function loadDetail(sectionId) {
   const { id, release } = state.focus;
   const current = ++state.detailRequest;
@@ -327,6 +360,7 @@ async function loadDetail(sectionId) {
     }
     root.replaceChildren(heading, actions, graphControls,
       ...(data.databaseRelations?.length ? [database] : []),
+      ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
       ...(state.info.localAi ? [askPanel(id, release)] : []),
       notePanel(id, release, data.reviewNote),
       detailSection('Dependencies', 'outOffset', data.outgoing, e => related(e, false)),

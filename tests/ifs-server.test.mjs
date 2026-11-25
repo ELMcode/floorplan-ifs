@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createWorkbench } from '../ifs/lib/server.mjs';
+import { loadReleases } from '../ifs/lib/config.mjs';
 
-async function launch(t) {
+async function launch(t, studio, workbenchOptions) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-http-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'Work.client');
   await writeFile(file, 'client Work;\ncomponent DEMO;\nlayer Core;\n-- <script>demo</script>\n');
-  const app = createWorkbench([{ label: 'demo', core: dir }]);
+  const app = createWorkbench([{ label: 'demo', core: dir, studio }], workbenchOptions);
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   t.after(() => { app.server.close(); app.server.closeAllConnections(); });
@@ -54,4 +55,45 @@ test('IFS HTTP rejects off-origin requests and authenticates reindex', async t =
   assert.equal((await fetch(origin + '/api/refresh', { method: 'POST', headers: { 'x-ifs-token': state.token } })).status, 202);
   await app.refresh();
   assert.equal((await fetch(origin + '/api/state').then(r => r.json())).generation, state.generation + 1);
+});
+
+test('IFS engine diagnostics validate the indexed copy and return only mapped sources', async t => {
+  let call;
+  const engine = { java: 'java', jar: 'tool.jar', expectedTarget: '25R2-GA' };
+  const validateStudio = async options => {
+    call = options;
+    return { target: engine.expectedTarget, version: '1.0', diagnostics: [
+      { path: options.entry, line: 3, severity: 'error', message: 'Example diagnostic' },
+      { path: 'another/Secret.client', line: 1, severity: 'error', message: 'Outside the supplied snapshot' },
+    ] };
+  };
+  const { origin, state, file } = await launch(t, engine, { validateStudio });
+  const route = origin + '/api/studio?release=0&id=0&generation=' + state.generation;
+  const before = await readFile(file, 'utf8');
+  const post = { method: 'POST', headers: { 'x-ifs-token': state.token } };
+  assert.equal(state.releases[0].studio, '25R2-GA');
+  assert.equal((await fetch(route, { method: 'POST' })).status, 403);
+  const data = await (await fetch(route, post)).json();
+  assert.equal(call.expectedTarget, '25R2-GA');
+  assert.deepEqual(call.documents, [{ path: 'Work.client', text: before }]);
+  assert.deepEqual(data.diagnostics.map(d => [d.id, d.line, d.severity]), [[0, 3, 'error']]);
+  assert.equal(data.truncated, true);
+  assert.equal(await readFile(file, 'utf8'), before);
+  await writeFile(file, 'client Changed;\n');
+  assert.equal((await fetch(route, post)).status, 409);
+});
+
+test('release configuration rejects a different IFS engine release', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-engine-config-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  const write = target => writeFile(file, JSON.stringify({ releases: [{ label: '25.2.6', core: 'source',
+    studio: { target, java: 'java.exe', jar: 'tool.jar' },
+  }] }));
+  await write('26R1-EA');
+  await assert.rejects(loadReleases(file), /target matching the release/);
+  await write('25R2-GA');
+  const [release] = await loadReleases(file);
+  assert.equal(release.studio.expectedTarget, '25R2-GA');
+  assert.equal(release.studio.jar, path.join(dir, 'tool.jar'));
 });

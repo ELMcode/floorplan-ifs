@@ -17,11 +17,11 @@ function resolveObject(index, reference) {
 
 function object(file, member) {
   return { ref: symbolRef(file.id, member ? keyForMember(member) : ''), id: file.id,
-    name: member?.name ?? file.name, kind: member?.kind ?? file.kind, artifact: file.name,
+    name: member?.name ?? file.name, kind: member?.relationKind ?? member?.kind ?? file.kind, artifact: file.name,
     artifactKind: file.kind, layer: file.layer, component: file.component, path: file.path,
     line: member?.line ?? file.line,
     ...(member ? { member: keyForMember(member), endLine: member.endLine, signature: member.signature,
-      annotation: member.annotation, scope: member.scope, inferred: member.inferred } : {}) };
+      annotation: member.annotation, scope: member.scope, inferred: member.inferred, usageOnly: member.usageOnly } : {}) };
 }
 
 export function searchSymbols(index, options = {}) {
@@ -41,7 +41,7 @@ export function searchSymbols(index, options = {}) {
     const pattern = qualified ? names[1] : query;
     for (const m of file.members) {
       if (m.reference) continue;
-      if (options.kind && options.kind !== m.kind) continue;
+      if (options.kind && options.kind !== m.kind && options.kind !== m.relationKind) continue;
       const name = m.name.toUpperCase();
       const rank = !pattern || name === pattern ? 0 : name.startsWith(pattern) ? 1 : name.includes(pattern) ? 2 : -1;
       if (rank < 0) continue;
@@ -56,18 +56,57 @@ export function searchSymbols(index, options = {}) {
 const number = (value, fallback, max = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(+value) && +value >= 0 ? Math.min(+value, max) : fallback;
 
-export function objectEdges(index, reference, direction = 'both') {
+const dispatchKinds = new Set(['call', 'local-call', 'action-implementation']);
+const flowKinds = new Set([...dispatchKinds, 'action', 'generated-call', 'overrides']);
+const memberTargets = edge => edge.targetMember ? [edge.targetMember] : edge.targetMembers?.length ? edge.targetMembers : [''];
+
+function dispatched(index, edge, effective) {
+  if (!effective || !edge.targetMember || !dispatchKinds.has(edge.kind)) return edge;
+  const baselineTarget = symbolRef(edge.target, edge.targetMember);
+  const target = index.runtimeOverrides?.get(baselineTarget);
+  if (!target) return edge;
+  const source = symbolRef(edge.source, edge.sourceMember);
+  if (source === baselineTarget || source === symbolRef(target.source, target.sourceMember)) return edge;
+  return { ...edge, target: target.source, targetMember: target.sourceMember, baselineTarget, runtimeDispatch: true };
+}
+
+function incomingEdges(index, item, effective) {
+  const extra = index.objectIncoming?.[item.id];
+  const incoming = extra?.length ? [...index.incoming[item.id], ...extra] : index.incoming[item.id];
+  if (!effective || !index.runtimeOverrides?.size || item.layer !== 'Cust') return incoming;
+  let result;
+  for (const base of index.out[item.id]) {
+    if (base.kind !== 'overrides' || (item.member && base.sourceMember !== item.member)) continue;
+    const dispatch = index.runtimeOverrides.get(symbolRef(base.target, base.targetMember));
+    if (dispatch?.source !== item.id || dispatch.sourceMember !== base.sourceMember) continue;
+    result ??= new Set(incoming);
+    for (const edge of index.incoming[base.target]) {
+      if (edge.targetMember === base.targetMember && dispatchKinds.has(edge.kind)) result.add(edge);
+    }
+  }
+  return result ?? incoming;
+}
+
+export function objectEdges(index, reference, direction = 'both', execution = 'baseline') {
   const item = resolveObject(index, reference);
   if (!item) return null;
+  const effective = execution === 'effective';
   const edges = [];
-  if (direction !== 'incoming') for (const e of index.out[item.id]) {
-    if (item.member && item.member !== e.sourceMember) continue;
-    const targets = e.targetMember ? [e.targetMember] : e.targetMembers?.length ? e.targetMembers : [''];
+  const extra = index.objectOut?.[item.id];
+  const outgoing = extra?.length ? [...index.out[item.id], ...extra] : index.out[item.id];
+  if (direction !== 'incoming') for (const edge of outgoing) {
+    if (edge.effectiveOnly && !effective) continue;
+    if (item.member && item.member !== edge.sourceMember) continue;
+    const e = dispatched(index, edge, effective);
+    const targets = memberTargets(e);
     for (const t of targets) edges.push({ ...e, from: symbolRef(e.source, e.sourceMember || ''), to: symbolRef(e.target, t),
       other: resolveObject(index, symbolRef(e.target, t)), direction: 'outgoing', ...(targets.length > 1 ? { ambiguous: true } : {}) });
   }
-  if (direction !== 'outgoing') for (const e of index.incoming[item.id]) {
-    const targets = e.targetMember ? [e.targetMember] : e.targetMembers ?? [''];
+  if (direction !== 'outgoing') for (const edge of incomingEdges(index, item, effective)) {
+    if (edge.effectiveOnly && !effective) continue;
+    const e = dispatched(index, edge, effective);
+    if (e.target !== item.id) continue;
+    const targets = memberTargets(e);
     if (item.member && !targets.includes(item.member)) continue;
     const from = symbolRef(e.source, e.sourceMember || '');
     const to = symbolRef(e.target, item.member || e.targetMember || '');
@@ -77,7 +116,7 @@ export function objectEdges(index, reference, direction = 'both') {
 }
 
 export function inspectObject(index, reference, options = {}) {
-  const data = objectEdges(index, reference, options.direction);
+  const data = objectEdges(index, reference, options.direction, options.execution);
   if (!data) return null;
   const list = data.edges.filter(e => !options.kind || options.kind === e.kind);
   const offset = number(options.offset, 0);
@@ -93,19 +132,32 @@ export function objectImpact(index, reference, options = {}) {
   const seen = new Set([first.ref]);
   const links = new Map();
   let truncated = false;
-  for (const node of nodes) {
-    if (node.distance >= depth) continue;
-    for (const e of objectEdges(index, node.ref, options.direction)?.edges ?? []) {
-      if (options.kind && options.kind !== e.kind) continue;
-      if (!seen.has(e.other.ref)) {
-        if (nodes.length >= max) { truncated = true; continue; }
-        seen.add(e.other.ref);
-        nodes.push({ ...e.other, distance: node.distance + 1 });
-      }
-      const key = [e.from, e.to, e.kind, e.name, e.line].join('|');
-      if (links.size < max * 5) links.set(key, e);
-      else if (!links.has(key)) truncated = true;
+  function admit(edge, origin, distance) {
+    if (!seen.has(edge.other.ref)) {
+      if (nodes.length >= max) { truncated = true; return; }
+      seen.add(edge.other.ref);
+      nodes.push({ ...edge.other, distance });
     }
+    const from = edge.direction === 'incoming' ? edge.other.ref : origin;
+    const to = edge.direction === 'incoming' ? origin : edge.other.ref;
+    const key = [from, to, edge.kind, edge.name, edge.line].join('|');
+    if (links.size < max * 5) links.set(key, from === edge.from && to === edge.to ? edge : { ...edge, from, to });
+    else if (!links.has(key)) truncated = true;
+  }
+  for (let firstInWave = 0, distance = 1; firstInWave < nodes.length && distance <= depth; distance++) {
+    const boundary = nodes.length;
+    const supporting = [];
+    for (; firstInWave < boundary; firstInWave++) {
+      const origin = nodes[firstInWave].ref;
+      const edges = objectEdges(index, origin, options.direction, options.execution)?.edges ?? [];
+      for (const edge of edges) {
+        if (options.kind && options.kind !== edge.kind) continue;
+        // A wide datasource at this depth must not crowd out executable paths from adjacent nodes.
+        if (flowKinds.has(edge.kind)) admit(edge, origin, distance);
+        else supporting.push([edge, origin]);
+      }
+    }
+    for (const [edge, origin] of supporting) admit(edge, origin, distance);
   }
   return { nodes, links: [...links.values()], depth, truncated };
 }

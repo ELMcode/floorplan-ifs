@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Validate individual IFS source files with the installed release-specific language engine and link diagnostics to indexed source lines.
+- Improve effective Cust object resolution, named SQL dependencies and overload handling. Compare referenced Core routines, view overrides and Marble operation parameters during upgrade replay.
+
 - Add object graphs, an interactive PL/SQL execution trace, Oracle and deployment diagnostics, and a local query CLI.
 - Replay a release update against the baseline Cust, audit observed delivery edits, and trace Core search-patch anchors. Add saved graphs, a local consultant review, and IFS blueprints.
 - Reuse the Floorplan answer board, guided tour, graph search, theme and offline export in IFS maps.
