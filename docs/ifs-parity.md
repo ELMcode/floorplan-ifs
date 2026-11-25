@@ -1,25 +1,67 @@
-# IFS consultant feature coverage
+# IFS Dependency Map comparison
 
-The IFS workbench uses the same design tokens, typography, logo, buttons and persistent theme as Floorplan. Its layout provides source navigation, filters and a dedicated inspector. Its interactive maps use Floorplan's viewer, graph query API, ELK layout, glossary, tour, flow player and answer board. The original Floorplan codebase and blueprint workflows remain available from the original plugin. [Floorplan workbench guide](ifs-workbench.md)
+The comparison targets IFS Dependency Map **v0.5.1** (`af7436b88ae3842891b6f46d0063d2da9bf08847`). The latest published release, the upstream default branch and the local reference checkout pointed to this revision when checked. The public fixture audit below uses the graph embedded in the published demo as its expected result. Command and interface coverage comes from the reference README, CLI entry points, tests and frontend source. [Upstream release](https://github.com/phbronson999/ifs-dependency-map/releases/tag/v0.5.1) · [Reference source at v0.5.1](https://github.com/phbronson999/ifs-dependency-map/tree/v0.5.1)
 
-| Workflow | IFS workbench |
+## Analysis and navigation
+
+| Reference workflow | Workbench coverage and differences |
 | --- | --- |
-| Component map | Core/Cust component metrics and dependencies, including deploy.ini STATIC and DYNAMIC links. |
-| Files and objects | Artifact and declaration search, Core/Cust and Touched by Cust filters, pan/zoom graphs and source-line evidence. An Object can be a page, command, entity, projection operation, service routine, generated getter, attribute or relation. |
-| Bindings and operations | Client and fragment references, entitysets, singletons, action/function calls, convention-based PL/SVC implementation, package and local routine calls, and SQL relations. |
-| Effective layers | The object graph exposes source-layer and effective Cust resolution. Overrides link to proven bases in the layered model or included fragments. Overload resolution filters known argument ranges and retains ambiguity where available evidence cannot distinguish candidates. |
-| Dependency review | Fragment cycles, duplicate definitions, missing layer annotations, unresolved targets, missing component connections and DYNAMIC dependencies without a proven guard. Rules provide severity and source evidence where available. |
-| Oracle review | Unqualified columns that gain a known second relation following a Cust change, incompatible derived attribute types or lengths, and generated getter provenance. Physical tables and generated views have different modeled columns. Database links can lead to legacy installation scripts that name the table they create. |
-| PL/SQL trace | Select branches, nested cases, conditional compilation, loops and handlers. Filter effects and drill into known called routines. Dim steps after a terminal action in the selected scenario. |
-| Upgrade comparison | Compare two release pairs, compare previous Core with target Core, inspect inherited declarations and Oracle entity attribute evolution, and check anchors from overtake search/replace macros. |
-| Upgrade replay | Pair baseline Cust with target Core for a blind forecast. The forecast inspects captured contracts and flags a renamed or missing member even when its containing package still resolves. Correlate with delivered Cust edits using stable artifact identities and Core or dependency evidence. The UI shows forecasts, delivered changes, and before/after locations. |
-| Installed IFS diagnostics | Discover and verify the matching engine obtained through IFS Cloud Development Kit. Run it against an isolated local copy of the selected source and bounded context. Engine diagnostics link directly to the source. |
-| Saved indexes | Optional parsed-record cache per source tree and saved whole-graph cache. Open the saved graph, check source metadata, and refresh changed inputs. |
-| CLI and agent workflows | The loopback CLI provides find, callers, callees, impact, unit, trace, findings, status, changes and replay. The map uses Floorplan Ask, context chips and answer boards with local evidence and opt-in local inference. Existing generic Codex and Claude integrations remain available for suitable nonconfidential projects. |
-| Screens and API | Browse Marble pages, entitysets, singletons, actions and functions. Follow their declarations and dependencies and inspect the declared service contract. |
-| Recent work and plan review | Review recent Cust changes from the selected baseline, pin notes, dismiss or restore findings, make a blueprint with dependencies and acceptance tests, and export offline diagrams. |
-| Local distribution | Run in the default browser using the Node.js launcher. The Windows x64 portable package bundles a supported Node.js runtime. |
+| Source selection and progress | The launcher accepts Core, Cust or both by configuration or flags. Interactive Windows setup offers a native picker on request. The browser reports indexing and refresh progress and can cancel an active scan. The reference selects folders inside its desktop window. |
+| Components, files and objects | The component directory searches every technical name and deployment description. Four groups show pure Cust, customized Core, Core referenced from Cust, and remaining Core. A component opens its files or graph neighborhood. File and declaration search, layer and Touched by Cust filters and occurrence links support drill-down. The reference also provides a continuous banded canvas with section jumps and color controls. |
+| Bindings and layered resolution | Links include client/fragment bindings, entitysets, projection operations, PL/SVC implementations, package and local calls, generated getters, attributes, and SQL relations. Source-layer analysis preserves Core resolution. Effective Cust resolution follows verified overrides and preserves overload ambiguity. |
+| Findings | Each finding links to its inspector entry with exact source evidence, rule-specific review guidance and illustrative patterns where the artifact supports a concrete example. Findings can be dismissed and restored locally. **Compare evidence** opens the finding and a distinct related excerpt where available. Release and upgrade diffs offer unified and side-by-side layouts. |
+| Oracle checks | Ambiguous unqualified SQL columns, derived attribute datatype/length mismatches, generated getter provenance, and authored/generated physical relation lineage. Findings describe source evidence. Oracle execution, unresolved metadata, dynamic SQL, and generator outcomes require independent validation. |
+| PL/SQL trace | Branches, nested cases, conditional compilation, loops, handlers, step filters, and terminal-path dimming use the same trace result in the CLI and workbench. The workbench provides inline callee expansion, trace tabs, and a choice between source-layer and proven effective Cust targets. The reference presents traces in draggable columns. |
+| Upgrade review | Compare two Core releases with the same Cust tree or two independent Core/Cust pairs. Inspect override and overtake bases, routine signatures, entity attributes, changed dependencies and search/replace anchors at source locations. The workbench also supports blind forecast replay against old Cust, followed by correlation with delivered Cust changes. |
+| Saved index and source navigation | Local snapshots load ahead of metadata checks. Use Workspace to refresh, reveal the index folder or open a version 1 Dependency Map JSON. The imported graph exposes searchable nodes, direct neighbors, findings and stored evidence. Original indexed workspaces additionally link to verified local sources and VS Code. |
+| Distribution and validation | The workbench runs in a local browser and ships a Windows x64 portable package with Node.js. The reference distributes Windows Setup and MSI packages with a WebView desktop shell. Workbench validation can invoke an installed, matching IFS Development Kit engine on an isolated local copy with bounded context. |
 
-The workbench infers relationships from source and flags ambiguity where it cannot select a unique target. Oracle dynamic SQL, generated runtime execution, complex overloads, and Core/Cust merges that depend on the generator can be inconclusive. The same limitation affects judgments about why a delivery changed a Cust file. Real authorization rules for an OData endpoint and Oracle compilation remain environment-dependent. Packaging uses a portable archive and a launcher. The workbench does not ship an MSI or replace IFS Developer Studio and Update Analyzer.
+The workbench also provides Screens & API browsing, recent Cust changes, local review notes, Floorplan tours and answer boards, design blueprints, and scoped offline diagram exports. [Workbench guide](ifs-workbench.md)
 
-The reference audit uses the published IFS Dependency Map 0.5.1 demo and fixture directories from an external local checkout. It compares recognized files, diagnostic rules and source anchors, typed direct relationships, exact target declarations, and override lineage where the effective target differs. The workbench ships its own implementation. [IFS Dependency Map](https://github.com/phbronson999/ifs-dependency-map) · [IFS Cloud layering and update analysis](https://docs.ifs.com/techdocs/25r1/060_development/050_development_tools/110_update_analyzer/010_analyzing_impact/060_layer_impacts/)
+## Command-line coverage
+
+Use `node ifs/query.mjs`. Commands accept offline roots through `--core`, `--cust` or both, or a local workbench `--config`. Query commands also support `--port` with the running workbench. [Reference scanner CLI](https://github.com/phbronson999/ifs-dependency-map/blob/v0.5.1/ifs-depmap/crates/ifsdep-core/src/bin/ifsdep.rs) · [Reference AI query CLI](https://github.com/phbronson999/ifs-dependency-map/blob/v0.5.1/ifs-depmap/crates/ifsdep-core/src/bin/ifsdep-ai.rs)
+
+| Reference command | Workbench command and bounds |
+| --- | --- |
+| `ifsdep --core … --cust … --strict` | `audit --core … --cust … --strict`. Reports JSON counts and paginated findings. Exit 1 identifies an error matching the selected filters, including errors outside the returned page. |
+| `ifsdep --prev-core …` | `audit … --previous-core …` includes upgrade findings on the target, with paths and lines for the old and new declarations where available. `changes` provides a dedicated comparison and `replay` adds the baseline-Cust forecast. |
+| `ifsdep --trace FILE LINE` | `trace --source FILE --line LINE` opens one source file without building an index. `trace Package_API.Method` resolves indexed call targets. |
+| `ifsdep --json FILE` | Use `node ifs/graph.mjs export --config FILE --out NEW.json` to export a release. Open the JSON in the browser or query it with the graph CLI. Exports preserve portable source labels and Floorplan edge types. [Graph exchange guide](ifs-graph-exchange.md) |
+| `ifsdep-ai init` | `init --core … --cust … --cache-dir DIR` saves the Workbench snapshot in an explicit directory outside all input roots. Use the same root options and cache for later queries. The reference `.idx` format, `IFSDEP_INDEX`/parent-directory discovery and generated Claude Code skill are reference-specific. |
+| `ifsdep-ai find`, `unit` | `find NAME` searches artifacts and declarations. `unit NAME` returns layered artifacts, their members, links and findings. |
+| `ifsdep-ai callers`, `callees`, `impact` | `callers NAME`, `callees NAME`, `impact NAME` accept `--depth`, `--limit`, `--layer`, and `--execution effective`. For multiple declarations, choose a returned `--ref`. |
+| `ifsdep-ai trace` | `trace NAME`, `trace --ref REF` or `trace --id ID --line LINE`. `--select` accepts a JSON object of scenario choices. `--execution effective` follows proven Cust dispatch. |
+| `ifsdep-ai findings`, `status` | `findings` accepts `--file`, `--unit`, `--rule`, `--severity`, `--layer` and `--limit`. `status` reports the saved snapshot's input freshness before relying on its evidence. |
+
+The published Windows `ifsdep-ai.exe` was also exercised directly against the public Core/Cust fixtures after checking its release SHA-256. Its `init` reported 54 files, 28 units, 105 objects, 148 links and 19 findings. All eight query commands ran against that index. The detailed relationship audit below uses the published graph so both declaration identity and source location can be checked repeatedly.
+
+## Reproduce the public fixture audit
+
+From the fork root, pass a separate checkout of the reference tagged `v0.5.1` to the audit tool. It compares the published demo with the Core and Cust fixtures in place. The two-release CLI example also reads the previous Core. The fixture code and graph stay in that checkout.
+
+```powershell
+$reference = '..\..\work\reference-ifs-dependency-map'
+git -C $reference rev-parse HEAD
+node tools/ifs-reference-audit.mjs $reference
+$fixtures = Join-Path $reference 'ifs-depmap/fixtures'
+node ifs/query.mjs audit --core "$fixtures/core" --cust "$fixtures/cust" --previous-core "$fixtures/prev-core" --limit 3
+node ifs/query.mjs audit --core "$fixtures/core" --cust "$fixtures/cust" --strict --limit 1
+$LASTEXITCODE
+node --test tests/ifs-query-offline.test.mjs tests/ifs-trace-api.test.mjs
+```
+
+| Public fixture comparison | Result |
+| --- | --- |
+| Indexed source files | 54/54 |
+| Reference findings at the exact file and line | 19/19. The workbench also emits 13 generic `UNRESOLVED` findings. |
+| Direct typed object relationships and exact source declaration identities | 94/94 for each. |
+| Object target artifact and declaration among defined targets | 81/86 exact for each. Five link to a verified active declaration with the reference declaration as its base. The other 8/8 targets have definition-less typed matches. |
+| Object edge evidence at the exact file and line | 88/94. Five use the verified active targets described below. One generated getter shares the target and has a different source anchor. |
+| Direct typed relation-source edges and exact occurrence locations | 16/16 for each. All 14 defined targets match the exact declaration and two have definition-less typed matches. |
+| Strict offline audit | Exit 1 on the public fixture with `--limit 1`. The single-release counts are 7 errors, 24 warnings and 1 info finding across both layers. |
+| Cust-only offline audit | Indexed all 19 Cust fixture files with `--cust` alone. Restore and layer isolation are checked with a synthetic snapshot and a loopback workbench. |
+
+The five verified alternatives affect `Get_Ti_Vendor___ → Get`, `ShopOrderGroup → ShopOrder`, `TiShopOrderVendor → ShopOrder`, `TiTracebackLineSet → TiTracebackLine`, and `Recalculate → TiTracebackLine`. The ShopOrder bindings point to the Cust declaration in `ShopOrderHandling-Cust.projection` with an explicit lineage edge to the same-unit Core declaration. The TiTraceback bindings point to the local declaration in `TiTracebackHandling-Cust.projection` with lineage to the included pure-Cust fragment. The generated getter call uses the Cust entity model with a verified same-unit Core entity base. The `Get → Get_Primary_Vendor_No` occurrence is anchored at `ShopOrder-Cust.entity:15` in the workbench and `:18` in the demo. Both point to `SupplierPart.plsql:10`. [Reference fixtures](https://github.com/phbronson999/ifs-dependency-map/tree/v0.5.1/ifs-depmap/fixtures) · [Published demo](https://phbronson999.github.io/ifs-dependency-map/)
+
+These fixtures cover specific examples. They leave runtime, other release trees, and generator-dependent members outside the comparison. A source graph can leave a particular dynamic call, generated member, overload, or reason for a delivered Cust change indeterminate. The reference documents gaps around state events, generated virtual tables and certain connection guards. [Reference scope and limitations](https://github.com/phbronson999/ifs-dependency-map/tree/v0.5.1#not-done-yet) · [IFS Cloud layering and update analysis](https://docs.ifs.com/techdocs/25r1/060_development/050_development_tools/110_update_analyzer/010_analyzing_impact/060_layer_impacts/)

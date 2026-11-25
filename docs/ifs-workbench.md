@@ -1,6 +1,6 @@
 # Floorplan for IFS Cloud
 
-The IFS workbench reads one Core tree with an optional Cust tree, or two Core/Cust pairs in chronological order. It runs in a local browser with the ELK layout engine and Floorplan navigation. Use Node.js 22 or later. Compatibility tests also run on Node.js 18.20.8. There are no npm packages to install.
+The IFS workbench reads a Core tree, a Cust workspace, or both. To compare releases, configure two entries in chronological order. It runs in a local browser with the ELK layout engine and Floorplan navigation. Use Node.js 22 or later. Compatibility tests also run on Node.js 18.20.8. There are no npm packages to install.
 
 ## Start the workbench
 
@@ -9,6 +9,8 @@ From the repository root, use an existing IFS checkout.
 ```powershell
 npm.cmd run ifs -- --core 'C:\path\to\core\checkout' --cust 'C:\path\to\custom\workspace' --label '25.2.6'
 ```
+
+To inspect a Cust workspace on its own, use `--cust DIRECTORY` or a configuration entry containing `label` and `cust`. Findings and references in that mode are scoped to the indexed workspace. Add the matching Core checkout to resolve inherited declarations and run Core upgrade analysis.
 
 For an upgrade, save a JSON file outside both checkouts. Relative paths resolve from the directory containing the configuration file. The first entry is the baseline and the second is the target.
 
@@ -29,23 +31,28 @@ Open the printed `http://127.0.0.1:<port>/` address. The release picker controls
 
 Pass `--cache-dir <directory>` to reuse parsed results and restore a saved graph across sessions. Choose a private directory outside every configured IFS input tree. The cache contains artifact names, declaration signatures, source locations, dependency references and fingerprints. It uses file size, modification time and change time for invalidation. The parser version participates in the cache key. Source evidence always checks the content fingerprint. Start without the cache option for a full independent parse.
 
-`--setup --open` prompts for paths and opens the configured workbench in your default browser. The Windows portable distribution includes the Node runtime. It can read a local `ifs-workspace.local.json` alongside the launcher, or use interactive setup when that file is absent.
+`--setup --open` prompts for paths and opens the configured workbench in your default browser. Type or paste a directory, or enter `?` at a directory prompt to open the Windows folder picker. Press Enter at the target Core prompt for a Cust-only session. The Windows portable distribution includes Node.js. It reads a local `ifs-workspace.local.json` alongside the launcher when present and uses interactive setup otherwise.
 
 For a two-Core comparison with the same Cust tree on both sides, add `--previous-core DIRECTORY` to a single-release command. Add `--previous-cust DIRECTORY` when a separate baseline Cust tree is available.
 
 ## Inspect and compare
 
+Use **Workspace** to check source freshness, reindex, open a saved Dependency Map JSON or reveal the configured index folder. During a scan, **Cancel scan** stops at the next available checkpoint. Choose **Workspace → Reindex** to restart.
+
 - **Explore** searches artifact names and paths across the active release. Enable **Symbols** to include matching declarations. Select an artifact to inspect incoming and outgoing links, declarations and findings. Line references open a bounded source excerpt. VS Code links are available where its URL handler is installed.
-- **Component map** groups relationships by component. The unfiltered overview prioritizes components with Cust artifacts and shows the strongest connections within that view. Select a component in Explore, then open the map to see its closest neighbours.
+- **Components** lists every indexed component. Search by technical name or the description in its deployment descriptor. The four groups distinguish Cust components, customized Core, Core referenced directly by Cust and other Core components. Choose the name to filter artifacts or **View connections** to open its map.
+- The file inspector has one reading pane. **Dependencies** and **Used by** group references by physical file. Expand a group to see its individual source lines. **Declarations**, **Findings** and **Tools** each have their own tab. Use the back link, Escape or browser Back to return to the previous file or result list. Browser Forward reopens the next file.
 - **Impact graph** starts with one artifact. Choose incoming, outgoing or both directions, a depth and a relationship type. The detail pane lists the full immediate relationships with pagination. Large graph slices are bounded for interaction.
-- **Findings** starts with Cust and its directly affected artifacts. Adjust the layer and finding type for inheritance, fragment collisions, deployment connections, and Oracle model findings. Review line evidence, pin a note, and dismiss or restore a finding. Notes and decisions persist outside the inputs if the optional cache directory is configured.
-- **Compare** shows added, removed, modified and confidently paired moved artifacts. It highlights lost dependencies, Core declarations with changed signatures or missing members still referenced through a resolved package, changed overridden views, changed overtaken implementations and new Core attributes that collide with Cust. Open **Diff** for a bounded source comparison. A contract alert includes evidence from both Core versions. A change in a captured signature calls for a compatibility review.
+- **Findings** starts with Cust and its directly affected artifacts. Adjust the layer and finding type for inheritance, fragment collisions, deployment connections, and Oracle model findings. Select the finding title to open its exact entry and review guidance in the inspector. Finding links identify an occurrence within the active index generation. The Evidence column opens the source line directly. In the inspector, **Compare evidence** opens the finding and a distinct related excerpt when available. Notes and decisions persist outside the inputs if the optional cache directory is configured.
+- **Compare** shows added, removed, modified and confidently paired moved artifacts. It highlights lost dependencies, Core declarations with changed signatures or missing members still referenced through a resolved package, changed overridden views, changed overtaken implementations and new Core attributes that collide with Cust. Open **Diff** for a bounded source comparison and select **Side by side** under **Layout** to align the old and new lines. A contract alert includes evidence from both Core versions. A change in a captured signature calls for a compatibility review.
 - **Dependency paths** finds the shortest directed path between two resolved artifacts. Pick the endpoints by name or from an artifact's detail pane. Open the path in Floorplan for a guided flow through the links.
 - **Objects** follows individual declarations, including client commands, actions, implementation methods, calls, tables, views and generated getters. Use **Resolution** to follow proven Cust dispatch or inspect the original source-layer references. **Screens & API** browses Marble pages and projection contracts. **PL/SQL trace** follows indexed call targets, opens generated declarations as source evidence, and shows relation effects from literal dynamic SQL. SQL constructed from runtime values remains an explicitly unresolved step.
 - **Upgrade replay** constructs a forecast from old Cust and target Core before reading the delivered changes for correlation. It flags inherited contracts and implementations, component findings and misplaced search anchors. Review the observed Cust changes with or without forecast alerts and open both sides of a diff.
 - **Blueprint** prepares a deployment or development change, records prerequisites and acceptance tests, checks cycles, and renders an offline Floorplan plan. To start with a known artifact, use **Add to blueprint** in its detail pane.
 
-The CLI uses the bound loopback port. Each command returns structured JSON for a local script or a coding assistant.
+Finding guidance and examples support manual review. Use the linked declaration, supporting evidence and target release to validate any change. [Component deployment profiles](https://docs.ifs.com/techdocs/25r2/060_development/027_base_server_dev/007_concepts/150_deploy_ini/) · [Dynamic dependencies](https://docs.ifs.com/techdocs/25R2/060_development/050_development_tools/002_developer_studio/030_reference/950_dcd_and_conditional_compilation/) · [Customization best practices](https://docs.ifs.com/techdocs/25r2/040_tailoring/400_customization/010_customization_best_practices/) · [Oracle ambiguity rules](https://docs.oracle.com/en/error-help/db/ora-00918/)
+
+The CLI returns structured JSON through the running workbench with `--port`, or directly from local roots with `--config`, `--core` or `--cust`. Use `init --cache-dir DIR` to save an index and `audit --strict` for an error exit status on matching findings. For a single PL/SQL file, use `trace --source FILE --line LINE`. The indexed trace picker accepts package and routine names. Its **Call targets** selector switches between proven effective Cust dispatch and physical source-layer targets. [CLI and feature comparison](ifs-parity.md)
 
 ```powershell
 node ifs/query.mjs --port 47917 find CustomerOrder.ReleaseOrderCommand
@@ -88,11 +95,15 @@ The workbench discovers the matching local generator, its IFS signature verifier
 }
 ```
 
-Select a source artifact, then choose **Run IFS validation**. The workbench validates the generator signature with the verifier installed by the Kit and checks the target reported by the server before opening the document. It stages the selected file, reachable model context and available component descriptors in a temporary local directory. Diagnostics link back to the indexed source. The session uses standard input and output, no database settings, and cleans up its staged files. The portable ZIP includes the workbench and Node runtime. Obtain IFS engines through the official Kit under the applicable IFS license.
+Select a source artifact, open **Tools**, then choose **Run IFS validation**. The workbench validates the generator signature with the verifier installed by the Kit and checks the target reported by the server before opening the document. It stages the selected file, reachable model context and available component descriptors in a temporary local directory. Diagnostics link back to the indexed source. The session uses standard input and output, no database settings, and cleans up its staged files. The portable ZIP includes the workbench and Node runtime. Obtain IFS engines through the official Kit under the applicable IFS license.
 
 ### Review an older target in Developer Studio
 
-Use **Download Studio review copy** in an artifact's details when your installed Developer Studio offers the target. This works independently of the VS Code generator catalogue. The November 2026 catalogue started at 25R1. IFS also documents older IDE targets including 23R2-GA and 22R2-GA. The **IFS engines** dialog shows the requested target for each release. Check its availability in the project wizard on the reviewing machine.
+Use **Tools → Download Studio review copy** in an artifact when your installed Developer Studio offers the target. This works independently of the VS Code generator catalogue. The November 2026 catalogue started at 25R1. IFS also documents older IDE targets including 23R2-GA and 22R2-GA. The **IFS engines** dialog shows the requested target for each release. Check its availability in the project wizard on the reviewing machine.
+
+On Windows, **Tools → Prepare copy and open Studio** prepares the same bounded files in a new local review folder outside the indexed repositories, then opens a generic guide in a separate Studio profile. Floorplan displays the exact review folder and selected source so you can copy the paths into your approved offline Studio session. The launch passes only the guide to Studio. It leaves project creation, target confirmation and Static Code Analysis to the operator. The profile uses separate settings and cache directories with startup plugin update checks disabled. Use your organization's offline isolation before opening any staged source. [NetBeans launcher options](https://github.com/apache/netbeans#some-useful-launcher-options) · [NetBeans Plugin Manager settings](https://netbeans.apache.org//wiki/main/wiki/FaqPluginManagerCustomization/)
+
+Repeated clicks on the same review share the copy while it is being prepared. Other reviews use fresh folders, and an already running guide can stay open. Close the offline review project before deleting its staged folder. The open action retains that folder for you to use after Floorplan exits. On a detected launcher failure, Floorplan still shows the staged folder for manual review.
 
 1. Extract the ZIP in a separate local folder. It contains source from the selected artifact and its available dependencies and should be handled with the same confidentiality as the workspace.
 2. Follow the included README to open the staged sources in an isolated IFS project. Confirm the exact target before reviewing the file. Some Developer Studio editions require a configured connection to finish the new-project wizard. Reuse an appropriately configured isolated review project if your installation requires it.
