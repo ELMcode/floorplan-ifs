@@ -80,6 +80,7 @@ function fillTable(columns, rows) {
       else cell.append(item);
       tr.append(cell);
     }
+    if (row.id !== undefined) tr.dataset.artifact = row.id;
     body.append(tr);
   }
   head.append(header);
@@ -116,18 +117,20 @@ async function renderResults() {
       route = '/api/search';
       Object.assign(filters, { component: $('component').value, kind: $('kind').value, symbols: $('symbols').checked ? '1' : undefined });
       columns = ['Artifact', 'Component', 'Layer', 'Type'];
-      row = item => ({ active: state.focus?.id === item.id && state.focus?.release === state.release,
+      row = item => ({ id: item.id, active: state.focus?.id === item.id && state.focus?.release === state.release,
         cells: [artifactName(item, item.match?.line), item.component, statusLayer(item.layer), item.kind] });
     } else if (state.view === 'issues') {
       route = '/api/issues';
       filters.layer ||= 'all';
       filters.component = $('component').value;
+      filters.code = $('status-filter').value;
       columns = ['Finding', 'Artifact', 'Layer', 'Evidence'];
       row = item => ({ cells: [labels[item.code] ?? item.code, button(item.file, () => selectArtifact(item.id), 'link'),
         statusLayer(item.layer), button(item.name + ' · L' + item.line, () => showSource(item.id, item.line), 'link')] });
     } else {
       route = '/api/changes';
       filters.view = $('compare').value;
+      filters.status = $('status-filter').value;
       if (filters.view === 'risks') {
         columns = ['Risk', 'Cust artifact', 'Evidence'];
         row = item => {
@@ -190,7 +193,17 @@ function setView(view) {
   $('compare-control').hidden = view !== 'changes';
   $('search').placeholder = view === 'issues' ? 'Search findings' : view === 'changes' ? 'Search changes' : 'Search artifacts';
   $('layer').value = view === 'issues' ? 'Cust' : '';
+  updateStatuses();
   renderResults();
+}
+
+function updateStatuses() {
+  const view = state.view;
+  $('status-control').hidden = view !== 'changes' && view !== 'issues';
+  const keys = Object.keys(labels);
+  const items = view === 'issues' ? keys.slice(0, 4) : $('compare').value === 'risks' ? keys.slice(4) :
+    ['added', 'removed', 'modified', 'moved'];
+  $('status-filter').replaceChildren(option('', 'All results'), ...items.map(value => option(value, labels[value] ?? value)));
 }
 
 function closeDetail() {
@@ -203,8 +216,10 @@ function closeDetail() {
 async function selectArtifact(id, release = state.release, line) {
   state.focus = { id, release };
   state.offsets = {};
+  if (state.view === 'explore') for (const row of $('results').querySelectorAll('[data-artifact]')) {
+    row.dataset.active = String(Number(row.dataset.artifact) === id && release === state.release);
+  }
   await loadDetail();
-  if (state.view === 'explore') renderResults();
   if (line !== undefined) showSource(id, line, release);
   else if (matchMedia('(max-width: 850px)').matches) $('detail').scrollIntoView({ block: 'nearest' });
 }
@@ -446,7 +461,8 @@ async function setRelease(release) {
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
   $('release').value = release;
-  $('summary').textContent = info.label + ' · Indexed in ' + (stats.ms.total / 1000).toFixed(1) + ' s';
+  $('summary').textContent = info.label + ' · Indexed in ' + (stats.ms.total / 1000).toFixed(1) + ' s' +
+    (stats.reused ? ' · ' + fmt(stats.reused) + ' cached artifacts reused' : '');
   $('metrics').replaceChildren(...[['Components', stats.components], ['Artifacts', stats.files],
     ['Resolved links', stats.edges], ['Declarations', stats.members]].map(([key, value]) => {
     const item = el('div');
@@ -454,10 +470,11 @@ async function setRelease(release) {
     return item;
   }));
   $('metrics').hidden = false;
-  $('warnings').hidden = !stats.skippedFiles && !stats.skippedLinks;
+  $('warnings').hidden = !stats.skippedFiles && !stats.skippedLinks && !stats.cacheWriteFailed;
   if (!$('warnings').hidden) {
     const details = el('details');
     details.append(el('summary', fmt(stats.skippedFiles) + ' unread items · ' + fmt(stats.skippedLinks) + ' skipped links'));
+    if (stats.cacheWriteFailed) details.append(el('p', 'The index is available. The optional cache could not be saved.'));
     const warnings = el('ul');
     warnings.append(...stats.warnings.map(w => el('li', w.layer + ' · ' + w.path + ' · ' + w.code)));
     details.append(warnings);
@@ -497,8 +514,9 @@ async function poll() {
     if (data.progress) {
       const { phase, indexed, total, label } = data.progress;
       $('summary').textContent = phase === 'compare' ? 'Comparing the releases…' :
-        (label ? label + ' · ' : '') + (phase === 'discover' ? 'Discovering source files…' :
-          phase === 'resolve' ? 'Resolving dependencies…' : 'Indexing ' + fmt(indexed) + ' / ' + fmt(total) + ' artifacts…');
+        (label ? label + ' · ' : '') + (phase === 'parse' ? 'Indexing ' + fmt(indexed) + ' / ' + fmt(total) + ' artifacts…' :
+          { discover: 'Discovering source files…', resolve: 'Resolving dependencies…', cache: 'Loading the local cache…',
+            'cache-write': 'Saving the local cache…' }[phase]);
       $('workspace').hidden = true;
       $('metrics').hidden = true;
       $('components-map').hidden = true;
@@ -527,9 +545,10 @@ $('search').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => { state.offset = 0; renderResults(); }, 180);
 });
-for (const input of ['component', 'kind', 'layer', 'symbols', 'compare']) $(input).addEventListener('change', () => {
+for (const input of ['component', 'kind', 'layer', 'symbols', 'compare', 'status-filter']) $(input).addEventListener('change', () => {
   state.offset = 0;
   if (input === 'component') updateMap();
+  if (input === 'compare') updateStatuses();
   renderResults();
 });
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));

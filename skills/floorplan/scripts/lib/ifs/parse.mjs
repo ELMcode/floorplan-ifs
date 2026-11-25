@@ -15,7 +15,9 @@ const legacy = new TextDecoder('windows-1252');
 const utf16 = new TextDecoder('utf-16be');
 const digest = (input) => createHash('sha256').update(input).digest('base64url');
 const upper = (word) => word.toUpperCase();
-export const dbName = (name) => name.replace(/([A-Za-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
+// Small captured identifiers must not retain the whole decoded source through V8 sliced strings.
+const owned = (value) => value?.length > 12 ? Buffer.from(value).toString() : value;
+export const dbName = (name) => name.replace(/(?<=[A-Za-z0-9])([A-Z])/g, '_$1').toUpperCase();
 export const folded = (name) => name.replaceAll('_', '').toUpperCase();
 
 export function kindOf(file) {
@@ -97,26 +99,46 @@ function closeParen(code, start) {
   return -1;
 }
 
+function annotations(code, offset) {
+  const lines = code.slice(Math.max(0, offset - 560), offset).split('\n');
+  if (lines.pop().trim()) return '';
+  const found = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!/^@[A-Za-z_]/.test(line)) break;
+    found.push(line);
+  }
+  return found.reverse().join('\n');
+}
+
 function readSql(code, add, members) {
   const packages = [];
   for (const m of code.matchAll(new RegExp('\\bPACKAGE\\s+(?:BODY\\s+)?(' + ident + ')\\s+(?:AS|IS|AUTHID)\\b', 'gi'))) packages.push(m[1]);
-  let previousEnd = 0;
   for (const m of code.matchAll(/^[ \t]*(PROCEDURE|FUNCTION)\s+([A-Za-z][\w$#]*)\s*(\()?/gim)) {
     const start = m.index + m[0].length;
     const close = m[3] ? closeParen(code, start - 1) : start - 1;
     if (close < 0) continue;
     const tail = /^\s*(?:RETURN\s+([\w.$#%]+(?:\s*\([^;()]*\))?))?\s*(?:(?:DETERMINISTIC|PIPELINED|RESULT_CACHE|PARALLEL_ENABLE)\b\s*)*(IS\b|AS\b|;)/i.exec(code.slice(close + 1, close + 1024));
     if (!tail) continue;
-    const annotation = /@(Override|Overtake)(?:[ \t]+[A-Za-z_]\w*)?[ \t]*(?:\r?\n[ \t]*)+$/i.exec(code.slice(Math.max(previousEnd, m.index - 240), m.index));
+    const annotation = /@(Override|Overtake)\b/i.exec(annotations(code, m.index));
     const signature = code.slice(start, close).trim().replace(/\s+/g, ' ').replace(/\s*([,().%])\s*/g, '$1');
     const end = close + 1 + tail[0].length;
     members.push({ kind: m[1].toLowerCase(), name: m[2], offset: m.index, end,
       signature: upper(signature + (tail[1] ? ' RETURN ' + tail[1] : '')), declaration: tail[2] === ';',
       ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
-    previousEnd = end;
   }
   for (const m of code.matchAll(/\b([A-Za-z][\w$#]*_(?:API|SYS|RPI|SVC))\s*\.\s*([A-Za-z][\w$#]*)\s*\(/gi)) add('call', m[1] + '.' + m[2], m.index);
+  const ctes = new Map();
+  if (/\bWITH\s+[A-Za-z]\w*\s*(?:\([^;]{0,250}\)\s*)?AS\s*\(/i.test(code)) {
+    for (const m of code.matchAll(/\bWITH\s+([A-Za-z][\w$#]*)\s*(?:\([^;]{0,250}\)\s*)?AS\s*\(/gi)) {
+      const name = upper(m[1]);
+      if (!ctes.has(name)) ctes.set(name, []);
+      ctes.get(name).push(m.index);
+    }
+  }
   for (const m of code.matchAll(/\b(?:FROM|JOIN|UPDATE|USING|INSERT\s+INTO|MERGE\s+INTO)\s+(?:(?:&\w+|[A-Za-z][\w$#]*)\s*\.\.?\s*)?([A-Za-z][\w$#]*)/gi)) {
+    const local = ctes.get(upper(m[1]));
+    if (local?.some(i => i < m.index && code.lastIndexOf(';', m.index) < i)) continue;
     if (/_(?:TAB|CFV|CLV|PUB|VRT|VIEW|MV)$/i.test(m[1]) || /^(?:FROM|JOIN)\b/i.test(m[0])) {
       if (!/^(?:DUAL|SELECT|TABLE|THE|JSON_TABLE|XMLTABLE|ONLY|SET|INDICATOR|IDENTITY|NULL)$/i.test(m[1])) {
         add(/^(?:UPDATE|INSERT|MERGE)/i.test(m[0]) || /\bDELETE\s*$/i.test(code.slice(Math.max(0, m.index - 28), m.index)) ? 'write' : 'read', m[1], m.index);
@@ -131,25 +153,33 @@ function readSql(code, add, members) {
 
 function readMarble(code, kind, add, members) {
   for (const m of code.matchAll(/\binclude\s+fragment\s+([A-Za-z]\w*)\s*;/gi)) {
-    const annotation = /@DynamicComponentDependency\s+([A-Za-z]\w*)\s*$/i.exec(code.slice(Math.max(0, m.index - 180), m.index));
+    const annotation = /@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/i.exec(annotations(code, m.index));
     add('include', m[1], m.index, annotation?.[1]);
   }
   if (kind === 'client') {
     const target = /^\s*projection\s+([A-Za-z]\w*)\s*;/im.exec(code);
-    if (target) add('projection', target[1], target.index + target[0].indexOf('projection'));
+    if (target) add('projection', target[1], target.index + target[0].toLowerCase().indexOf('projection'));
+  }
+  if (kind === 'app') for (const m of code.matchAll(/^\s*clientmodel\s+([A-Za-z]\w*)\s*;/gim)) {
+    add('client', m[1], m.index + m[0].toLowerCase().indexOf('clientmodel'));
   }
   for (const m of code.matchAll(/^[ \t]*(entityset|singleton|entity|query|virtual|structure|action|function|page|list|group|selector|command|reference|array|aggregate|attribute|dialog|assistant)\s+([A-Za-z]\w*)([^;{\r\n]*)/gim)) {
     const [type, name] = [m[1].toLowerCase(), m[2]];
     const binding = /\b(for|using)\s+([A-Za-z]\w*)/i.exec(m[3]);
-    const annotation = /@(Override|Overtake)(?:[ \t]+[A-Za-z_]\w*)?[ \t]*(?:\r?\n[ \t]*)+$/i.exec(code.slice(Math.max(0, m.index - 200), m.index));
+    const context = annotations(code, m.index);
+    const annotation = /@(Override|Overtake)\b/i.exec(context);
+    const qualifier = /@DynamicComponentDependency[ \t]+([A-Za-z]\w*)/i.exec(context)?.[1];
     members.push({ kind: type, name, offset: m.index, end: m.index + m[0].length,
       signature: upper(m[3].trim().replace(/\s+/g, ' ')), ...(annotation ? { annotation: annotation[1].toLowerCase() } : {}) });
-    if (binding && /^(entityset|singleton)$/.test(type) && kind !== 'client') add('entity', binding[2], m.index);
+    if (binding && /^(entityset|singleton)$/.test(type) && kind !== 'client') add('entity', binding[2], m.index, qualifier);
     if (binding && /^(page|list|group|selector|dialog|assistant)$/.test(type)) add('binding', binding[2], m.index);
-    if (type === 'entity' && kind !== 'client') add('entity', name, m.index);
+    if (type === 'entity' && kind !== 'client') {
+      const using = /\busing\s+(?:(?:entity|query|virtual|structure)\s+)?([A-Za-z]\w*)/i.exec(m[3]);
+      add('entity', using?.[1] ?? name, m.index, qualifier);
+    }
     if (type === 'reference' || type === 'array' || type === 'aggregate') {
       const target = /\bto\s+([A-Za-z]\w*)/i.exec(m[3]) || /\)\s+([A-Za-z]\w*)/i.exec(m[3]);
-      if (target) add('entity', target[1], m.index);
+      if (target) add('entity', target[1], m.index, qualifier);
     }
   }
   for (const m of code.matchAll(/\bcall\s+([A-Za-z]\w*)\s*\(/gi)) add('action', m[1], m.index);
@@ -157,7 +187,7 @@ function readMarble(code, kind, add, members) {
   for (const m of code.matchAll(/\bmainentity\s+([A-Za-z]\w*)\b/gi)) add('entity', m[1], m.index);
 }
 
-function xmlModel(code, kind, add, members) {
+function xmlModel(code, kind, logicalName, add, members) {
   for (const m of code.matchAll(/<(ATTRIBUTE|VALUE|ASSOCIATION)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi)) {
     const name = tag(m[0], 'NAME');
     if (!name) continue;
@@ -169,14 +199,17 @@ function xmlModel(code, kind, add, members) {
       const target = tag(m[0], 'TO_ENTITY') || tag(m[0], 'REF_ENTITY');
       if (target) add('entity', target, m.index);
     }
-    const enumeration = tag(m[0], 'ENUMERATION');
+    const enumeration = tag(m[0], 'ENUMERATION_NAME') || tag(m[0], 'ENUMERATION');
     if (enumeration) add('enumeration', enumeration, m.index);
+    const expression = /<DB_SQL_IMPLEMENTATION>\s*(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?\s*<\/DB_SQL_IMPLEMENTATION>/i.exec(m[0]);
+    if (expression) {
+      const offset = m.index + expression.index + expression[0].indexOf(expression[1]);
+      readSql(mask(expression[1], true), (kind, name, local) => add(kind, name, offset + local), []);
+    }
   }
   if (kind !== 'entity') return [];
   if (/<(?:ABSTRACT|IS_ABSTRACT)>\s*(?:TRUE|YES|1)\s*</i.test(code)) return [];
-  const name = tag(code, 'NAME');
-  if (!name) return [];
-  return [tag(code, 'DB_TABLE_NAME') || dbName(name) + '_TAB', tag(code, 'DB_VIEW_NAME') || dbName(name)];
+  return [tag(code, 'DB_TABLE_NAME') || dbName(logicalName) + '_TAB', tag(code, 'DB_VIEW_NAME') || dbName(logicalName)];
 }
 
 function tag(code, name) {
@@ -196,7 +229,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
   const fallback = /^[A-Za-z][\w$#]*$/.test(folderComponent) && segments.length > 1 ? upper(folderComponent) : 'UNASSIGNED';
   const add = (kind, name, offset, qualifier) => {
     const key = kind + ':' + upper(name) + ':' + (qualifier ? upper(qualifier) : '');
-    if (!refs.has(key)) refs.set(key, { kind, name, line: loc.at(offset), ...(qualifier ? { qualifier: upper(qualifier) } : {}) });
+    if (!refs.has(key)) refs.set(key, { kind, name: owned(name), line: loc.at(offset), ...(qualifier ? { qualifier: upper(qualifier) } : {}) });
   };
   let component;
   let declaredLayer;
@@ -211,7 +244,11 @@ export function parseArtifact(relative, kind, layer, bytes) {
       if (m[1]) connections = upper(m[1].trim()) === 'CONNECTIONS';
       else if (connections) add('component', m[2], m.index, m[3]);
     }
-  } else if (modelKinds.has(kind) && /^\s*(?:<\?xml\b[^>]*>\s*)?</i.test(raw) && !marbleKinds.has(kind)) {
+  } else if (kind === 'mkd') {
+    for (const m of raw.matchAll(/^[ \t]*(?:Get|Post|Patch|Put|Delete|Head)\s+(?:ExpectFail\s+)?([A-Za-z]\w*)\.svc(?:\/|\b)/gim)) {
+      add('rest-test', m[1], m.index);
+    }
+  } else if (modelKinds.has(kind) && /^\s*</.test(raw) && !marbleKinds.has(kind)) {
     const cleaned = raw.replace(/<!--[\s\S]*?-->/g, (value) => value.replace(/[^\r\n]/g, ' '));
     // The owning NAME comes after nested designer metadata in some XML models.
     const header = cleaned.replace(/<(DIAGRAMS|COMMENTS|CODE_GENERATION_PROPERTIES)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi,
@@ -220,10 +257,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
     component = tag(header, 'COMPONENT');
     declaredLayer = tag(header, 'LAYER');
     declaration = loc.at(Math.max(0, header.indexOf('<NAME>')));
-    relations = xmlModel(cleaned, kind, add, members);
-    if (kind === 'entity' && name && relations.length && folded(relations[0].replace(/_TAB$/i, '')) !== folded(name) && !tag(cleaned, 'DB_TABLE_NAME')) {
-      relations = [dbName(name) + '_TAB', dbName(name)];
-    }
+    relations = xmlModel(cleaned, kind, name || fileName, add, members);
   } else if (marbleKinds.has(kind) || sqlKinds.has(kind)) {
     const sql = sqlKinds.has(kind);
     const code = mask(raw, sql, sql ? undefined : (start, value) => {
@@ -247,6 +281,8 @@ export function parseArtifact(relative, kind, layer, bytes) {
   }
   for (let i = 0; i < members.length; i++) {
     const member = members[i];
+    member.name = owned(member.name);
+    if (member.signature) member.signature = owned(member.signature);
     member.line = loc.at(member.offset);
     if (member.end && (member.kind === 'procedure' || member.kind === 'function') && sqlKinds.has(kind) && !member.declaration) {
       member.fingerprint = digest(raw.slice(member.end, members[i + 1]?.offset ?? raw.length).replace(/\r\n/g, '\n').trim());
@@ -255,6 +291,6 @@ export function parseArtifact(relative, kind, layer, bytes) {
     delete member.end;
   }
   return { path: relative, kind, layer, component: component ? upper(component) : fallback,
-    declaredLayer, name: name || fileName, line: declaration, bytes: bytes.length,
-    lines: loc.lines, hash: digest(bytes), members, refs: [...refs.values()], packages, relations };
+    declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
+    lines: loc.lines, hash: digest(bytes), members, refs: [...refs.values()], packages: packages.map(owned), relations: relations.map(owned) };
 }

@@ -1,18 +1,18 @@
 #!/usr/bin/env node
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { loadReleases } from './lib/ifs/config.mjs';
 import { createWorkbench } from './lib/ifs/server.mjs';
 
 const help = 'Floorplan for IFS Cloud\n\n' +
   '  node skills/floorplan/scripts/ifs.mjs --core DIRECTORY [--cust DIRECTORY] [--label RELEASE]\n' +
   '  node skills/floorplan/scripts/ifs.mjs --config FILE [--port PORT]\n\n' +
   'The config lists one or two releases in chronological order. The service listens on 127.0.0.1 only.\n' +
+  'Optional: --cache-dir DIRECTORY reuses parsed artifacts across sessions.\n' +
   'Optional: --local-ai-port PORT [--local-ai-model ALIAS] enables Ask using a local llama-server.\n';
 
 async function main() {
   const { values } = parseArgs({ options: { config: { type: 'string' }, core: { type: 'string' }, cust: { type: 'string' },
-    label: { type: 'string' }, port: { type: 'string' }, 'local-ai-port': { type: 'string' },
+    label: { type: 'string' }, port: { type: 'string' }, 'cache-dir': { type: 'string' }, 'local-ai-port': { type: 'string' },
     'local-ai-model': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) { console.log(help); return; }
   if (!values.core && !values.config) throw new Error('Provide --core or --config. Use --help for examples.');
@@ -24,15 +24,10 @@ async function main() {
     throw new Error('Enter a valid inference port different from the workbench port.');
   }
   if (values['local-ai-model'] !== undefined && !localAiPort) throw new Error('--local-ai-model requires --local-ai-port.');
-  let releases = [{ label: values.label ?? 'Current', core: values.core, cust: values.cust }];
-  if (values.config) {
-    const configPath = path.resolve(values.config);
-    const data = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
-    if (!Array.isArray(data.releases)) throw new Error('The configuration needs a releases array.');
-    const setRoot = value => typeof value === 'string' && value.trim() ? path.resolve(path.dirname(configPath), value) : undefined;
-    releases = data.releases.map(entry => ({ label: entry?.label, core: setRoot(entry?.core), cust: setRoot(entry?.cust) }));
-  }
+  const releases = values.config ? await loadReleases(values.config) :
+    [{ label: values.label ?? 'Current', core: values.core, cust: values.cust }];
   const app = createWorkbench(releases, {
+    cacheDir: values['cache-dir'],
     ...(localAiPort ? { localAi: { port: localAiPort, model: values['local-ai-model'] ?? 'ifs-local' } } : {}),
     onProgress(value) {
       if (value.phase === 'error') console.error('IFS indexing failed (' + value.code + '). Check the configured paths and restart or reindex.');

@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { dbName, folded, kindOf, parseArtifact } from './parse.mjs';
+import { cacheDirectory, contains, loadCache, stamp } from './cache.mjs';
 
 const IGNORED = new Set(['.git', '.svn', '.hg', '.idea', '.vscode', 'node_modules']);
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
@@ -9,6 +11,8 @@ const codeKey = (value) => value.toUpperCase();
 const primary = { plsql: ['entity', 'utility', 'enumeration'], plsvc: ['projection', 'fragment'],
   views: ['entity', 'utility'], storage: ['entity', 'utility'], rdf: ['report'], pltst: ['plsql', 'plsvc'] };
 const runtimePackage = /^(?:DBMS_|UTL_|OWA_|APEX_|STANDARD$)/i;
+const someSymbol = 1;
+const flags = { entityset: 2, singleton: 2, entity: 4, query: 4, virtual: 4, structure: 4, action: 8, function: 8 };
 
 function collect(map, key, value) {
   let values = map.get(key);
@@ -16,16 +20,20 @@ function collect(map, key, value) {
   values.push(value);
 }
 
-export function contains(root, candidate) {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
-}
-
 async function checkedRoot(configured) {
   if (typeof configured !== 'string' || !configured.trim()) throw new Error('Each release needs a Core directory.');
   const resolved = await fs.realpath(configured);
   if (!(await fs.stat(resolved)).isDirectory()) throw new Error('An IFS input is not a directory.');
   return resolved;
+}
+
+export async function prepareCache(directory, config) {
+  const roots = [];
+  for (const release of config) {
+    roots.push(await checkedRoot(release.core));
+    if (release.cust) roots.push(await checkedRoot(release.cust));
+  }
+  return cacheDirectory(directory, roots);
 }
 
 async function discover(root, layer, stats, report) {
@@ -63,17 +71,18 @@ async function readArtifact(root, record) {
     const stats = await handle.stat();
     if (!stats.isFile()) throw Object.assign(new Error('Not a regular file'), { code: 'NOT_A_FILE' });
     if (stats.size > MAX_SOURCE_BYTES) throw Object.assign(new Error('File exceeds size limit'), { code: 'SIZE_LIMIT' });
-    const bytes = Buffer.allocUnsafe(stats.size + 1);
+    const bytes = Buffer.allocUnsafe(stats.size);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, null);
       if (!bytesRead) break;
       offset += bytesRead;
     }
-    if (offset !== stats.size || (await handle.stat()).mtimeMs !== stats.mtimeMs) {
+    const after = await handle.stat();
+    if (offset !== stats.size || after.size !== stats.size || after.mtimeMs !== stats.mtimeMs || after.ctimeMs !== stats.ctimeMs) {
       throw Object.assign(new Error('File changed during indexing'), { code: 'SOURCE_CHANGED' });
     }
-    return bytes.subarray(0, offset);
+    return { bytes, stat: after };
   } finally { await handle.close(); }
 }
 
@@ -92,11 +101,16 @@ function wire(files) {
     out[source.id].push(edge);
     incoming[target].push(edge);
   };
-  const knownSymbols = files.map(file => {
+  const knownSymbols = [];
+  function symbols(id) {
+    if (knownSymbols[id]) return knownSymbols[id];
     const map = new Map();
-    for (const member of file.members) collect(map, folded(member.name), member);
-    return map;
-  });
+    for (const member of files[id].members) {
+      const key = codeKey(member.name);
+      map.set(key, (map.get(key) ?? 0) | someSymbol | (flags[member.kind] ?? 0));
+    }
+    return (knownSymbols[id] = map);
+  }
   for (const f of files) {
     collect(named, f.kind + ':' + codeKey(f.name), f.id);
     collect(componentMap, f.component, f.id);
@@ -141,23 +155,25 @@ function wire(files) {
     }
     const owners = (primary[file.kind] ?? []).flatMap(kind => byName(kind, file.name));
     const scopedOwners = resolve(file, owners, file.component);
-    if (scopedOwners.length === 1 && visible(files[scopedOwners[0]], file.id)) {
-      links(files[scopedOwners[0]], file.id, { kind: 'implementation', name: file.name, line: files[scopedOwners[0]].line });
+    if (scopedOwners.length === 1) {
+      const owner = files[scopedOwners[0]];
+      if (visible(owner, file.id)) links(owner, file.id, { kind: 'implementation', name: file.name, line: owner.line });
+      else links(file, owner.id, { kind: 'implements-model', name: owner.name, line: file.line });
     }
     for (const ref of file.refs) {
       if (ref.kind === 'include') connect(file, ref, resolve(file, byName('fragment', ref.name), ref.qualifier));
       if (ref.kind === 'projection') connect(file, ref, resolve(file, byName('projection', ref.name)));
+      if (ref.kind === 'client') connect(file, ref, resolve(file, byName('client', ref.name)));
+      if (ref.kind === 'rest-test') connect(file, ref, resolve(file, byName('projection', ref.name)), false);
       if (ref.kind === 'component') connect(file, ref, resolve(file, byName('component', ref.name), codeKey(ref.name)), !componentMap.has(codeKey(ref.name)));
     }
     if (file.kind === 'client' && !file.refs.some(r => r.kind === 'projection')) {
       const target = resolve(file, byName('projection', file.name));
-      if (target.length) connect(file, { kind: 'projection', name: file.name, line: file.line, implicit: true }, target);
+      if (target.length) connect(file, { kind: 'projection', name: file.name, line: file.line, inferred: true }, target);
     }
   }
 
-  const scopes = new Map();
   function scope(file) {
-    if (scopes.has(file.id)) return scopes.get(file.id);
     const visited = new Set([file.id]);
     const queue = [file.id];
     for (let i = 0; i < queue.length; i++) {
@@ -168,20 +184,21 @@ function wire(files) {
         }
       }
     }
-    scopes.set(file.id, queue);
     return queue;
   }
 
   for (const file of files) {
+    let visibleScope;
     for (const ref of file.refs) {
       if (ref.kind === 'binding' || ref.kind === 'action' || ref.kind === 'entity') {
-        const allowed = ref.kind === 'action' ? ['action', 'function'] : ref.kind === 'binding' ?
-          ['entityset', 'singleton', 'entity', 'query', 'virtual', 'structure'] : ['entity', 'query', 'virtual', 'structure'];
-        const local = scope(file).filter(id => knownSymbols[id].get(folded(ref.name))?.some(m => allowed.includes(m.kind)));
-        const candidates = resolve(file, local);
+        const allowed = ref.kind === 'action' ? flags.action : ref.kind === 'binding' ? flags.entityset | flags.entity : flags.entity;
+        visibleScope ??= scope(file);
+        const symbol = codeKey(ref.name);
+        const local = visibleScope.filter(id => (symbols(id).get(symbol) ?? 0) & allowed);
+        const candidates = resolve(file, local, ref.qualifier);
         if (candidates.includes(file.id) && ref.kind !== 'entity') continue;
         if (ref.kind === 'entity') {
-          const entities = resolve(file, byName('entity', ref.name));
+          const entities = resolve(file, byName('entity', ref.name), ref.qualifier);
           if (entities.length || !local.length) connect(file, ref, entities, !local.length);
           else if (!local.includes(file.id)) connect(file, ref, candidates);
         } else connect(file, ref, candidates, ref.kind === 'binding' && file.kind === 'client');
@@ -190,13 +207,13 @@ function wire(files) {
       if (ref.kind === 'read' || ref.kind === 'write') {
         const all = relations.get(codeKey(ref.name)) ?? [];
         const declared = all.filter(id => files[id].kind !== 'entity' && visible(file, id));
-        connect(file, ref, resolve(file, declared.length ? declared : all), /_TAB$/i.test(ref.name));
+        connect(file, declared.length ? ref : { ...ref, inferred: true }, resolve(file, declared.length ? declared : all), /_TAB$/i.test(ref.name));
       }
       if (ref.kind === 'call') {
         const [pkg, method] = ref.name.split('.');
         const exact = packages.get(codeKey(pkg)) ?? packages.get(folded(pkg) + ':folded') ?? [];
         const candidates = exact.filter(id => visible(file, id));
-        const implementations = candidates.filter(id => knownSymbols[id].has(folded(method)));
+        const implementations = candidates.filter(id => symbols(id).has(codeKey(method)));
         const authored = implementations.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
         const packageSources = candidates.filter(id => files[id].kind === 'plsql' || files[id].kind === 'plsvc');
         if (authored.length || implementations.length || candidates.length) {
@@ -214,7 +231,7 @@ function wire(files) {
       const implementations = out[file.id].filter(e => e.kind === 'implementation' && files[e.target].kind === 'plsvc');
       for (const member of file.members.filter(m => m.kind === 'action' || m.kind === 'function')) {
         for (const e of implementations) {
-          if (knownSymbols[e.target].has(folded(member.name + '___'))) {
+          if (symbols(e.target).has(dbName(member.name) + '___')) {
             links(file, e.target, { kind: 'action-implementation', line: member.line, name: member.name });
           }
         }
@@ -223,6 +240,7 @@ function wire(files) {
     delete file.refs;
     delete file.packages;
     delete file.relations;
+    delete file.stamp;
   }
   detectFragmentCycles(files, out, issues);
   return { out, incoming, issues, components: componentMap };
@@ -254,38 +272,60 @@ function detectFragmentCycles(files, out, issues) {
   }
 }
 
-export async function indexRelease({ label, core, cust }, progress = () => {}) {
+export async function indexRelease({ label, core, cust, cacheDir }, progress = () => {}) {
   const start = performance.now();
   if (typeof label !== 'string' || !label.trim()) throw new Error('Enter a release label.');
   const roots = { Core: await checkedRoot(core), ...(cust ? { Cust: await checkedRoot(cust) } : {}) };
   if (roots.Cust && (contains(roots.Core, roots.Cust) || contains(roots.Cust, roots.Core))) {
     throw new Error('Core and Cust directories overlap.');
   }
-  const stats = { discovered: 0, skippedLinks: 0, skippedFiles: 0, warnings: [], bytes: 0 };
+  const stats = { discovered: 0, skippedLinks: 0, skippedFiles: 0, warnings: [], bytes: 0, reused: 0 };
   const report = (layer, file, code) => {
     stats.skippedFiles++;
     if (stats.warnings.length < 100) stats.warnings.push({ layer, path: file, code: code ?? 'READ_ERROR' });
   };
   const records = [];
-  for (const [layer, root] of Object.entries(roots)) records.push(...await discover(root, layer, stats, report));
+  for (const [layer, root] of Object.entries(roots)) {
+    for (const record of await discover(root, layer, stats, report)) records.push(record);
+  }
   const found = performance.now();
+  let cache;
+  if (cacheDir) {
+    progress({ label, phase: 'cache' });
+    const destination = await cacheDirectory(cacheDir, Object.values(roots));
+    const fingerprint = createHash('sha256').update(await fs.readFile(new URL('./parse.mjs', import.meta.url))).digest('hex');
+    cache = await loadCache(destination, roots, fingerprint);
+  }
   progress({ label, phase: 'parse', indexed: 0, total: records.length });
   const parsed = new Array(records.length);
   for (let offset = 0; offset < records.length; offset += 32) {
     await Promise.all(records.slice(offset, offset + 32).map(async (record, i) => {
-      const bytes = await readArtifact(roots[record.layer], record).catch(error => {
+      const root = roots[record.layer];
+      const cached = cache && await cache.take(root, record);
+      if (cached) { parsed[offset + i] = cached; stats.reused++; return; }
+      const read = await readArtifact(root, record).catch(error => {
         report(record.layer, record.path, error.code);
         return null;
       });
-      if (bytes) parsed[offset + i] = parseArtifact(record.path, record.kind, record.layer, bytes);
+      if (read) {
+        const file = parseArtifact(record.path, record.kind, record.layer, read.bytes);
+        if (cache) file.stamp = stamp(read.stat);
+        parsed[offset + i] = file;
+      }
     }));
-    if (offset % 1024 === 0) progress({ label, phase: 'parse', indexed: offset, total: records.length });
+    if (offset > 0 && offset % 1024 === 0) progress({ label, phase: 'parse', indexed: offset, total: records.length });
   }
   const files = parsed.filter(Boolean);
+  const parsedAt = performance.now();
+  if (cache && (stats.reused !== files.length || cache.count !== files.length)) {
+    progress({ label, phase: 'cache-write' });
+    try { await cache.write(files); } catch { stats.cacheWriteFailed = true; }
+  }
   for (const [id, file] of files.entries()) file.id = id;
   const read = performance.now();
   progress({ label, phase: 'resolve', indexed: files.length, total: records.length });
   const edges = wire(files);
+  const ordered = files.slice().sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id);
   const end = performance.now();
   stats.files = files.length;
   stats.members = files.reduce((count, f) => count + f.members.length, 0);
@@ -293,12 +333,13 @@ export async function indexRelease({ label, core, cust }, progress = () => {}) {
   stats.edges = edges.out.reduce((count, e) => count + e.length, 0);
   stats.issues = edges.issues.reduce((count, e) => count + e.length, 0);
   stats.components = edges.components.size;
-  stats.ms = { discover: Math.round(found - start), parse: Math.round(read - found), resolve: Math.round(end - read), total: Math.round(end - start) };
-  return { label, roots, files, ...edges, stats };
+  stats.ms = { discover: Math.round(found - start), parse: Math.round(parsedAt - found),
+    cacheWrite: Math.round(read - parsedAt), resolve: Math.round(end - read), total: Math.round(end - start) };
+  return { label, roots, files, ordered, ...edges, stats };
 }
 
-export function readSource(index, id) {
+export async function readSource(index, id) {
   const file = index.files[id];
   if (!file) return null;
-  return readArtifact(index.roots[file.layer], file);
+  return (await readArtifact(index.roots[file.layer], file)).bytes;
 }

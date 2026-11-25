@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { indexRelease, readSource } from './index.mjs';
+import { indexRelease, prepareCache, readSource } from './index.mjs';
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
@@ -30,11 +30,11 @@ function json(res, status, payload) {
 }
 
 function serviceError(error) {
-  const codes = ['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EISDIR', 'OUTSIDE_ROOT', 'SOURCE_CHANGED', 'SIZE_LIMIT'];
+  const codes = ['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EISDIR', 'OUTSIDE_ROOT', 'SOURCE_CHANGED', 'SIZE_LIMIT', 'CACHE_OVERLAP'];
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi } = {}) {
+export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -65,10 +65,11 @@ export function createWorkbench(config, { onProgress = () => {}, localAi } = {})
     progress = { phase: 'discover', label: config[0].label };
     running = (async () => {
       const next = [];
+      const destination = cacheDir ? await prepareCache(cacheDir, config) : undefined;
       for (const release of config) {
         progress = { phase: 'discover', label: release.label };
         onProgress(progress);
-        next.push(await indexRelease(release, value => { progress = value; onProgress(value); }));
+        next.push(await indexRelease({ ...release, cacheDir: destination }, value => { progress = value; onProgress(value); }));
       }
       if (next.length === 2) {
         progress = { phase: 'compare' };
