@@ -46,6 +46,7 @@ test('migration replay forecasts against old Cust and then correlates line evide
   assert.equal(after.files[routineRisk.newCore].kind, 'plsql');
   const lost = replay.rows.find(row => row.code === 'DEPENDENCY_LOST');
   assert.equal(lost.newCore, null);
+  assert.equal(lost.newCustLine, null);
   assert.equal(lost.evidence, 'The failing reference is no longer observed in the delivered artifact.');
 });
 
@@ -82,7 +83,7 @@ END Run;`;
   const oldCust = await input(t, { 'demo/Work-Cust.plsql': caller(
     '  Plan_API.Post(1);\n  Plan_API.Legacy(1);\n  Plan_API.Stable(1);') });
   const delivered = await input(t, { 'demo/Work-Cust.plsql': caller(
-    '  Plan_API.Post(\'1\');\n  Plan_API.Stable(1);') });
+    '  -- Shift the surviving reference below its original line.\n  Plan_API.Post(\'1\');\n  Plan_API.Stable(1);') });
   const config = [{ label: '23.2.7', core: oldCore, cust: oldCust }, { label: '25.2.6', core: newCore, cust: delivered }];
   const before = await indexRelease(config[0]);
   const after = await indexRelease(config[1]);
@@ -92,6 +93,7 @@ END Run;`;
   const changed = risks.get('REFERENCED_SIGNATURE_CHANGED');
   assert.equal(changed.member, 'Plan_API.Post');
   assert.equal(changed.status, 'still-reported');
+  assert.equal(changed.newCustLine, 5);
   assert.equal(changed.beforeLine, 2);
   assert.equal(after.files[changed.newCore].name, 'Plan');
   const removed = risks.get('REFERENCED_MEMBER_MISSING');

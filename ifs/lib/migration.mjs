@@ -26,7 +26,13 @@ function onlyUnits(files, layer) {
 function correlate(projected, delivered, predictions, observed, baseline) {
   const previous = onlyUnits(baseline.files, 'Cust');
   const shipped = onlyUnits(delivered.files, 'Cust');
-  const current = new Set(observed.risks.map(r => riskKey(delivered.files[r.id], r)));
+  const current = new Map();
+  for (const risk of observed.risks) {
+    const key = riskKey(delivered.files[risk.id], risk);
+    const occurrences = current.get(key) ?? [];
+    occurrences.push(risk);
+    current.set(key, occurrences);
+  }
   const used = new Set();
   const rows = predictions.risks.map(risk => {
     const predicted = projected.files[risk.id];
@@ -59,10 +65,13 @@ function correlate(projected, delivered, predictions, observed, baseline) {
       state = 'addressed';
       reason = 'The Cust artifact was edited and the same risk no longer appears in the delivered analysis.';
     }
-    const deliveredMember = actual?.members.find(member => member.name.toUpperCase() === risk.member.toUpperCase());
+    const occurrences = current.get(id) ?? [];
+    const members = actual?.members.filter(member => member.name.toUpperCase() === risk.member.toUpperCase()) ?? [];
+    const deliveredLine = old && actual && old.hash === actual.hash ? risk.line :
+      occurrences.length === 1 ? occurrences[0].line : members.length === 1 ? members[0].line : null;
     return { ...risk, id: undefined, status: state, evidence: reason, path: predicted.path,
       oldCust: old?.id ?? null, newCust: actual?.id ?? null, oldCustLine: risk.line,
-      newCustLine: deliveredMember?.line ?? actual?.line ?? null,
+      newCustLine: deliveredLine,
       oldCore: fileFinding(risk) ? null : risk.before ?? null,
       newCore: fileFinding(risk) ? null : risk.after ?? null };
   });
