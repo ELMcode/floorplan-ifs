@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 import { loadReleases } from '../ifs/lib/config.mjs';
+import { createStudioHandoff } from '../ifs/lib/studio-handoff.mjs';
 
 async function launch(t, studio, workbenchOptions, label = 'demo') {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-http-'));
@@ -22,6 +24,41 @@ async function launch(t, studio, workbenchOptions, label = 'demo') {
   const state = await fetch(origin + '/api/state').then(r => r.json());
   return { app, state, origin, file };
 }
+
+test('the reveal action opens only the configured cache and requires the session token', async t => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'ifs-reveal-cache-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const opened = [];
+  const { state, origin } = await launch(t, undefined, { cacheDir, revealCache: folder => opened.push(folder) });
+  assert.equal(state.hasCache, true);
+  assert.equal((await fetch(origin + '/api/reveal-cache', { method: 'POST' })).status, 403);
+  assert.equal((await fetch(origin + '/api/reveal-cache?folder=another-folder', {
+    method: 'POST', headers: { 'x-ifs-token': state.token },
+  })).status, 202);
+  assert.deepEqual(opened, [cacheDir]);
+});
+
+test('cancelling an index discards the partial scan and permits a fresh scan', async t => {
+  let discovery = Promise.resolve({});
+  const { app, state, origin } = await launch(t, undefined, { discoverStudio: () => discovery });
+  let resumeDiscovery;
+  discovery = new Promise(resolve => { resumeDiscovery = resolve; });
+  const scanning = app.refresh();
+  const auth = { method: 'POST', headers: { 'x-ifs-token': state.token } };
+  assert.equal((await fetch(origin + '/api/cancel-scan', { method: 'POST' })).status, 403);
+  assert.equal((await fetch(origin + '/api/cancel-scan', auth)).status, 202);
+  resumeDiscovery({});
+  await scanning;
+  const stopped = await fetch(origin + '/api/state').then(res => res.json());
+  assert.equal(stopped.snapshot, 'cancelled');
+  assert.equal(stopped.canCancel, false);
+  assert.equal(stopped.releases.length, 0);
+  assert.equal((await fetch(origin + '/api/cancel-scan', auth)).status, 409);
+  await app.refresh();
+  const ready = await fetch(origin + '/api/state').then(res => res.json());
+  assert.equal(ready.releases[0].stats.files, 1);
+  assert.ok(ready.generation > stopped.generation);
+});
 
 test('IFS HTTP serves a bounded map, evidence, and safe local routes', async t => {
   const { origin, state, file } = await launch(t);
@@ -104,6 +141,107 @@ test('a dated release can export a local Studio copy without a standalone genera
   assert.equal(Buffer.from(await download.arrayBuffer()).readUInt32LE(0), 0x04034b50);
   await writeFile(file, 'client Changed;\n');
   assert.equal((await fetch(route, post)).status, 409);
+});
+
+test('stages an authenticated current review and launches only a separate source-free Studio guide', async t => {
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'floorplan-studio-open-test-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const executable = path.join(scratch, 'test-studio.exe');
+  const pe = Buffer.alloc(68);
+  pe.writeUInt16LE(0x5a4d);
+  pe.writeUInt32LE(64, 60);
+  pe.writeUInt32LE(0x00004550, 64);
+  await writeFile(executable, pe);
+  const launcher = { file: executable, digest: createHash('sha256').update(pe).digest('hex') };
+  const calls = [];
+  let runningGuide;
+  let driveResult = { text: 'Fixed\r\n' };
+  const openStudioReview = createStudioHandoff({
+    execProcess(file, args, options, callback) {
+      assert.equal(path.basename(file).toLowerCase(), 'powershell.exe');
+      assert.equal(options.env.FLOORPLAN_REVIEW_DRIVE, path.parse(scratch).root);
+      assert.ok(options.timeout >= 15000);
+      queueMicrotask(() => callback(driveResult.error, driveResult.text));
+    },
+    spawnProcess(file, args, options) {
+      calls.push({ file, args, options });
+      const child = new EventEmitter();
+      child.unref = () => {};
+      queueMicrotask(() => child.emit('spawn'));
+      runningGuide = child;
+      return child;
+    },
+  });
+  const directory = path.join(scratch, 'exports');
+  const { origin, state, file } = await launch(t, undefined, {
+    discoverDesktopStudio: async () => ({ name: 'IFS Developer Studio', edition: 18, launcher }),
+    openStudioReview, studioReviewDir: directory,
+  }, '23.2.7');
+  const query = '?release=0&id=0&generation=' + state.generation;
+  const url = origin + '/api/studio/open' + query;
+  const post = { method: 'POST', headers: { 'x-ifs-token': state.token } };
+  assert.equal(state.releases[0].studioDesktop.launchAvailable, true);
+  assert.doesNotMatch(JSON.stringify(state.releases[0]), /test-studio\.exe/);
+  assert.equal((await fetch(url, { method: 'POST' })).status, 403);
+  assert.equal((await fetch(url, { ...post, headers: { ...post.headers, Origin: 'https://example.com' } })).status, 403);
+  assert.equal((await fetch(origin + '/api/studio/open?release=0&id=0&generation=0', post)).status, 409);
+  assert.equal(calls.length, 0);
+  if (process.platform === 'win32') {
+    driveResult = { error: { killed: true, code: null } };
+    const timedOut = await fetch(url, post);
+    assert.equal(timedOut.status, 503);
+    assert.equal((await timedOut.json()).code, 'STUDIO_REVIEW_DRIVE_TIMEOUT');
+    driveResult = { text: 'Network\r\n' };
+    const nonLocal = await fetch(url, post);
+    assert.equal(nonLocal.status, 409);
+    assert.equal((await nonLocal.json()).code, 'STUDIO_REVIEW_LOCATION');
+    await assert.rejects(readdir(directory), { code: 'ENOENT' });
+    driveResult = { text: 'Fixed\r\n' };
+  }
+  const responses = await Promise.all([fetch(url, post), fetch(url, post)]);
+  const [first, second] = await Promise.all(responses.map(response => response.json()));
+  assert.deepEqual(responses.map(response => response.status), [200, 200], JSON.stringify([first, second]));
+  assert.deepEqual(first, second);
+  assert.equal(first.target, '23R2-GA');
+  assert.equal(first.entry, 'workspace/Work.client');
+  assert.equal(first.folder.startsWith(directory + path.sep), true);
+  assert.equal(first.files, 1);
+  assert.equal(first.launchStatus, 'opened');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].file, executable);
+  assert.equal(calls[0].options.shell, false);
+  const passed = JSON.stringify(calls[0]);
+  assert.equal(passed.includes('Work.client'), false);
+  assert.equal(passed.includes(path.basename(first.folder)), false);
+  const guide = await readFile(calls[0].args.at(-1), 'utf8');
+  assert.match(guide, /Return to Floorplan/);
+  assert.doesNotMatch(guide, /23R2|Work\.client|<script>/);
+  assert.equal(await readFile(path.join(first.folder, first.entry), 'utf8'), await readFile(file, 'utf8'));
+  assert.match(await readFile(path.join(first.folder, 'README.txt'), 'utf8'), /This folder contains the local review copy/);
+  assert.equal((await readdir(directory)).filter(name => name.startsWith('review-')).length, 1);
+  const later = await fetch(url, post).then(response => response.json());
+  assert.notEqual(later.folder, first.folder);
+  assert.equal(later.launchStatus, 'already-open');
+  assert.equal(calls.length, 1);
+
+  runningGuide.emit('exit', 0);
+  await writeFile(executable, Buffer.concat([pe, Buffer.from('changed')]));
+  const changedLauncher = await fetch(url, post).then(response => response.json());
+  assert.equal(changedLauncher.launchStatus, 'not-opened');
+  assert.equal(await readFile(path.join(changedLauncher.folder, first.entry), 'utf8'), await readFile(file, 'utf8'));
+  assert.equal(calls.length, 1);
+
+  await writeFile(file, 'client Changed;\n');
+  assert.equal((await fetch(url, post)).status, 409);
+});
+
+test('does not stage a Studio review when a supported launcher is unavailable', async t => {
+  const { origin, state } = await launch(t, undefined, { discoverDesktopStudio: async () => null,
+    openStudioReview: async () => assert.fail('No desktop handoff should be invoked') }, '23.2.7');
+  const response = await fetch(origin + '/api/studio/open?release=0&id=0&generation=' + state.generation,
+    { method: 'POST', headers: { 'x-ifs-token': state.token } });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, 'STUDIO_DESKTOP_UNAVAILABLE');
 });
 
 test('release configuration rejects a different IFS engine release', async t => {

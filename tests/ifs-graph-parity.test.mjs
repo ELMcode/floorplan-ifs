@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { indexRelease } from '../ifs/lib/index.mjs';
+import { indexRelease, readSource } from '../ifs/lib/index.mjs';
 import { inspectObject, objectImpact, searchSymbols } from '../ifs/lib/symbols.mjs';
+import { indexedTrace } from '../ifs/lib/indexed-trace.mjs';
 
 async function release(t, source, custom) {
   const root = await mkdtemp(path.join(tmpdir(), 'floorplan-object-graph-'));
@@ -54,6 +55,12 @@ test('projects effective Cust invocation while keeping the physical Core depende
   const releaseMethod = symbol(index, 'StockTask.Release__', 'Core');
   const lower = symbol(index, 'StockTask.Validate___', 'Core');
   const overlay = symbol(index, 'StockTask.Validate___', 'Cust');
+  const body = (await readSource(index, releaseMethod.id)).toString('utf8');
+  const resolved = execution => indexedTrace(index, releaseMethod.id, body, { line: releaseMethod.line, execution })
+    .rows.find(row => row.kind === 'call').targets;
+  assert.deepEqual(resolved('source').map(target => target.id), [lower.id]);
+  assert.deepEqual(resolved('effective').map(target => [target.id, target.baselineTarget]), [[overlay.id, lower.ref]]);
+  assert.ok(searchSymbols(index, { q: 'STOCK_TASK_API', routines: '1' }).items.some(m => m.ref === releaseMethod.ref));
   const physical = index.out[releaseMethod.id].find(edge => edge.kind === 'local-call');
   assert.equal(physical.target, lower.id);
   assert.equal(physical.targetMember, lower.member);

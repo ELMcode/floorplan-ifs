@@ -15,6 +15,8 @@ allowed-tools:
 
 # Floorplan
 
+For a request to analyze IFS Cloud Core or Cust sources, follow the [IFS workbench skill](../ifs-workbench/SKILL.md). Its index and comparison workflows keep generated files outside the source trees.
+
 You produce `floorplan/` at the codebase root: a floorplan of the app that someone new can read like a system diagram. Every card shows a human name and a one-line description, with the real path in small type underneath.
 
 - **You write:** `architecture.json` (subsystems, modules, flows) and `descriptions/*.json` (a name and description for every file and route).

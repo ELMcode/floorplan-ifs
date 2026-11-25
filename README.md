@@ -6,7 +6,7 @@ Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenario
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
 
-See the setup guide for release arguments, local caching, the CLI and local inference. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+See the setup guide for release arguments, local caching, the CLI and local inference. Existing Dependency Map JSON files open under **Workspace → Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
 ## Original Floorplan plugin
 
