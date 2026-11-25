@@ -2,6 +2,7 @@ import { indexRelease } from './index.mjs';
 import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { observeCoreColumnAmbiguity } from './upgrade-contracts.mjs';
+import { inspectDeliveryContinuity } from './delivery-continuity.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
 const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
@@ -137,18 +138,24 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
       row.newCore = f?.layer === 'Core' ? core.get(f.path) ?? null : null;
     }
   }
+  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1]);
   return replay;
 }
 
 export function listReplay(replay, options = {}) {
   const query = (options.q ?? '').trim().toLowerCase();
   const showEdits = options.view === 'edits';
-  const filtered = (showEdits ? replay.edits : replay.rows).filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
+  const selected = showEdits ? replay.edits : options.view === 'delivery-continuity' ? replay.continuity?.rows ?? [] : replay.rows;
+  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
     (!query || [r.code, r.component, r.path, r.member, r.name, r.oldPath, r.newPath]
       .filter(Boolean).join(' ').toLowerCase().includes(query)));
   const integer = (value, fallback) => Number.isSafeInteger(+value) && +value >= 0 ? +value : fallback;
   const offset = integer(options.offset, 0);
   const limit = Math.min(200, Math.max(1, integer(options.limit, 40)));
-  const { rows, edits, ...summary } = replay;
-  return { ...summary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
+  const { rows, edits, continuity, ...summary } = replay;
+  const continuitySummary = continuity ? {
+    target: continuity.target, scanned: continuity.scanned, substantive: continuity.substantive,
+    empty: continuity.empty, incomplete: continuity.incomplete, counts: continuity.counts,
+  } : null;
+  return { ...summary, continuity: continuitySummary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
 }
