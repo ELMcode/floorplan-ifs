@@ -1,6 +1,8 @@
 const identifier = /^[A-Za-z][\w$#]*$/;
 const sqlFiles = new Set(['plsql', 'plsvc', 'views']);
 const tableFiles = new Set(['storage', 'cre', 'cdb', 'ddl', 'sql']);
+const tableDdl = /^\s*CREATE\s+(?:(?:GLOBAL|PRIVATE)\s+TEMPORARY\s+)?TABLE\b\s*/i;
+const tableApi = /^CREATE_(?:TEMPORARY_)?TABLE$/;
 const bodyKinds = new Set(['plsql', 'plsvc', 'api', 'apy']);
 const toDb = name => name.replace(/(?<=[A-Za-z0-9])([A-Z])/g, '_$1').toUpperCase();
 const key = name => name.toUpperCase();
@@ -162,7 +164,7 @@ function tokensOf(raw, start = 0, end = raw.length) {
         const isAlternate = /q'/i.test(text);
         const content = raw.slice(match.index + text.length + Number(isAlternate), close - 1 - Number(isAlternate));
         const length = [...(isAlternate ? content : content.replaceAll("''", "'"))].length;
-        field = { kind: 'literal', length };
+        field = { kind: 'literal', length, end: close };
       }
     } else if (identifier.test(text) || text[0] === '&') field = { kind: 'identifier', value: key(text) };
     else if (/^\.?\d/.test(text)) field = { kind: 'number', value: Number(text) };
@@ -438,24 +440,88 @@ function readTable(tokens, lineAt, raw, file) {
   return { name: relation.name, kind: 'table', line: relation.line, columns, complete: true, annotation: relation.annotation };
 }
 
+function stringValue(token, raw) {
+  if (token?.kind !== 'literal') return undefined;
+  const source = raw.slice(token.offset, token.end);
+  const quoted = /^n?q'/i.exec(source);
+  if (quoted) {
+    const delimiter = source[quoted[0].length];
+    const close = quotePairs[delimiter] ?? delimiter;
+    return delimiter && source.endsWith(close + "'") ? source.slice(quoted[0].length + 1, -2) : undefined;
+  }
+  return /^n?'(?:[^']|'')*'$/i.test(source) ? source.slice(source.indexOf("'") + 1, -1).replaceAll("''", "'") : undefined;
+}
+
+function scriptedTables(tokens, raw, names, lineAt) {
+  const relations = [];
+  const boundaries = new Set(['IF', 'ELSIF', 'ELSE', 'CASE', 'WHEN', 'LOOP', 'EXCEPTION']);
+  const tableName = token => {
+    const literal = stringValue(token, raw);
+    if (literal !== undefined) return identifier.test(literal) ? key(literal) : undefined;
+    return ident(token) ? names.get(token.value) : undefined;
+  };
+  let guardedAssignment = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (word(token, 'END') && !tokens[i + 1]) names.clear();
+    if (isWordIn(token, boundaries)) guardedAssignment = true;
+    if (ident(token) && word(tokens[i + 1], ':=')) {
+      names.delete(token.value);
+      if (!guardedAssignment && !tokens[i + 3]) {
+        const name = tableName(tokens[i + 2]);
+        if (name) names.set(token.value, name);
+      }
+    }
+    let name;
+    if (!token.quoted && tableApi.test(token.value) && word(tokens[i - 1], '.') &&
+      word(tokens[i - 2], 'DATABASE_SYS') && word(tokens[i + 1], '(')) {
+      const first = tokens[i + 2];
+      const named = word(tokens[i + 3], '=>');
+      const value = named ? i + 4 : i + 2;
+      if ((!named || word(first, 'TABLE_NAME_')) && [',', ')'].includes(tokens[value + 1]?.value)) name = tableName(tokens[value]);
+    }
+    if (word(token, 'EXECUTE') && word(tokens[i + 1], 'IMMEDIATE')) {
+      const ddl = stringValue(tokens[i + 2], raw);
+      const prefix = ddl?.match(tableDdl);
+      if (!prefix) continue;
+      const rest = ddl.slice(prefix[0].length);
+      const continues = word(tokens[i + 3], '|') && word(tokens[i + 4], '|');
+      const identifierInDdl = /^([A-Za-z][\w$#]*)(?=\s|\(|$)/.exec(rest);
+      if (identifierInDdl && (!continues || rest.length > identifierInDdl[1].length)) name = key(identifierInDdl[1]);
+      const suffix = stringValue(tokens[i + 8], raw);
+      if (!rest && continues && /\s$/.test(ddl) && word(tokens[i + 6], '|') &&
+        word(tokens[i + 7], '|') && /^[\s(]/.test(suffix ?? '')) name = tableName(tokens[i + 5]);
+    }
+    if (name) relations.push({ name, kind: 'table', line: lineAt(token.offset), columns: [], complete: false });
+  }
+  return relations;
+}
+
 function readSql(raw, file) {
   const extractQueries = sqlFiles.has(file.kind);
   const extractViews = file.kind === 'views';
   const extractTables = tableFiles.has(file.kind);
-  const markers = /--|\/\*|(?<![\w$#])n?q'|(?<![\w$#])n'|'|"|;|\b(?:SELECT|VIEW|TABLE)\b/gi;
+  const markers = extractTables
+    ? /--|\/\*|(?<![\w$#])n?q'|(?<![\w$#])n'|'|"|;|\b(?:TABLE|CREATE_(?:TEMPORARY_)?TABLE|EXECUTE)\b|:=/gi
+    : /--|\/\*|(?<![\w$#])n?q'|(?<![\w$#])n'|'|"|;|\b(?:SELECT|VIEW)\b/gi;
   let start = 0;
-  let selects = false, views = false, tables = false;
+  let selects = false, views = false, tables = false, script = false;
   let lineAt;
   const relations = [];
   const queries = [];
+  const names = new Map();
   function readStatement(end) {
-    if (!((selects && extractQueries) || (views && extractViews) || (tables && extractTables))) return;
+    if (!((selects && extractQueries) || (views && extractViews) || ((tables || script) && extractTables))) {
+      if (extractTables && /^\s*END\b/i.test(raw.slice(start, end))) names.clear();
+      return;
+    }
     lineAt ??= lineNumbers(raw);
     const tokens = tokensOf(raw, start, end);
     if (tables && extractTables) {
       const table = readTable(tokens, lineAt, raw, file);
       if (table) relations.push(table);
     }
+    if (script && extractTables) relations.push(...scriptedTables(tokens, raw, names, lineAt));
     const view = views && extractViews ? readRelation(tokens, lineAt, 'VIEW', raw) : undefined;
     const ctes = selects ? cteNames(tokens) : new Set();
     let viewQuery;
@@ -483,7 +549,7 @@ function readSql(raw, file) {
     if (text === ';') {
       readStatement(match.index);
       start = markers.lastIndex;
-      selects = views = tables = false;
+      selects = views = tables = script = false;
     } else if (text === '--' || text === '/*' || /['"]$/.test(text)) {
       markers.lastIndex = skipSpecial(raw, match.index, text, markers.lastIndex);
     } else {
@@ -491,6 +557,7 @@ function readSql(raw, file) {
       selects ||= word === 'SELECT';
       views ||= word === 'VIEW';
       tables ||= word === 'TABLE';
+      script ||= word === 'EXECUTE' || word === ':=' || tableApi.test(word);
     }
   }
   readStatement(raw.length);
@@ -501,7 +568,7 @@ function readSql(raw, file) {
 export function extractOracleModel(raw, file) {
   if (file.kind === 'entity' && /^\s*</.test(raw)) return readEntity(raw, file);
   if (!sqlFiles.has(file.kind) && !tableFiles.has(file.kind)) return undefined;
-  if (!(file.kind === 'views' ? /\b(?:SELECT|VIEW)\b/i : sqlFiles.has(file.kind) ? /\bSELECT\b/i : /\bTABLE\b/i).test(raw)) return undefined;
+  if (!(file.kind === 'views' ? /\b(?:SELECT|VIEW)\b/i : sqlFiles.has(file.kind) ? /\bSELECT\b/i : /\b(?:TABLE|CREATE_(?:TEMPORARY_)?TABLE)\b/i).test(raw)) return undefined;
   return readSql(raw, file);
 }
 

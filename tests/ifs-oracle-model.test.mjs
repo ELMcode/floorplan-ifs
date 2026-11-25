@@ -227,6 +227,45 @@ test('derives types from explicit table definitions and omits text of literal va
   assert.doesNotMatch(JSON.stringify(result.files[1].oracle), /value for inference only/);
 });
 
+test('locates legacy table creation in installation scripts without evaluating PL/SQL', async t => {
+  const sources = [
+    ['cre', 'Core', 'LegacyShipping', `BEGIN
+  table_name_ := 'Ship_Registry_Tab';
+  Database_SYS.Create_Table(table_name_, columns_);
+  table_name_ := Get_Configured_Name();
+  Database_SYS.Create_Table(table_name_, columns_);
+  Database_SYS.Create_Temporary_Table(table_name_ => 'Batch_Staging_Tab', columns_ => columns_);
+  EXECUTE IMMEDIATE q'[CREATE GLOBAL TEMPORARY TABLE Driver_Cache_Tab (id NUMBER)]';
+  table_name_ := 'Shipment_Cache_Tab';
+  EXECUTE IMMEDIATE 'CREATE GLOBAL TEMPORARY TABLE ' || table_name_ || ' (id NUMBER)';
+  EXECUTE IMMEDIATE 'CREATE TABLE Partial' || Get_Configured_Name();
+  -- Database_SYS.Create_Table('Never_Created_Tab', columns_);
+  Log('CREATE TABLE Also_Not_Created_Tab');
+END;
+/`],
+    ['plsql', 'Cust', 'Dispatch', 'BEGIN SELECT COUNT(*) INTO count_ FROM Ship_Registry_Tab; END;'],
+  ];
+  const result = model(sources);
+  const declarations = result.files[0].oracle.relations;
+  assert.deepEqual(declarations.map(x => [x.name, x.line, x.complete]), [
+    ['SHIP_REGISTRY_TAB', 3, false], ['BATCH_STAGING_TAB', 6, false],
+    ['DRIVER_CACHE_TAB', 7, false], ['SHIPMENT_CACHE_TAB', 9, false],
+  ]);
+  const root = await mkdtemp(path.join(tmpdir(), 'floorplan-db-script-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const core = path.join(root, 'core'), cust = path.join(root, 'cust');
+  await Promise.all([mkdir(core), mkdir(cust)]);
+  await Promise.all([
+    writeFile(path.join(core, 'LegacyShipping.cre'), sources[0][3]),
+    writeFile(path.join(cust, 'Dispatch-Cust.plsql'), sources[1][3]),
+  ]);
+  const index = await indexRelease({ label: 'Legacy upgrade', core, cust });
+  const script = index.files.find(file => file.kind === 'cre');
+  const caller = index.files.find(file => file.kind === 'plsql');
+  assert.equal(script.databaseRelations[0].name, 'SHIP_REGISTRY_TAB');
+  assert.ok(index.out[caller.id].some(edge => edge.target === script.id));
+});
+
 test('exposes Oracle findings and resolves generated getter calls through the release index', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'floorplan-oracle-'));
   t.after(() => rm(root, { recursive: true, force: true }));
