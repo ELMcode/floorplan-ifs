@@ -1,3 +1,15 @@
+# Floorplan for IFS Cloud
+
+Explore IFS Cloud component and artifact dependencies, inspect Core and Cust relationships, and compare releases in a local browser. The IFS workbench and the original Floorplan plugin share the same graph viewer.
+
+```powershell
+npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
+```
+
+See the setup guide for single-release arguments, optional caching and local inference. [IFS workbench guide](docs/ifs-workbench.md) · [Validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+
+## Original Floorplan plugin
+
 <div align="center">
 
 <picture>
@@ -5,7 +17,7 @@
   <img src="docs/images/logo-light.png" alt="Floorplan logo" height="88">
 </picture>
 
-# Floorplan
+### Floorplan
 
 **See how your app actually fits together.**
 

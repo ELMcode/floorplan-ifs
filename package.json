@@ -1,10 +1,11 @@
 {
-  "name": "floorplan",
+  "name": "floorplan-for-ifs-cloud",
   "private": true,
-  "description": "Floorplan, a Claude Code plugin. No dependencies: this file only gives `npm test` a home.",
+  "description": "An offline IFS Cloud source workbench and the upstream Floorplan plugin.",
   "license": "MIT",
   "engines": { "node": ">=18" },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "ifs": "node ifs/workbench.mjs"
   }
 }

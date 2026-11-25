@@ -16,24 +16,24 @@ function page(items, filters, fallback = 50) {
 export function searchArtifacts(index, filters = {}) {
   const q = (filters.q ?? '').trim().toLowerCase();
   const { component, layer, kind } = filters;
-  const files = component ? (index.components.get(component.toUpperCase()) ?? []).map(id => index.files[id]) : index.files;
-  const items = [];
-  for (const file of files) {
+  const ordered = component ? (index.components.get(component.toUpperCase()) ?? []).map(id => index.files[id])
+    .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id) : index.ordered;
+  const buckets = [[], [], [], [], []];
+  for (const file of ordered) {
     if ((layer && layer !== file.layer) || (kind && kind !== file.kind)) continue;
+    if (!q) { buckets[0].push(file); continue; }
     const name = file.name.toLowerCase();
     const basename = file.path.slice(file.path.lastIndexOf('/') + 1).toLowerCase();
-    const rank = !q || name === q || basename === q ? 0 :
-      name.startsWith(q) ? 1 : name.includes(q) ? 2 :
+    const rank = name === q || basename === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 :
       file.path.toLowerCase().includes(q) ? 3 : -1;
-    if (rank >= 0) items.push({ file, rank });
+    if (rank >= 0) buckets[rank].push(file);
     else if (filters.symbols && q.length >= 2) {
       const match = file.members.find(m => m.name.toLowerCase().includes(q));
-      if (match) items.push({ file, rank: 4, match });
+      if (match) buckets[4].push({ file, match });
     }
   }
-  items.sort((a, b) => a.rank - b.rank || a.file.name.localeCompare(b.file.name, 'en') || a.file.id - b.file.id);
-  const result = page(items, filters);
-  result.items = result.items.map(({ file, match }) => ({ ...publicFile(file), ...(match ? { match } : {}) }));
+  const result = page(buckets.flat(), filters);
+  result.items = result.items.map(item => item.match ? { ...publicFile(item.file), match: item.match } : publicFile(item));
   return result;
 }
 
@@ -125,14 +125,14 @@ function groupFiles(files) {
 }
 
 function filePairs(before, after) {
-  const destination = new Map(after.map(f => [f.path.toUpperCase(), f]));
+  const destination = new Map(after.map(f => [f.path, f]));
   const oldLeft = [];
   const pairs = [];
   for (const file of before) {
-    const samePath = destination.get(file.path.toUpperCase());
+    const samePath = destination.get(file.path);
     if (samePath) {
       pairs.push([file, samePath]);
-      destination.delete(samePath.path.toUpperCase());
+      destination.delete(samePath.path);
     } else oldLeft.push(file);
   }
   const newLeft = [...destination.values()];
@@ -151,6 +151,7 @@ function overrideRisks(file, oldBase, newBase, oldCust, currentBase, output) {
   const add = (member, code, reason) => output.push({
     code, reason, member: member.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
     component: file.component, line: member.line, before: oldBase?.id ?? null, after: currentBase?.id ?? null,
+    beforeLine: baseMembers(oldBase, member)[0]?.line, afterLine: baseMembers(currentBase, member)[0]?.line,
   });
   for (const member of file.members) {
     if (!member.annotation) continue;
@@ -158,10 +159,12 @@ function overrideRisks(file, oldBase, newBase, oldCust, currentBase, output) {
     const old = baseMembers(oldBase, member);
     const handWritten = baseMembers(newBase, member);
     const exactOld = old.find(m => m.signature === (previousCust?.signature ?? member.signature));
+    const previousSignature = exactOld ?? only(old);
     const exactNew = handWritten.find(m => m.signature === member.signature);
-    if ((exactOld || old.length === 1) && !handWritten.length) {
+    if (previousSignature && !handWritten.length) {
       add(member, 'OVERRIDE_BASE_MISSING', 'The previous source declared this base member. Check whether it moved or is generated in the target release.');
-    } else if ((exactOld || old.length === 1) && !exactNew && handWritten.length &&
+    } else if (previousSignature && !exactNew && handWritten.length &&
+      !handWritten.some(m => m.signature === previousSignature.signature) &&
       (member.kind === 'function' || member.kind === 'procedure')) {
       add(member, 'OVERRIDE_SIGNATURE_CHANGED', 'The target Core declares this routine with a different captured signature.');
     } else if (member.annotation === 'overtake' && exactOld?.fingerprint && exactNew?.fingerprint &&
@@ -204,7 +207,9 @@ export function compareReleases(before, after) {
           if ((issue.code === 'UNRESOLVED' || issue.code === 'AMBIGUOUS') && !prior.has(ref) && previousEdges.has(ref)) {
             risks.push({ code: 'DEPENDENCY_LOST', reason: 'A previously resolved reference is now unresolved or ambiguous.',
               member: issue.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
-              component: file.component, line: issue.line, before: oldFile.id, after: newFile.id });
+              component: file.component, line: issue.line, before: oldFile.id, after: newFile.id,
+              beforeLine: before.out[oldFile.id].find(e => e.kind === issue.kind && codeKey(e.name) === codeKey(issue.name))?.line,
+              afterLine: issue.line });
           }
         }
       }

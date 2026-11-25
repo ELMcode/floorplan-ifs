@@ -6,7 +6,7 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 
 - **No hooks.** Hooks run code automatically on events in every session, which makes them a common hiding place. Floorplan has none.
 - **No MCP servers.** Floorplan has none, so it never starts a server that downloads its newest version with `npx`.
-- **No dependencies, no install scripts.** Nothing comes from npm, at install time or ever. Its `package.json` exists only to run the tests.
+- **No dependencies, no install scripts.** It uses the Node.js runtime and bundled viewer assets. The package scripts run the tests and launch the standalone IFS workbench explicitly.
 - **Never downloads anything, and never runs code from the internet.** No `eval`, no loading code at run time, no encoded payloads.
 - **Never changes your code.** It writes only its own `floorplan/` folder and, in Claude Code and only if you say yes, a marked section of `CLAUDE.local.md`. See [What's in your project](project-files.md).
 - **No analytics or tracking.**
@@ -22,6 +22,10 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 - **Reporting a false alarm is yours to send.** If you tick the box under **Not a problem** in Health, the map opens a new GitHub issue in your browser with the text filled in, shown to you first. Nothing goes anywhere unless you submit it there.
 
 Asking questions on the map runs Claude Code or Codex, which talk to Anthropic or OpenAI the way they always do, on your account. Floorplan itself sends nothing.
+
+### The IFS workbench
+
+The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. The IFS map uses the shared viewer with a local extension and has no waitlist or cloud Ask path. If you explicitly configure local inference, the workbench sends questions and selected index evidence to the supplied port on `127.0.0.1`. [IFS workbench guide](ifs-workbench.md)
 
 ### The programs it runs
 

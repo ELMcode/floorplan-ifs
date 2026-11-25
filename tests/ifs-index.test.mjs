@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { indexRelease } from '../skills/floorplan/scripts/lib/ifs/index.mjs';
-import { compareReleases, impact, searchArtifacts, shortestPath } from '../skills/floorplan/scripts/lib/ifs/queries.mjs';
+import { indexRelease } from '../ifs/lib/index.mjs';
+import { compareReleases, impact, searchArtifacts, shortestPath } from '../ifs/lib/queries.mjs';
 
 async function fixture(t, files) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-'));
@@ -81,4 +81,49 @@ test('IFS traversal skips directory links and rejects overlapping inputs', async
   const index = await indexRelease({ label: 'x', core });
   assert.equal(index.files.length, 1);
   assert.equal(index.stats.skippedLinks, 1);
+});
+
+test('IFS indexes XML enumeration names, mobile clients, test projections and SQL CTE scope', async t => {
+  const root = await fixture(t, {
+    'demo/model/demo/Items.client': model('client', 'Items', 'DEMO', 'projection ItemHandling;'),
+    'demo/model/demo/ItemHandling.projection': model('projection', 'ItemHandling', 'DEMO', 'entity Alias using Item { }'),
+    'demo/model/demo/Item.entity': '<ENTITY><NAME>Item</NAME><COMPONENT>DEMO</COMPONENT><ATTRIBUTE><NAME>Status</NAME><ENUMERATION_NAME>ItemStatus</ENUMERATION_NAME></ATTRIBUTE></ENTITY>',
+    'demo/model/demo/ItemStatus.enumeration': '<ENUMERATION><NAME>ItemStatus</NAME><COMPONENT>DEMO</COMPONENT></ENUMERATION>',
+    'demo/model/demo/Mobile.app': 'appname Mobile;\ncomponent DEMO;\nlayer Core;\nclientmodel Items;',
+    'demo/inttst/Demo.mkd': '# Test\nGet ItemHandling.svc/ItemSet INTO result',
+    'demo/source/demo/Query.sql': 'WITH Item AS (SELECT * FROM Item_TAB) SELECT * FROM Item;',
+  });
+  const index = await indexRelease({ label: 'current', core: root });
+  const links = name => index.out[index.files.find(f => f.name === name).id].map(e => [e.kind, e.name]);
+  assert.deepEqual(links('Item'), [['enumeration', 'ItemStatus']]);
+  assert.deepEqual(links('ItemHandling'), [['entity', 'Item']]);
+  assert.deepEqual(links('Mobile'), [['client', 'Items']]);
+  assert.deepEqual(links('Demo'), [['rest-test', 'ItemHandling']]);
+  assert.deepEqual(links('Query'), [['read', 'Item_TAB']]);
+});
+
+test('IFS incremental cache is external, reuses stable files and invalidates changed ones', async t => {
+  const root = await fixture(t, { 'Item.entity': '<ENTITY><NAME>Item</NAME></ENTITY>' });
+  const cacheDir = await fixture(t, {});
+  const opts = { label: 'current', core: root, cacheDir };
+  await assert.rejects(indexRelease({ ...opts, cacheDir: path.join(root, 'Forbidden') }), /outside/i);
+  assert.deepEqual(await readdir(root), ['Item.entity']);
+  assert.equal((await indexRelease(opts)).stats.reused, 0);
+  assert.equal((await indexRelease(opts)).stats.reused, 1);
+  await writeFile(path.join(root, 'Item.entity'), '<ENTITY><NAME>AlteredItem</NAME></ENTITY>');
+  const changed = await indexRelease(opts);
+  assert.equal(changed.stats.reused, 0);
+  assert.equal(changed.files[0].name, 'AlteredItem');
+  await writeFile(path.join(cacheDir, (await readdir(cacheDir))[0]), 'incomplete');
+  const recovery = await indexRelease(opts);
+  assert.equal(recovery.stats.reused, 0);
+  assert.equal(recovery.stats.cacheWriteFailed, undefined);
+});
+
+test('IFS annotation scan handles long stacks and stops at intervening syntax', async t => {
+  const stack = '@UncheckedAccess\n'.repeat(24) + '@Override\n';
+  const core = await fixture(t, { 'Stack.plsql': 'layer Core;\n' + stack +
+    'PROCEDURE First IS BEGIN NULL; END;\nPROCEDURE Second IS BEGIN NULL; END;' });
+  const result = await indexRelease({ label: 'current', core });
+  assert.deepEqual(result.files[0].members.map(m => [m.name, m.annotation]), [['First', 'override'], ['Second', undefined]]);
 });
