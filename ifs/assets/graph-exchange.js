@@ -84,6 +84,19 @@ function selectNode(ref, current = 0, direction = '') {
     group.append(element('summary', 'Source locations (' + data.locations.length + ')'), list);
     detail.append(group);
   }
+  if (data.connections.length) {
+    const group = element('details');
+    const list = element('ul', undefined, 'result-list');
+    for (const connection of data.connections.slice(0, 100)) {
+      const row = element('li');
+      if (connection.targetRef) row.append(button(connection.target, () => selectNode(connection.targetRef)));
+      else row.append(element('span', connection.target));
+      row.append(element('p', connection.kind + ' · ' + connection.layer + ' · ' + connection.source.path + ':' + connection.line, 'item-meta'));
+      list.append(row);
+    }
+    group.append(element('summary', 'Component connections (' + data.connections.length + ')'), list);
+    detail.append(group);
+  }
   const select = element('select');
   select.setAttribute('aria-label', 'Dependency direction');
   for (const [value, label] of [['', 'All links'], ['incoming', 'Incoming'], ['outgoing', 'Outgoing']]) {

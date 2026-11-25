@@ -150,7 +150,10 @@ export function inspectDependencyNode(graph, reference, filters = {}) {
   const locations = rawNode && id[0] === 'r' ? rawNode.defs.map(def => ({ ...def, source: outwardFile(graph.files[def.file]) })) :
     rawNode && id[0] === 'u' ? rawNode.files.map(key => outwardFile(graph.files[key])) :
       component ? component.deploy_files.map(key => outwardFile(graph.files[key])) : [];
-  return { item, locations, items, total, offset };
+  const connections = component ? component.connections.map(connection => ({ ...connection,
+    source: outwardFile(graph.files[connection.file]),
+    targetRef: graph.components.some(node => node.name === connection.target) ? 'component:' + connection.target : null })) : [];
+  return { item, locations, connections, items, total, offset };
 }
 
 export function dependencyFindings(graph, filters = {}) {

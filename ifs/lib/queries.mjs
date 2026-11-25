@@ -98,7 +98,7 @@ function issueScope(index, filters) {
     (!pathQuery || file.path.toLowerCase().includes(pathQuery)) && (!unit || codeKey(file.name) === unit);
 }
 
-function severityOf(issue) {
+export function severityOf(issue) {
   return issue.severity ?? (errorRules.has(issue.code) ? 'error' : 'warning');
 }
 

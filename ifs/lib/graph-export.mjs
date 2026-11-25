@@ -4,11 +4,12 @@ import { sourceDiff } from './diff.mjs';
 import { readSource } from './index.mjs';
 import { decode, keyForMember, parseArtifact } from './parse.mjs';
 import { graphVersion } from './graph-exchange.mjs';
+import { severityOf } from './queries.mjs';
 
 const unitKinds = new Set(['client', 'projection', 'fragment', 'plsvc']);
 const edgeKinds = new Map([
   ['include', 'include'], ['projection', 'uses_projection'], ['call', 'calls'], ['local-call', 'invokes'],
-  ['implementation', 'implements'], ['implements-model', 'implements'], ['reference', 'reference'], ['read', 'reads'], ['write', 'reads'],
+  ['implementation', 'implements'], ['implements-model', 'implements'], ['reference', 'reference'], ['read', 'reads'], ['write', 'reference'],
   ['enumeration', 'enumeration'], ['array', 'array'], ['binding', 'binds'], ['overrides', 'overrides'], ['layers', 'overrides'],
   ['action', 'calls_operation'], ['entity', 'reference'], ['action-implementation', 'implemented_by'],
   ['generated-call', 'invokes'], ['contains', 'reference'], ['entityset', 'entityset_for'],
@@ -17,7 +18,6 @@ const lineNumber = value => Number.isSafeInteger(value) && value >= 0 ? value : 
 const upper = value => String(value ?? '').toUpperCase();
 const memberKey = (id, member) => id + '/' + member;
 const readablePath = file => file.layer + '/' + file.path;
-const classified = value => ['error', 'warning', 'info'].includes(value) ? value : 'warning';
 
 async function indexedSource(index, id) {
   const file = index.files[id];
@@ -118,6 +118,7 @@ function buildEdges(index, files, nodes) {
         const layer = files[edge.source].root;
         result.push({ id: result.length, from, to, kind, file: edge.source, line: lineNumber(edge.line), layer,
           dynamic: edge.guards?.[0] ?? null, count: 1, detail: edge.name ?? null, floorplan_kind: edge.kind,
+          ...(edge.guards?.length > 1 && { floorplan_guards: edge.guards }),
           ...(edge.effectiveOnly && { floorplan_effective_only: true }) });
         if (edge.kind === 'overrides' && from[0] === 'o' && to[0] === 'o') {
           const method = nodes.objects[Number(from.slice(1))];
@@ -146,7 +147,7 @@ function findingRows(index, files) {
     }));
     if (steps.length) evidence.push({ title: 'Floorplan evidence', steps });
     const subject = item.name || item.member || file.rel_path.split('/').at(-1);
-    findings.push({ id: 'f' + findings.length, severity: classified(item.severity), rule: item.code, title: item.code + ' · ' + subject,
+    findings.push({ id: 'f' + findings.length, severity: severityOf(item), rule: item.code, title: item.code + ' · ' + subject,
       message: item.reason ?? item.message ?? subject, nodes: [...nodes], edges: [],
       location: { file: file.id, line }, suggestion: null, evidence,
       involves_cust: file.root === 'Cust' || steps.some(step => files[step.file].root === 'Cust') ||
