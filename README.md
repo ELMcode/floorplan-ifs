@@ -1,12 +1,12 @@
 # Floorplan for IFS Cloud
 
-Explore IFS Cloud component and artifact dependencies, inspect Core and Cust relationships, and compare releases in a local browser. The IFS workbench and the original Floorplan plugin share the same graph viewer.
+Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenarios, inspect Core and Cust relationships, and replay release changes in a local browser. The IFS workbench and the original Floorplan plugin share the graph viewer, guided flows and answer boards.
 
 ```powershell
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
 
-See the setup guide for single-release arguments, optional caching and local inference. [IFS workbench guide](docs/ifs-workbench.md) · [Validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+See the setup guide for release arguments, local caching, the CLI and local inference. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
 ## Original Floorplan plugin
 

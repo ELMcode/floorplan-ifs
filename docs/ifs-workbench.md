@@ -27,16 +27,32 @@ npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 
 Open the printed `http://127.0.0.1:<port>/` address. The release picker controls Explore and Findings. The Compare view uses both configured releases. Use Ctrl+C in the terminal to stop the service. Restart the service after editing the configuration file.
 
-Pass `--cache-dir <directory>` to reuse parsed results across sessions. Choose a private directory outside every configured IFS input tree. The cache contains artifact names, declaration signatures, source locations, dependency references and fingerprints. It uses file size, modification time and change time for invalidation. The parser version participates in the cache key. Source evidence always checks the content fingerprint. Start without the cache option for a full independent parse.
+Pass `--cache-dir <directory>` to reuse parsed results and restore a saved graph across sessions. Choose a private directory outside every configured IFS input tree. The cache contains artifact names, declaration signatures, source locations, dependency references and fingerprints. It uses file size, modification time and change time for invalidation. The parser version participates in the cache key. Source evidence always checks the content fingerprint. Start without the cache option for a full independent parse.
+
+`--setup --open` prompts for paths and opens the configured workbench in your default browser. The Windows portable distribution includes the Node runtime. It can read a local `ifs-workspace.local.json` alongside the launcher, or use interactive setup when that file is absent.
+
+For a two-Core comparison with the same Cust tree on both sides, add `--previous-core DIRECTORY` to a single-release command. Add `--previous-cust DIRECTORY` when a separate baseline Cust tree is available.
 
 ## Inspect and compare
 
 - **Explore** searches artifact names and paths across the active release. Enable **Symbols** to include matching declarations. Select an artifact to inspect incoming and outgoing links, declarations and findings. Line references open a bounded source excerpt. VS Code links are available where its URL handler is installed.
 - **Component map** groups relationships by component. The unfiltered overview prioritizes components with Cust artifacts and shows the strongest connections within that view. Select a component in Explore, then open the map to see its closest neighbours.
 - **Impact graph** starts with one artifact. Choose incoming, outgoing or both directions, a depth and a relationship type. The detail pane lists the full immediate relationships with pagination. Large graph slices are bounded for interaction.
-- **Findings** starts on Cust. Adjust the layer and finding type to review ambiguous names, unresolved references, layer mismatches and fragment cycles.
+- **Findings** starts with Cust and its directly affected artifacts. Adjust the layer and finding type for inheritance, fragment collisions, deployment connections, and Oracle model findings. Review line evidence, pin a note, and dismiss or restore a finding. Notes and decisions persist outside the inputs if the optional cache directory is configured.
 - **Compare** shows added, removed, modified and confidently paired moved artifacts. It highlights newly lost dependencies, changes to captured override signatures, disappeared base members, changed overtaken implementations and new Core attributes that collide with Cust. Open **Diff** for a bounded source comparison. A risk points to source evidence and can require Developer Studio verification.
 - **Dependency paths** finds the shortest directed path between two resolved artifacts. Pick the endpoints by name or from an artifact's detail pane. Open the path in Floorplan for a guided flow through the links.
+- **Objects** follows individual declarations, including client commands, actions, implementation methods, calls and generated getters. **Screens & API** browses Marble pages and projection contracts. **PL/SQL trace** lets you select a control-flow scenario and follow a known called routine.
+- **Upgrade replay** constructs a forecast from old Cust and target Core before reading the delivered changes for correlation. It flags inherited contracts and implementations, component findings and misplaced search anchors. Review the observed Cust changes with or without forecast alerts and open both sides of a diff.
+- **Blueprint** prepares a deployment or development change, records prerequisites and acceptance tests, checks cycles, and renders an offline Floorplan plan. To start with a known artifact, use **Add to blueprint** in its detail pane.
+
+The CLI uses the bound loopback port. Each command returns structured JSON for a local script or a coding assistant.
+
+```powershell
+node ifs/query.mjs --port 47917 find CustomerOrder.ReleaseOrderCommand
+node ifs/query.mjs --port 47917 callees CustomerOrder.ReleaseOrderCommand --depth 4
+node ifs/query.mjs --port 47917 trace Customer_Order_API.Get --layer Core
+node ifs/query.mjs --port 47917 findings --layer touched
+```
 
 ## Local AI
 
@@ -47,7 +63,7 @@ llama-server -m 'D:\models\model.gguf' --alias ifs-local --host 127.0.0.1 --port
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json' --local-ai-port 8088
 ```
 
-The optional integration posts the question and a bounded list of indexed facts to the loopback model. Source bodies, filesystem paths and credentials stay in the workbench. The workbench uses no external inference endpoint or remote fallback. Verify that the inference service you choose runs locally. Evidence labels such as `[E2]` link back to the original line. [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+The optional integration posts the question and a bounded list of indexed facts to the loopback model. Source bodies, filesystem paths and credentials stay in the workbench. The workbench uses no external inference endpoint or remote fallback. Verify that the inference service you choose runs locally. Evidence labels such as `[E2]` link back to the original line in the workbench. Floorplan's map Ask also presents indexed facts directly if no local model is configured. [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
 ## Interpretation
 
