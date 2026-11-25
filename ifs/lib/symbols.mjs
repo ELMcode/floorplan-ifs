@@ -57,6 +57,7 @@ const number = (value, fallback, max = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(+value) && +value >= 0 ? Math.min(+value, max) : fallback;
 
 const dispatchKinds = new Set(['call', 'local-call', 'action-implementation']);
+const flowKinds = new Set([...dispatchKinds, 'action', 'generated-call', 'overrides']);
 const memberTargets = edge => edge.targetMember ? [edge.targetMember] : edge.targetMembers?.length ? edge.targetMembers : [''];
 
 function dispatched(index, edge, effective) {
@@ -131,19 +132,29 @@ export function objectImpact(index, reference, options = {}) {
   const seen = new Set([first.ref]);
   const links = new Map();
   let truncated = false;
-  for (const node of nodes) {
-    if (node.distance >= depth) continue;
-    for (const e of objectEdges(index, node.ref, options.direction, options.execution)?.edges ?? []) {
-      if (options.kind && options.kind !== e.kind) continue;
-      if (!seen.has(e.other.ref)) {
-        if (nodes.length >= max) { truncated = true; continue; }
-        seen.add(e.other.ref);
-        nodes.push({ ...e.other, distance: node.distance + 1 });
-      }
-      const key = [e.from, e.to, e.kind, e.name, e.line].join('|');
-      if (links.size < max * 5) links.set(key, e);
-      else if (!links.has(key)) truncated = true;
+  function admit(edge, distance) {
+    if (!seen.has(edge.other.ref)) {
+      if (nodes.length >= max) { truncated = true; return; }
+      seen.add(edge.other.ref);
+      nodes.push({ ...edge.other, distance });
     }
+    const key = [edge.from, edge.to, edge.kind, edge.name, edge.line].join('|');
+    if (links.size < max * 5) links.set(key, edge);
+    else if (!links.has(key)) truncated = true;
+  }
+  for (let firstInWave = 0, distance = 1; firstInWave < nodes.length && distance <= depth; distance++) {
+    const boundary = nodes.length;
+    const supporting = [];
+    for (; firstInWave < boundary; firstInWave++) {
+      const edges = objectEdges(index, nodes[firstInWave].ref, options.direction, options.execution)?.edges ?? [];
+      for (const edge of edges) {
+        if (options.kind && options.kind !== edge.kind) continue;
+        // A wide datasource at this depth must not crowd out executable paths from adjacent nodes.
+        if (flowKinds.has(edge.kind)) admit(edge, distance);
+        else supporting.push(edge);
+      }
+    }
+    for (const edge of supporting) admit(edge, distance);
   }
   return { nodes, links: [...links.values()], depth, truncated };
 }
