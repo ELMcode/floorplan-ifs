@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadReleases } from '../ifs/lib/config.mjs';
-import { discoverStudioEngine, studioTarget } from '../ifs/lib/studio-engine.mjs';
+import { discoverStudioDesktop, discoverStudioEngine, studioTarget } from '../ifs/lib/studio-engine.mjs';
 
 async function installation(t, version = '17.0.8') {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-studio-installation-'));
@@ -99,4 +99,17 @@ test('discovers a target added to the exact cache path during a later local refr
   const latest = await discoverStudioEngine(release, runtime.options);
   assert.equal(latest.status.status, 'ready');
   assert.equal(latest.engine.jar, await fs.realpath(newJar));
+});
+
+test('reports the installed Studio edition and build without inferring available project targets', async (t) => {
+  const { options } = await installation(t);
+  assert.equal(await discoverStudioDesktop(options), null);
+  const studio = path.join(options.env.ProgramFiles, 'IFS', 'DeveloperStudio18', 'bin');
+  const profile = path.join(options.env.APPDATA, 'DeveloperStudio', '18', 'var', 'log');
+  await Promise.all([fs.mkdir(studio, { recursive: true }), fs.mkdir(profile, { recursive: true })]);
+  await Promise.all([fs.writeFile(path.join(studio, 'developer_studio64.exe'), 'fake Studio'),
+    fs.writeFile(path.join(profile, 'messages.log'), '  Product Version = IFS Developer Studio 18 (Build 26.2.1308 2026-10-02)\n' + 'private-source\n'.repeat(1000))]);
+  const result = await discoverStudioDesktop(options);
+  assert.deepEqual(result, { name: 'IFS Developer Studio', edition: 18, build: '26.2.1308', targetVerification: 'confirm-in-ide' });
+  assert.doesNotMatch(JSON.stringify(result), /private-source|Programs/);
 });

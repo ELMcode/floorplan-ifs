@@ -43,7 +43,7 @@ async function regularFile(location) {
   } catch { /* The installed path is optional. */ }
 }
 
-async function smallFile(location, maximum) {
+async function smallFile(location, maximum, { prefix = false } = {}) {
   const file = await regularFile(location);
   if (!file) return;
   try {
@@ -56,6 +56,7 @@ async function smallFile(location, maximum) {
         if (!bytesRead) return bytes.toString('utf8', 0, offset).replace(/^\uFEFF/, '');
         offset += bytesRead;
       }
+      if (prefix) return bytes.toString('utf8', 0, maximum).replace(/^\uFEFF/, '');
     } finally { await handle.close(); }
   } catch { /* A missing or damaged optional file does not disable the workbench. */ }
 }
@@ -81,6 +82,25 @@ function locations({ env, home, platform }) {
   const extensionRoots = ['.vscode', '.vscode-insiders', '.cursor', '.vscode-oss'].map(editor => path.join(home, editor, 'extensions'));
   const storageRoots = editors.map(editor => path.join(appData, editor, 'User', 'globalStorage', extensionId));
   return { extensionRoots, storageRoots };
+}
+
+/** Identifies a local Studio installation. The project wizard confirms each supported target. */
+export async function discoverStudioDesktop({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+  if (platform !== 'win32') return null;
+  const programs = [...new Set([env.ProgramFiles || env.PROGRAMFILES, env['ProgramFiles(x86)']].filter(Boolean))];
+  const studios = (await Promise.all(programs.map(folder => subfolders(path.join(folder, 'IFS'), /^DeveloperStudio\d+$/i))))
+    .flat().sort((a, b) => path.basename(b).localeCompare(path.basename(a), undefined, { numeric: true }));
+  for (const folder of studios) {
+    const launchers = await Promise.all(['developer_studio64.exe', 'developer_studio.exe'].map(file => regularFile(path.join(folder, 'bin', file))));
+    if (!launchers.some(Boolean)) continue;
+    const edition = Number(path.basename(folder).match(/\d+$/)[0]);
+    const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    const log = await smallFile(path.join(appData, 'DeveloperStudio', String(edition), 'var', 'log', 'messages.log'), 8192, { prefix: true });
+    const version = /^\s*Product Version\s*=\s*IFS Developer Studio (\d+)\s*\(Build\s+(\d+(?:\.\d+){1,3})(?=[ )])/mi.exec(log ?? '');
+    const build = Number(version?.[1]) === edition ? version[2] : undefined;
+    return { name: 'IFS Developer Studio', edition, ...(build && { build }), targetVerification: 'confirm-in-ide' };
+  }
+  return null;
 }
 
 async function findVerifier(roots) {
