@@ -127,8 +127,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         progress = null;
         checks = await Promise.all(saved.map(index => checkIndexedInputs(index).catch(() => ({ fresh: false }))));
         if (checks.every(result => result.fresh)) {
-          snapshot = 'current';
           if (comparison) comparison.risks.push(...await inspectPatchAnchors(...saved));
+          snapshot = 'current';
           return;
         }
         snapshot = 'refreshing';

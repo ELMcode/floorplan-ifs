@@ -332,13 +332,34 @@ async function renderReplay(current) {
     if (initialState?.progress) { run.disabled = true; follow(); }
     return;
   }
-  const viewControl = choose('Report', [['forecasts', 'Forecast alerts'], ['edits', 'Observed Cust changes']], state.replayView ?? 'forecasts');
-  viewControl.input.addEventListener('change', () => { state.replayView = viewControl.input.value; state.replayFilter = ''; state.offset = 0; renderResults(); });
-  const edits = state.replayView === 'edits';
-  const filter = choose('Delivery evidence', [['', 'All results'], ...Object.entries(edits ? editStatuses : replayStatuses)], state.replayFilter ?? '');
-  filter.input.addEventListener('change', () => { state.replayFilter = filter.input.value; state.offset = 0; renderResults(); });
   const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView, limit: 35, offset: state.offset }));
   if (current !== state.resultRequest) return;
+  const views = [['forecasts', 'Forecast alerts'], ['edits', 'Observed Cust changes']];
+  if (data.continuity) views.push(['delivery-continuity', 'Delivery Continuity readiness']);
+  const viewControl = choose('Report', views, state.replayView ?? 'forecasts');
+  viewControl.input.addEventListener('change', () => { state.replayView = viewControl.input.value; state.replayFilter = ''; state.offset = 0; renderResults(); });
+  const edits = state.replayView === 'edits';
+  if (state.replayView === 'delivery-continuity' && data.continuity) {
+    const review = data.continuity;
+    const controls = el('div', undefined, 'pagination');
+    controls.append(el('span', review.target + ' · ' + fmt(review.substantive) + ' baseline Cust scripts with content'), viewControl.label);
+    const note = el('p', 'Use this review when enabling IFS Delivery Continuity. CDB files are permitted for traditional deliveries. Check which changes still need to be represented in the target schema.');
+    const coverage = el('p', fmt(review.scanned) + ' CDB files inspected · ' + fmt(review.empty) +
+      ' empty or comment-only · ' + fmt(review.incomplete) + ' requiring manual inspection');
+    const rows = data.items.map(item => {
+      const name = el('div', item.name);
+      name.append(el('small', item.path));
+      const actions = el('div', undefined, 'row-actions');
+      if (item.inspection === 'substantive') actions.append(button('Baseline source', () => showSource(item.oldCust, item.oldCustLine, 0), 'link'));
+      if (item.newCust != null) actions.append(button('Delivered source', () => showSource(item.newCust, item.newCustLine, 1), 'link'));
+      return { cells: [name, item.inspection === 'substantive' ? 'Contains script content' : 'Check source (' + item.inspection + ')', item.status, actions] };
+    });
+    updateViewCount(data.total, 'scripts');
+    area.replaceChildren(controls, note, coverage, fillTable(['Baseline Cust script', 'Inspection', 'Delivery', 'Sources'], rows), resultNavigation(data));
+    return;
+  }
+  const filter = choose('Delivery evidence', [['', 'All results'], ...Object.entries(edits ? editStatuses : replayStatuses)], state.replayFilter ?? '');
+  filter.input.addEventListener('change', () => { state.replayFilter = filter.input.value; state.offset = 0; renderResults(); });
   updateViewCount(data.total, edits ? 'changes' : 'alerts');
   const counts = el('div', undefined, 'pagination');
   counts.append(el('span', data.update + ' · ' + data.before + ' → ' + data.target + ' · ' + fmt(data.changedCustWithAlarm) + ' of ' +
@@ -370,7 +391,9 @@ async function renderReplay(current) {
     else if (item.newCore !== null) proofs.append(button('Target Core', () => showSource(item.newCore, item.afterLine, 1), 'link'));
     if (item.oldCust !== null || item.newCust !== null) proofs.append(button('Cust diff', () => showDiff({
       before: item.oldCust, after: item.newCust, beforeLine: item.oldCustLine, afterLine: item.newCustLine }), 'link'));
-    return { cells: [labels[item.code] ?? item.code, name, status, proofs] };
+    const finding = el('div', forecastLabel(item));
+    if (item.reason) finding.append(el('small', item.reason));
+    return { cells: [finding, name, status, proofs] };
   });
   area.replaceChildren(counts, summary, fillTable(['Forecast', 'Cust artifact', 'Observed evidence', 'Sources'], rows), resultNavigation(data));
 }
