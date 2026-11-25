@@ -6,6 +6,6 @@
   "engines": { "node": ">=18" },
   "scripts": {
     "test": "node --test",
-    "ifs": "node skills/floorplan/scripts/ifs.mjs"
+    "ifs": "node ifs/workbench.mjs"
   }
 }

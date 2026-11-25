@@ -36,8 +36,13 @@ export function renderMap(graph, { extensions, policy = 'local' } = {}) {
   template ??= loadTemplate();
   extensions ??= fs.readdirSync(path.join(assets, 'ui')).filter(n => n.endsWith('.js')).sort().map(n => 'ui/' + n);
   const ui = extensions.map(name => {
-    if (!scripts.has(name)) scripts.set(name, '<script>/* ' + name + ' */\n' + scriptCode(read(name)) + '</script>');
-    return scripts.get(name);
+    const key = String(name);
+    if (!scripts.has(key)) {
+      const label = name instanceof URL ? path.basename(name.pathname) : name;
+      const source = name instanceof URL ? fs.readFileSync(name, 'utf8') : read(name);
+      scripts.set(key, '<script>/* ' + label + ' */\n' + scriptCode(source) + '</script>');
+    }
+    return scripts.get(key);
   }).join('\n');
   const html = template
     .replace(/__FLOORPLAN_TITLE__/g, () => escapeHtml(graph.project.name + ' map'))

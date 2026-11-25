@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sourceDiff } from '../skills/floorplan/scripts/lib/ifs/diff.mjs';
+import { sourceDiff } from '../ifs/lib/diff.mjs';
 
 test('IFS source diff shows exact lines around the first changed lines', () => {
   assert.deepEqual(sourceDiff('a\nb\nc', 'a\nB\nc').rows, [

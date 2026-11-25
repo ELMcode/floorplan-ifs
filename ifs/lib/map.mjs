@@ -1,10 +1,11 @@
-import { renderMap } from '../map-page.mjs';
+import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
 
 const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
   layers: 'config', read: 'data', write: 'data' };
 const front = new Set(['client', 'fragment', 'app', 'offline', 'lobbyelement']);
 const database = new Set(['entity', 'enumeration', 'views', 'storage', 'ddlsource', 'dmlsource', 'cre', 'upg', 'cdb']);
+const extension = new URL('../assets/ifs-map.js', import.meta.url);
 
 function toLink(edges, identify) {
   const links = new Map();
@@ -98,5 +99,5 @@ export function renderIfsMap(index, release, generation, options) {
     nodes, files: [], routes: [], links, flows, tour: [],
     ifs: { home, items }
   };
-  return renderMap(graph, { extensions: ['ui/05-theme.js', 'ifs-map.js'] });
+  return renderMap(graph, { extensions: ['ui/05-theme.js', extension] });
 }

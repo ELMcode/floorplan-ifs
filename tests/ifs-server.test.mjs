@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createWorkbench } from '../skills/floorplan/scripts/lib/ifs/server.mjs';
+import { createWorkbench } from '../ifs/lib/server.mjs';
 
 async function launch(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-http-'));

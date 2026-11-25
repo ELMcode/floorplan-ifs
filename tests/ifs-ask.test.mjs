@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
-import { askArtifact } from '../skills/floorplan/scripts/lib/ifs/ask.mjs';
+import { askArtifact } from '../ifs/lib/ask.mjs';
 
 test('local IFS Ask forwards bounded index evidence and returns evidence links', async t => {
   const file = { name: 'Fixture', kind: 'entity', layer: 'Core', component: 'DEMO', line: 1,

@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, readdir, rm, writeFile, symlink } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { indexRelease } from '../skills/floorplan/scripts/lib/ifs/index.mjs';
-import { compareReleases, impact, searchArtifacts, shortestPath } from '../skills/floorplan/scripts/lib/ifs/queries.mjs';
+import { indexRelease } from '../ifs/lib/index.mjs';
+import { compareReleases, impact, searchArtifacts, shortestPath } from '../ifs/lib/queries.mjs';
 
 async function fixture(t, files) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-'));

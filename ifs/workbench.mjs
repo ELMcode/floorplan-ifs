@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { loadReleases } from './lib/ifs/config.mjs';
-import { createWorkbench } from './lib/ifs/server.mjs';
+import { loadReleases } from './lib/config.mjs';
+import { createWorkbench } from './lib/server.mjs';
 
 const help = 'Floorplan for IFS Cloud\n\n' +
-  '  node skills/floorplan/scripts/ifs.mjs --core DIRECTORY [--cust DIRECTORY] [--label RELEASE]\n' +
-  '  node skills/floorplan/scripts/ifs.mjs --config FILE [--port PORT]\n\n' +
+  '  node ifs/workbench.mjs --core DIRECTORY [--cust DIRECTORY] [--label RELEASE]\n' +
+  '  node ifs/workbench.mjs --config FILE [--port PORT]\n\n' +
   'The config lists one or two releases in chronological order. The service listens on 127.0.0.1 only.\n' +
   'Optional: --cache-dir DIRECTORY reuses parsed artifacts across sessions.\n' +
   'Optional: --local-ai-port PORT [--local-ai-model ALIAS] enables Ask using a local llama-server.\n';

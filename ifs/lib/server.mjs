@@ -107,7 +107,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     if (assets.has(route)) {
       const [name, type] = assets.get(route);
       res.setHeader('Content-Security-Policy', policy);
-      return send(res, 200, type, readFileSync(new URL('../../../assets/ifs/' + name, import.meta.url)));
+      return send(res, 200, type, readFileSync(new URL('../assets/' + name, import.meta.url)));
     }
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
