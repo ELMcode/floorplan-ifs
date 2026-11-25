@@ -1,0 +1,12 @@
+Floorplan for IFS Cloud - Windows x64
+
+1. Extract the complete archive to a local directory you control.
+2. Run "Start Floorplan IFS.cmd" and enter the local source directories.
+3. The browser opens at the loopback address printed by the launcher.
+
+To reuse your paths, put your own ifs-workspace.local.json next to the launcher.
+The JSON format is described in docs/ifs-workbench.md. Keep this file and the
+generated cache private if they reference confidential projects.
+
+The launcher uses the bundled Windows x64 Node.js runtime. The runtime license
+is in runtime/LICENSE. The application license is in LICENSE.

@@ -110,6 +110,26 @@ tbody tr:hover td { background: var(--surface-raised); }
 .trace input { background: var(--canvas); border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
 .trace ol { padding-left: 22px; }
 .trace li { margin: 8px 0; }
+.routine-view .pagination { padding: 12px 0 5px; }
+.routine-steps { list-style: decimal-leading-zero; margin: 0; padding-left: 28px; }
+.routine-steps li { border-left: 2px solid var(--line); padding: 7px 10px; background: var(--surface-raised); border-radius: 0 6px 6px 0; }
+.routine-steps li.unreachable { opacity: .52; }
+.routine-steps strong { font: 600 11px var(--mono); color: var(--accent); text-transform: uppercase; }
+.routine-steps span { overflow-wrap: anywhere; }
+.routine-steps label { margin: 0; }
+.trace-depth-1 { margin-inline-start: 12px !important; }
+.trace-depth-2 { margin-inline-start: 24px !important; }
+.trace-depth-3 { margin-inline-start: 36px !important; }
+.trace-depth-4 { margin-inline-start: 48px !important; }
+.trace-depth-5 { margin-inline-start: 60px !important; }
+.trace-depth-6 { margin-inline-start: 72px !important; }
+.blueprint-form { max-width: 82ch; }
+.blueprint-form label { display: grid; gap: 4px; }
+.blueprint-form textarea { background: var(--canvas); color: var(--text); font: inherit; resize: vertical; width: 100%;
+  border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
+.blueprint-form fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; min-width: 0; }
+.blueprint-form .check { display: inline-flex; align-items: center; gap: 5px; }
+.blueprint-form [role="status"] .button { margin: 0 8px 8px 0; }
 dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   width: min(95vw, 1000px); max-height: 85vh; padding: 0; }
 dialog::backdrop { background: #080b14ad; }

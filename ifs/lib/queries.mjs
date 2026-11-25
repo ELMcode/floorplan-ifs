@@ -1,9 +1,13 @@
+import { keyForMember } from './parse.mjs';
+
 const bounded = (value, fallback, min, max) => {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
 };
 const keyOf = f => [f.layer, f.component, f.kind, f.name.toUpperCase()].join(':');
 const codeKey = s => s.toUpperCase();
+export const inLayer = (index, file, layer) => !layer || layer === 'all' ||
+  (layer === 'touched' ? index.touched[file.id] : file.layer === layer);
 const publicFile = ({ id, path, kind, layer, component, name, line, lines, bytes }) =>
   ({ id, path, kind, layer, component, name, line, lines, bytes });
 
@@ -20,7 +24,7 @@ export function searchArtifacts(index, filters = {}) {
     .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id) : index.ordered;
   const buckets = [[], [], [], [], []];
   for (const file of ordered) {
-    if ((layer && layer !== file.layer) || (kind && kind !== file.kind)) continue;
+    if (!inLayer(index, file, layer) || (kind && kind !== file.kind)) continue;
     if (!q) { buckets[0].push(file); continue; }
     const name = file.name.toLowerCase();
     const basename = file.path.slice(file.path.lastIndexOf('/') + 1).toLowerCase();
@@ -43,22 +47,26 @@ export function describeArtifact(index, id, filters = {}) {
   const link = e => ({ ...e, file: publicFile(index.files[e.source === id ? e.target : e.source]) });
   return { file: publicFile(file), declaredLayer: file.declaredLayer,
     members: page(file.members, { offset: filters.memberOffset, limit: filters.limit }),
+    databaseRelations: file.databaseRelations ?? [],
     outgoing: page(index.out[id].map(link), { offset: filters.outOffset, limit: filters.limit }),
     incoming: page(index.incoming[id].map(link), { offset: filters.inOffset, limit: filters.limit }),
     issues: page(index.issues[id], { offset: filters.issueOffset, limit: filters.limit }) };
 }
 
-export function listIssues(index, filters = {}) {
+export function listIssues(index, filters = {}, review) {
   const items = [];
   const layer = filters.layer || 'Cust';
   const q = filters.q?.trim().toLowerCase();
   for (const file of index.files) {
-    if (layer !== 'all' && layer !== file.layer) continue;
+    if (!inLayer(index, file, layer)) continue;
     if (filters.component && filters.component.toUpperCase() !== file.component) continue;
     for (const issue of index.issues[file.id]) {
       if (filters.code && issue.code !== filters.code) continue;
       if (q && !(file.name + ' ' + issue.name + ' ' + file.component).toLowerCase().includes(q)) continue;
-      items.push({ id: file.id, file: file.name, component: file.component, layer: file.layer, ...issue });
+      const note = review?.(file, issue);
+      if (note !== undefined && filters.dismissed !== '1') continue;
+      items.push({ id: file.id, file: file.name, component: file.component, layer: file.layer, ...issue,
+        ...(note !== undefined ? { dismissed: true, reviewNote: note } : {}) });
     }
   }
   return page(items, filters);
@@ -147,38 +155,65 @@ function baseMembers(base, member) {
   return implementations.length ? implementations : matches;
 }
 
-function overrideRisks(file, oldBase, newBase, oldCust, currentBase, output) {
-  const add = (member, code, reason) => output.push({
+function overrideRisks(file, oldBase, newBase, oldCust, before, after, output) {
+  const add = (member, code, reason, evidence = {}) => output.push({
     code, reason, member: member.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
-    component: file.component, line: member.line, before: oldBase?.id ?? null, after: currentBase?.id ?? null,
-    beforeLine: baseMembers(oldBase, member)[0]?.line, afterLine: baseMembers(currentBase, member)[0]?.line,
+    component: file.component, line: member.line, before: oldBase?.id ?? null, after: newBase?.id ?? null,
+    beforeLine: baseMembers(oldBase, member)[0]?.line, afterLine: baseMembers(newBase, member)[0]?.line, ...evidence,
   });
+  const scoped = (index, cust, member) => {
+    if (!cust || !member) return null;
+    const link = index.out[cust.id].find(e => e.kind === 'overrides' && e.sourceMember === keyForMember(member));
+    if (!link) return null;
+    const artifact = index.files[link.target];
+    const target = artifact.members.find(m => keyForMember(m) === link.targetMember);
+    return target ? { artifact, target } : null;
+  };
   for (const member of file.members) {
     if (!member.annotation) continue;
     const previousCust = oldCust?.members.find(m => m.annotation && m.kind === member.kind && codeKey(m.name) === codeKey(member.name) && m.signature === member.signature);
-    const old = baseMembers(oldBase, member);
-    const handWritten = baseMembers(newBase, member);
+    const priorMember = previousCust ?? oldCust?.members.find(m => m.annotation && m.kind === member.kind && codeKey(m.name) === codeKey(member.name));
+    const inheritedBefore = scoped(before, oldCust, priorMember);
+    const inheritedAfter = scoped(after, file, member);
+    const old = inheritedBefore ? [inheritedBefore.target] : baseMembers(oldBase, member);
+    const handWritten = inheritedAfter ? [inheritedAfter.target] : baseMembers(newBase, member);
     const exactOld = old.find(m => m.signature === (previousCust?.signature ?? member.signature));
     const previousSignature = exactOld ?? only(old);
     const exactNew = handWritten.find(m => m.signature === member.signature);
+    const evidence = { before: (inheritedBefore?.artifact ?? oldBase)?.id ?? null,
+      after: (inheritedAfter?.artifact ?? newBase)?.id ?? null, beforeLine: previousSignature?.line,
+      afterLine: exactNew?.line ?? handWritten[0]?.line };
     if (previousSignature && !handWritten.length) {
-      add(member, 'OVERRIDE_BASE_MISSING', 'The previous source declared this base member. Check whether it moved or is generated in the target release.');
+      add(member, 'OVERRIDE_BASE_MISSING', 'The previous source declared this base member. Check whether it moved or is generated in the target release.', evidence);
     } else if (previousSignature && !exactNew && handWritten.length &&
       !handWritten.some(m => m.signature === previousSignature.signature) &&
       (member.kind === 'function' || member.kind === 'procedure')) {
-      add(member, 'OVERRIDE_SIGNATURE_CHANGED', 'The target Core declares this routine with a different captured signature.');
+      add(member, 'OVERRIDE_SIGNATURE_CHANGED', 'The target Core declares this routine with a different captured signature.', evidence);
     } else if (member.annotation === 'overtake' && exactOld?.fingerprint && exactNew?.fingerprint &&
       exactOld.fingerprint !== exactNew.fingerprint) {
-      add(member, 'OVERTAKEN_BODY_CHANGED', 'The target Core changed the body of a routine replaced by Cust.');
+      add(member, 'OVERTAKEN_BODY_CHANGED', 'The target Core changed the implementation replaced by Cust.', evidence);
+    } else if (previousSignature && handWritten.length === 1 &&
+      ((previousSignature.fingerprint && handWritten[0].fingerprint && previousSignature.fingerprint !== handWritten[0].fingerprint) ||
+        previousSignature.signature !== handWritten[0].signature)) {
+      add(member, 'CORE_DECLARATION_CHANGED', 'The Core declaration inherited by this customization changed. Review the affected body or contract.', evidence);
     }
   }
   if (file.kind === 'entity' && newBase && oldBase) {
-    const old = new Set(oldBase.members.filter(m => m.kind === 'attribute').map(m => codeKey(m.name)));
-    const added = new Set(newBase.members.filter(m => m.kind === 'attribute' && !old.has(codeKey(m.name))).map(m => codeKey(m.name)));
+    const fields = source => new Map(source.members.filter(m => m.kind === 'attribute').map(m => [codeKey(m.name), m]));
+    const old = fields(oldBase), latest = fields(newBase);
+    const added = new Set([...latest.keys()].filter(name => !old.has(name)));
+    const edited = [...latest].filter(([name, member]) => old.has(name) && old.get(name).signature !== member.signature);
+    const removed = [...old.keys()].filter(name => !latest.has(name));
     for (const member of file.members) {
       if (member.kind === 'attribute' && added.has(codeKey(member.name))) {
         add(member, 'ATTRIBUTE_COLLISION', 'Core now declares an attribute already present in Cust.');
       }
+    }
+    if (added.size || edited.length || removed.length) {
+      const first = [...added, ...edited.map(([name]) => name), ...removed][0];
+      add({ name: file.name, line: file.line }, 'ENTITY_MODEL_CHANGED',
+        added.size + ' Core attributes added, ' + removed.length + ' removed and ' + edited.length + ' type declarations changed.',
+        { beforeLine: old.get(first)?.line, afterLine: latest.get(first)?.line });
     }
   }
 }
@@ -197,7 +232,7 @@ export function compareReleases(before, after) {
       if (file.layer !== 'Cust' || !newFile) continue;
       const previousBase = only(left.get(key.replace(/^Cust:/, 'Core:')));
       const nextBase = only(right.get(key.replace(/^Cust:/, 'Core:')));
-      overrideRisks(file, previousBase, nextBase, oldFile, nextBase, risks);
+      overrideRisks(file, previousBase, nextBase, oldFile, before, after, risks);
       if (oldFile) {
         const prior = new Set(before.issues[oldFile.id].filter(i => i.code === 'UNRESOLVED' || i.code === 'AMBIGUOUS')
           .map(i => i.kind + ':' + codeKey(i.name)));
@@ -211,6 +246,17 @@ export function compareReleases(before, after) {
               beforeLine: before.out[oldFile.id].find(e => e.kind === issue.kind && codeKey(e.name) === codeKey(issue.name))?.line,
               afterLine: issue.line });
           }
+        }
+        const carried = new Set(before.issues[oldFile.id].map(i => i.code + ':' + codeKey(i.name)));
+        const newChecks = new Set();
+        for (const issue of after.issues[newFile.id]) {
+          if (['UNRESOLVED', 'AMBIGUOUS'].includes(issue.code)) continue;
+          const id = issue.code + ':' + codeKey(issue.name);
+          if (carried.has(id) || newChecks.has(id)) continue;
+          newChecks.add(id);
+          risks.push({ code: 'NEW_DIAGNOSTIC', check: issue.code, reason: issue.reason ?? issue.message ?? issue.code,
+            member: issue.name, id: file.id, file: file.name, kind: file.kind, layer: file.layer,
+            component: file.component, line: issue.line, before: oldFile.id, after: newFile.id, afterLine: issue.line });
         }
       }
     }

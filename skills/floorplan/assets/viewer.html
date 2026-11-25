@@ -1870,8 +1870,8 @@ function renderFlowMenu() {
   const nf = fm.querySelector('[data-new]'); if (nf) nf.onclick = showFlowForm;
 }
 function showFlowForm() {
-  fm.innerHTML = `<form class="ff"><label>Describe what to trace, and ${AGENT.name} builds a step-by-step flow through the map.</label>
-    <textarea placeholder="e.g. How does an order end up charged through Stripe?" spellcheck="false"></textarea>
+  fm.innerHTML = `<form class="ff"><label>Describe what to trace, and ${h(askState.providerLabel || AGENT.name)} builds a step-by-step flow through the map.</label>
+    <textarea placeholder="${askState.provider ? 'e.g. From a client to its service routine' : 'e.g. How does an order end up charged through Stripe?'}" spellcheck="false"></textarea>
     ${askState.engine ? '' : `<div class="note">Needs ${AGENT.cli} (run node floorplan/serve.mjs)${AGENT.id === 'claude' ? ' or the Claude app' : ''}.</div>`}
     <div class="ffa"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" ${askState.engine ? '' : 'disabled'}>Build flow</button></div></form>`;
   const form = fm.querySelector('form'), ta = form.querySelector('textarea');
@@ -1883,7 +1883,7 @@ function showFlowForm() {
 
 // Custom flows persist next to the map when served (custom-flows.json, folded in by build.mjs),
 // otherwise in this browser. Steps are saved with stable refs so they survive rebuilds.
-const FLOWS_KEY = `flows:${G.project.name}`;
+const FLOWS_KEY = `flows:${G.project.name}${G.meta.flowScope ? ':' + G.meta.flowScope : ''}`;
 const stableRef = (id) => id.startsWith('r:') ? `route:${routes[+id.slice(2)].m} ${routes[+id.slice(2)].p}` : id.startsWith('s:') ? `sym:${symOf(id).f.p}#${symOf(id).s[0]}` : id;
 function liveRef(ref) {
   if (ref.startsWith('route:')) { const i = routes.findIndex((r) => `${r.m} ${r.p}` === ref.slice(6)); return i < 0 ? null : 'r:' + i; }
@@ -1945,9 +1945,10 @@ async function requestFlow(prompt) {
   const progress = (t) => { lines.push(t); showProgress(label, lines.slice(-6)); };
   showProgress(label, lines);
   try {
-    const raw = askState.engine === 'cli' ? await askViaCli(prompt, progress, 'flow') : await askViaApp(prompt, progress, 'flow');
+    const raw = askState.provider ? await askState.provider({ question: prompt, context: [], mode: 'flow', progress, signal: askState.ctl.signal }) :
+      askState.engine === 'cli' ? await askViaCli(prompt, progress, 'flow') : await askViaApp(prompt, progress, 'flow');
     const steps = (raw.steps || []).map((s) => ({ ref: String(s.id || ''), note: String(s.note || '') })).filter((s) => Q.exists(s.ref));
-    if (steps.length < 2) throw { code: 'flow_empty', message: `${AGENT.name} couldn't find enough connected steps for that. Try naming where it starts or ends.` };
+    if (steps.length < 2) throw { code: 'flow_empty', message: `${askState.providerLabel || AGENT.name} couldn't find enough connected steps for that. Try naming where it starts or ends.` };
     const fl = { id: 'custom-' + Date.now().toString(36), title: String(raw.title || prompt).slice(0, 80), description: String(raw.description || ''), steps, custom: true };
     G.flows.push(fl);
     await saveCustomFlow(fl);
@@ -2286,7 +2287,8 @@ async function submitAsk() {
   const progress = (t) => { lines.push(t); showProgress(shown, lines.slice(-6)); };
   showProgress(shown, lines);
   try {
-    const raw = askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
+    const raw = askState.provider ? await askState.provider({ question: shown, context: ctxIds, progress, signal: askState.ctl.signal }) :
+      askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
     showAnswer(raw, shown);
   } catch (e) {
     if (e?.name === 'AbortError') showFailure(shown, 'cancelled');
@@ -2472,6 +2474,12 @@ window.Floorplan = Object.freeze({
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // asking
   addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine,
+  setAskProvider(label, provider) {
+    if (EXPORTED || typeof provider !== 'function') return;
+    askState.provider = provider;
+    askState.providerLabel = label;
+    setEngine('local', label);
+  },
   // a blueprint's Change mode: whether it's available here, and putting a request in the Ask bar to finish and send
   canChange: () => canChange(),
   draftChange(text) {

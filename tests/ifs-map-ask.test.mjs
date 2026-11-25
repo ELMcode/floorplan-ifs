@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+test('IFS map registers a local provider and uses the public Floorplan graph query API', async () => {
+  const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+  const scope = vm.createContext({});
+  vm.runInContext(read('../skills/floorplan/assets/graph-query.js'), scope);
+  const graph = { nodes: [{ id:'demo',label:'DEMO',kind:'feature',summary:'Core and Cust', stats:{files:2,loc:30} },
+    { id:'service',label:'Service',kind:'api',summary:'Routine',stats:{files:1,loc:8} }],
+    files: [], routes: [], links: [{ a:'n:demo', b:'n:service', k:'call', w:1 }], ifs: { filesByNode: {}, home: '/', items: {}, localAi: false } };
+  const query = scope.createGraphQuery(graph);
+  let provider;
+  scope.window = { Floorplan: { graph, query, state: {}, addHeaderButton() {}, addPanelSection() {},
+    refreshPanel() {}, setAskProvider(label, implementation) { assert.equal(label,'IFS index'); provider = implementation; } } };
+  vm.runInContext(read('../ifs/assets/ifs-map.js'), scope);
+  const result = await provider({ question:'DEMO',context:[] });
+  assert.match(result.answer, /DEMO.*Core and Cust/);
+  assert.equal(result.items[0].id, 'n:demo');
+  const flow = await provider({ question:'from DEMO to Service', mode:'flow', context:[] });
+  assert.equal(flow.steps.length, 2);
+  assert.equal(flow.steps[1].id, 'n:service');
+});
