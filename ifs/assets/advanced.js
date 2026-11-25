@@ -336,6 +336,11 @@ async function renderReplay(current) {
   if (current !== state.resultRequest) return;
   const views = [['forecasts', 'Forecast alerts'], ['edits', 'Observed Cust changes']];
   if (data.continuity) views.push(['delivery-continuity', 'Delivery Continuity readiness']);
+  else if (state.replayView === 'delivery-continuity') {
+    state.replayView = 'forecasts';
+    state.offset = 0;
+    return renderResults();
+  }
   const viewControl = choose('Report', views, state.replayView ?? 'forecasts');
   viewControl.input.addEventListener('change', () => { state.replayView = viewControl.input.value; state.replayFilter = ''; state.offset = 0; renderResults(); });
   const edits = state.replayView === 'edits';

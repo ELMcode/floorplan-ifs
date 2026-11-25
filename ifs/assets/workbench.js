@@ -6,6 +6,7 @@ const fmt = value => number.format(value);
 const initial = new URLSearchParams(location.search);
 const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: null, info: null,
   traceFrom: null, traceTo: null, offsets: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
+  replayView: ['edits', 'delivery-continuity'].includes(initial.get('report')) ? initial.get('report') : 'forecasts',
   objectExecution: initial.get('execution') === 'source' ? 'source' : 'effective' };
 const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved reference', INCLUDE_CYCLE: 'Fragment include cycle',
   LAYER_MISMATCH: 'Layer mismatch', OVERRIDE_BASE_MISSING: 'Previous base member missing',
