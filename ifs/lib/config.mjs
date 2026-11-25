@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { studioTarget } from './studio-engine.mjs';
 
 export async function loadReleases(filename) {
   const config = path.resolve(filename);
@@ -13,13 +14,12 @@ export async function loadReleases(filename) {
     if (entry?.studio !== undefined) {
       const jar = root(entry.studio?.jar);
       const java = root(entry.studio?.java);
-      const target = typeof entry.studio?.target === 'string' ? entry.studio.target.toUpperCase() : '';
-      const release = /^(\d{2})[.R]([12])(?:\.\d+)?$/i.exec(result.label ?? '');
-      if (!jar || !java || !/^\d{2}R[12]-(?:GA|EA)$/.test(target) ||
-          (release && target !== release[1] + 'R' + release[2] + '-GA')) {
-        throw new Error('Local IFS validation needs Java, a build tools JAR and an engine target matching the release.');
+      const target = studioTarget({ ...result, studio: { expectedTarget: entry.studio?.target } });
+      if (!entry.studio || typeof entry.studio !== 'object' || Array.isArray(entry.studio) || !target ||
+          (!jar && entry.studio.jar !== undefined) || (!java && entry.studio.java !== undefined)) {
+        throw new Error('Local IFS validation needs an engine target matching the release and valid paths for any overrides.');
       }
-      result.studio = { java, jar, expectedTarget: target };
+      result.studio = { ...(java && { java }), ...(jar && { jar }), expectedTarget: target };
     }
     return result;
   });

@@ -23,6 +23,8 @@ function loadTemplate() {
     `@font-face{font-family:"${family}";font-style:normal;font-display:swap;font-weight:100 900;unicode-range:${range};src:url(data:font/woff2;base64,${fs.readFileSync(path.join(vendor, 'fonts', `${file}-${subset}-wght-normal.woff2`)).toString('base64')}) format("woff2")}`)).join('\n');
   const graphQuery = read('graph-query.js');
   return viewer
+    .replace('/*__THEME__*/', () => scriptCode(read('theme.js')))
+    .replace('/*__DESIGN__*/', () => read('design.css'))
     .replace('/*__GRAPH_QUERY__*/', () => scriptCode(graphQuery))
     .replace('<!--__ELK_SCRIPT__-->', () => elkTag)
     .replace('/*__FONTS__*/', () => fontCss)

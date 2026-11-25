@@ -158,10 +158,9 @@ function wire(files) {
     collect(componentMap, f.component, f.id);
     if (['entity', 'utility', 'projection'].includes(f.kind)) collect(generatedModels, folded(f.name), f.id);
     if (f.kind === 'plsql' || f.kind === 'plsvc' || f.kind === 'api' || f.kind === 'apy') {
-      for (const name of new Set([...f.packages, dbName(f.name) + (f.kind === 'plsvc' ? '_SVC' : '_API')])) {
-        collect(packages, codeKey(name), f.id);
-        collect(packages, folded(name) + ':folded', f.id);
-      }
+      const names = new Set([...f.packages.map(codeKey), dbName(f.name) + (f.kind === 'plsvc' ? '_SVC' : '_API')]);
+      for (const name of names) collect(packages, name, f.id);
+      for (const alias of new Set([...names].map(folded))) collect(packages, alias + ':folded', f.id);
     }
     for (const name of new Set([...f.relations, ...f.members.filter(m => m.kind === 'relation').map(m => m.name),
       ...(f.oracle?.relations ?? []).map(relation => relation.name)])) collect(relations, codeKey(name), f.id);
@@ -380,17 +379,20 @@ function wire(files) {
         if (ref.kind === 'action') connectOperation(file, ref, local, visibleScope);
         else if (ref.kind === 'entity') {
           const entities = resolve(file, byName('entity', ref.name), ref.qualifier);
-          const candidates = resolve(file, local, ref.qualifier);
-          if (entities.length) connect(file, ref, entities);
-          else if (candidates.includes(file.id)) {
-            const membersFor = id => objects(id, ref.name, datasourceKinds).filter(member => keyForMember(member) !== ref.sourceMember);
-            if (membersFor(file.id).length) connect(file, ref, [file.id], false, { membersFor });
-          } else if (candidates.length) connect(file, ref, candidates);
+          const [, originKind, originName] = (ref.sourceMember ?? '').split(':', 3);
+          const datasource = projectionCode && (['entityset', 'singleton', 'reference', 'array', 'aggregate'].includes(originKind) ||
+            (originKind === 'entity' && originName !== symbol));
+          const membersFor = id => objects(id, ref.name, datasourceKinds).filter(member =>
+            id !== file.id || keyForMember(member) !== ref.sourceMember);
+          const candidates = resolve(file, local.filter(id => id !== file.id || membersFor(id).length), ref.qualifier);
+          if (candidates.length && (datasource || !entities.length)) {
+            connect(file, ref, candidates.includes(file.id) ? [file.id] : candidates, false, { membersFor });
+          } else if (entities.length) connect(file, ref, entities);
           else if (file.kind === 'fragment' && /:(?:reference|array|aggregate):/.test(ref.sourceMember ?? '')) {
             includedBy ??= consumerScope(file);
             const inherited = [...includedBy].filter(id => (symbols(id).get(symbol) ?? 0) & flags.entity);
             connect(file, { ...ref, inferred: true }, resolve(file, inherited, ref.qualifier));
-          } else connect(file, ref, []);
+          } else if (!local.includes(file.id)) connect(file, ref, []);
         } else {
           let candidates = resolve(file, local, ref.qualifier);
           let binding = ref;
@@ -496,7 +498,10 @@ function wire(files) {
       if (!relation.generated || !relation.table) continue;
       const view = objects(file.id, relation.name, ['relation'])[0];
       const { matches } = relationCandidates(file, relation.table);
-      if (view && matches.length === 1) connect(file, { kind: 'read', name: relation.table, line: relation.line,
+      if (!view || matches.length !== 1) continue;
+      const table = matches[0] === file.id && objects(file.id, relation.table, ['relation'])
+        .find(member => member.relationKind === 'table');
+      connect(file, { kind: 'read', name: relation.table, line: table ? table.line : relation.line,
         sourceMember: keyForMember(view), inferred: true }, matches, false, { attach: objectLinks });
     }
   }

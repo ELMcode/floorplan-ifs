@@ -5,41 +5,80 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>Floorplan for IFS Cloud</title>
+  <link rel="icon" type="image/png" href="/floorplan/favicon.png">
+  <script src="/floorplan/theme.js"></script>
+  <link rel="stylesheet" href="/floorplan/design.css">
   <link rel="stylesheet" href="/workbench.css">
   <script defer src="/advanced.js"></script>
   <script defer src="/workbench.js"></script>
 </head>
 <body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="6" height="5" rx="1.2"/><rect x="14.5" y="14.5" width="6" height="5" rx="1.2"/><path d="M6.5 9.5v4a3.5 3.5 0 0 0 3.5 3.5h4.5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-files" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 8h7m-7 4h7m-7 4h4"/></symbol>
+    <symbol id="i-objects" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M8 20h8m-4-3.5V20"/></symbol>
+    <symbol id="i-find" viewBox="0 0 24 24"><path d="M10.7 4.8a1.5 1.5 0 0 1 2.6 0l7.3 12.7a1.5 1.5 0 0 1-1.3 2.2H4.7a1.5 1.5 0 0 1-1.3-2.2zM12 9v4m0 3h.01"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><path d="M3.5 8H20m-4-4 4 4-4 4m4.5 4H4m4 4-4-4 4-4"/></symbol>
+    <symbol id="i-path" viewBox="0 0 24 24"><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="5.5" r="2"/><path d="M5.5 16.5V10A4.5 4.5 0 0 1 10 5.5h6.5"/><path d="m11 13 3 3m0-3-3 3"/></symbol>
+    <symbol id="i-trace" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6m-2.5-11v5h5M12 8v4l3 2"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16m-10 0v10"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.5-5.8L20 9m0-5v5h-5m5 3a8 8 0 0 1-13.5 5.8L4 15m0 5v-5h5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/><circle cx="12" cy="12" r="9"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+    <symbol id="i-dark" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  </svg>
+  <a class="skip-link" href="#workspace">Skip to analysis</a>
   <header class="masthead">
-    <div class="brand"><span class="mark" aria-hidden="true">FP</span><strong>Floorplan <span>for IFS Cloud</span></strong></div>
+    <a class="brand" href="/"><img class="mark" src="/floorplan/logo.png" alt="" width="23" height="22"><span>Floorplan</span><span class="brand-separator" aria-hidden="true">/</span><span class="brand-context">IFS Cloud</span></a>
     <div class="mast-actions">
-      <span class="local">Local workspace</span>
-      <label class="sr-only" for="release">Active release</label><select id="release" disabled></select>
-      <button id="refresh" type="button" disabled>Reindex</button>
-      <button id="freshness" type="button" disabled>Check sources</button>
+      <label class="release-control"><span>Release</span><select id="release" aria-label="Active release" disabled></select></label>
+      <button id="engines" class="btn soft engine-control" type="button" aria-haspopup="dialog"><span class="status-dot" aria-hidden="true"></span><span>IFS engines</span></button>
+      <button id="workbench-theme" class="btn icon" type="button" aria-label="Theme"><svg class="i" aria-hidden="true"><use href="#i-auto"></use></svg></button>
+      <span id="theme-status" class="sr-only" role="status"></span>
     </div>
   </header>
-  <main>
+  <main class="shell">
     <section class="hero" aria-labelledby="title">
       <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
-      <a id="components-map" class="button primary" hidden>Open component map <span aria-hidden="true">↗</span></a>
+      <div class="hero-actions">
+        <button id="freshness" class="btn soft" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Check sources</button>
+        <button id="refresh" class="btn soft" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Reindex</button>
+        <a id="components-map" class="btn primary" hidden><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open component map<svg class="i" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+      </div>
     </section>
     <dl id="metrics" class="metrics" hidden></dl>
     <div id="warnings" class="notice" hidden></div>
-    <section id="workspace" class="workspace" hidden aria-label="IFS analysis">
+    <section id="workspace" class="workspace" hidden aria-label="IFS analysis" tabindex="-1">
+      <label class="mobile-view"><span>View</span><select id="mobile-view" aria-label="Analysis view"></select></label>
       <nav id="views" aria-label="Analysis views">
-        <button type="button" data-view="explore" aria-pressed="true">Explore</button>
-        <button type="button" data-view="objects" aria-pressed="false">Objects</button>
-        <button type="button" data-view="screens" aria-pressed="false">Screens &amp; API</button>
-        <button type="button" data-view="issues" aria-pressed="false">Findings</button>
-        <button type="button" data-view="changes" aria-pressed="false" hidden>Compare</button>
-        <button type="button" data-view="trace" aria-pressed="false">Dependency paths</button>
-        <button type="button" data-view="routine" aria-pressed="false">PL/SQL trace</button>
-        <button type="button" data-view="replay" aria-pressed="false" hidden>Upgrade replay</button>
-        <button type="button" data-view="blueprint" aria-pressed="false">Blueprint</button>
+        <div class="nav-group" role="group" aria-label="Sources">
+          <div class="nav-label" aria-hidden="true">Sources</div>
+          <button class="btn" type="button" data-view="explore" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-files"></use></svg>Explore</button>
+          <button class="btn" type="button" data-view="objects" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-objects"></use></svg>Objects</button>
+          <button class="btn" type="button" data-view="screens" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-screen"></use></svg>Screens &amp; API</button>
+        </div>
+        <div class="nav-group" role="group" aria-label="Analysis">
+          <div class="nav-label" aria-hidden="true">Analysis</div>
+          <button class="btn" type="button" data-view="issues" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-find"></use></svg>Findings</button>
+          <button class="btn" type="button" data-view="trace" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-path"></use></svg>Dependency paths</button>
+          <button class="btn" type="button" data-view="routine" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-trace"></use></svg>PL/SQL trace</button>
+        </div>
+        <div class="nav-group" role="group" aria-label="Change">
+          <div class="nav-label" aria-hidden="true">Change</div>
+          <button class="btn" type="button" data-view="changes" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-compare"></use></svg>Compare</button>
+          <button class="btn" type="button" data-view="replay" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-replay"></use></svg>Upgrade replay</button>
+          <button class="btn" type="button" data-view="blueprint" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-plan"></use></svg>Blueprint</button>
+        </div>
       </nav>
-      <div id="filters" class="filters">
-        <label class="search-label" for="search"><span class="sr-only">Search artifacts and findings</span><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search artifacts" autocomplete="off"></label>
+      <div class="analysis-panel">
+        <div class="analysis-heading"><h2 id="view-title">Artifacts</h2><output id="view-count" for="search" hidden></output></div>
+        <div id="filters" class="filters">
+        <label class="search-label" for="search"><span class="sr-only">Search artifacts and findings</span><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg><input id="search" type="search" placeholder="Search artifacts" autocomplete="off" aria-keyshortcuts="/"><kbd class="kbd" aria-hidden="true">/</kbd></label>
         <label id="component-control"><span class="sr-only">Component</span><select id="component"><option value="">All components</option></select></label>
         <label id="layer-control"><span class="sr-only">Layer</span><select id="layer"><option value="">All layers</option><option>Core</option><option>Cust</option><option value="touched">Touched by Cust</option></select></label>
         <label id="kind-control"><span class="sr-only">Artifact type</span><select id="kind"><option value="">All types</option></select></label>
@@ -47,16 +86,21 @@
         <label id="dismissed-control" class="check" hidden><input type="checkbox" id="dismissed"> Include dismissed</label>
         <label id="compare-control" hidden><span class="sr-only">Comparison view</span><select id="compare"><option value="risks">Upgrade risks</option><option value="changes">File changes</option><option value="recent">Recent Cust work</option></select></label>
         <label id="status-control" hidden><span class="sr-only">Finding or change type</span><select id="status-filter"></select></label>
-      </div>
-      <div class="result-layout">
-        <section id="results" aria-label="Results"></section>
-        <aside id="detail" aria-label="Artifact inspection" hidden></aside>
+        </div>
+        <div class="result-layout">
+          <section id="results" aria-label="Results"></section>
+          <aside id="detail" aria-label="Artifact inspection" hidden></aside>
+        </div>
       </div>
     </section>
   </main>
   <dialog id="source" aria-labelledby="source-title">
-    <header><div><h2 id="source-title">Source evidence</h2><p id="source-path"></p></div><a id="editor" class="button" hidden>Open in VS Code</a><button id="close-source" aria-label="Close source">Close</button></header>
+    <header><div><h2 id="source-title">Source evidence</h2><p id="source-path"></p></div><a id="editor" class="btn soft" hidden>Open in VS Code</a><button id="close-source" class="btn soft" aria-label="Close source">Close</button></header>
     <div id="source-lines" class="source-lines"></div>
+  </dialog>
+  <dialog id="engine-dialog" class="engine-dialog" aria-labelledby="engine-title">
+    <header><h2 id="engine-title">IFS engines</h2><button id="close-engines" class="btn soft" type="button">Close</button></header>
+    <div id="engine-details" class="engine-details"></div>
   </dialog>
 </body>
 </html>

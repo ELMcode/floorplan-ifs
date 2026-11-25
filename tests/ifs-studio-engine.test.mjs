@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { loadReleases } from '../ifs/lib/config.mjs';
+import { discoverStudioEngine, studioTarget } from '../ifs/lib/studio-engine.mjs';
+
+async function installation(t, version = '17.0.8') {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-studio-installation-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const appData = path.join(home, 'AppData');
+  const programFiles = path.join(home, 'Programs');
+  const options = { home, env: { APPDATA: appData, ProgramFiles: programFiles }, platform: 'win32' };
+  const storage = path.join(appData, 'Code', 'User', 'globalStorage', 'ifs.ifsclouddevelopmentkit');
+  const resources = path.join(home, '.vscode', 'extensions', 'ifs.ifsclouddevelopmentkit-0.0.11', 'resources');
+  const jdk = path.join(programFiles, 'IFS', 'DeveloperStudio18', 'extra', 'jdk-' + version, 'bin');
+  const java = path.join(jdk, 'java.exe');
+  const jar = path.join(storage, '25R2-GA', 'ifs-dev-buildtasks.jar');
+  const verifier = path.join(resources, 'jar-signature-verifier.jar');
+  const fingerprint = 'b'.repeat(64);
+  const files = [[java, 'fake Java'], [path.join(jdk, '..', 'release'), `JAVA_VERSION="${version}"\n`],
+    [jar, 'fake vendor engine'], [verifier, 'fake verifier'],
+    [path.join(resources, 'trusted-fingerprint.json'), JSON.stringify({ algorithm: 'SHA-256', fingerprints: [fingerprint] })],
+    [path.join(storage, 'versions-cache.json'), JSON.stringify({ manifestVersion: 1, versions: [
+      { version: '25R2-GA', url: 'https://example.invalid/secret' }, { version: '26R1-EA' },
+    ] })],
+  ];
+  for (const [file, text] of files) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, text);
+  }
+  return { java, jar, verifier, options, storage, fingerprint };
+}
+
+test('infers only unambiguous IFS release targets and honors explicit support updates', () => {
+  assert.equal(studioTarget({ label: '25.2.6' }), '25R2-GA');
+  assert.equal(studioTarget({ label: '23R2' }), '23R2-GA');
+  assert.equal(studioTarget({ label: '25R2-SU7' }), '25R2-SU7');
+  assert.equal(studioTarget({ label: 'Target', core: path.join('core', '23_2_7', 'checkout') }), '23R2-GA');
+  assert.equal(studioTarget({ label: 'Revision 23.2.7' }), undefined);
+  assert.equal(studioTarget({ label: 'Named release', studio: { expectedTarget: '26R1-EA' } }), '26R1-EA');
+});
+
+test('finds the exact managed engine, installed Java and IFS verifier without exposing paths in status', async (t) => {
+  const runtime = await installation(t);
+  const found = await discoverStudioEngine({ label: '25.2.6' }, runtime.options);
+  assert.deepEqual(found.status, { status: 'ready', target: '25R2-GA', source: 'development-kit', catalog: 'listed' });
+  assert.equal(found.engine.java, await fs.realpath(runtime.java));
+  assert.equal(found.engine.jar, await fs.realpath(runtime.jar));
+  assert.deepEqual(found.engine.verifier, { jar: await fs.realpath(runtime.verifier), algorithm: 'SHA-256', fingerprints: [runtime.fingerprint.toUpperCase()] });
+  assert.doesNotMatch(JSON.stringify(found.status), /secret|AppData|Programs/);
+});
+
+test('uses Java 11 for engine discovery and excludes earlier runtimes', async (t) => {
+  const supported = await installation(t, '11.0.32');
+  const unsupported = await installation(t, '1.8.0_511');
+  const release = { label: '25.2.6' };
+  const modern = await discoverStudioEngine(release, supported.options);
+  assert.equal(modern.engine?.java, await fs.realpath(supported.java));
+  assert.equal((await discoverStudioEngine(release, unsupported.options)).status.status, 'missing-java');
+});
+
+test('a numeric IFS release defaults to GA and only accepts its own explicit service update', async (t) => {
+  const { options } = await installation(t);
+  const file = path.join(options.home, 'releases.json');
+  const write = target => fs.writeFile(file, JSON.stringify({ releases: [{ label: '25.2.7', core: 'checkout',
+    studio: target && { target },
+  }] }));
+  await write(undefined);
+  assert.equal(studioTarget((await loadReleases(file))[0]), '25R2-GA');
+  await write('25R2-SU7');
+  assert.equal((await loadReleases(file))[0].studio.expectedTarget, '25R2-SU7');
+  for (const target of ['25R2-SU6', '23R2-SU7', '25R2-EA']) {
+    await write(target);
+    await assert.rejects(loadReleases(file), /target matching the release/);
+  }
+});
+
+test('distinguishes an unlisted target, an installable target and a missing verifier without substitution', async (t) => {
+  const runtime = await installation(t);
+  const older = await discoverStudioEngine({ label: '23.2.7' }, runtime.options);
+  const available = await discoverStudioEngine({ label: '26R1-EA' }, runtime.options);
+  assert.deepEqual(older, { status: { status: 'missing-engine', target: '23R2-GA', source: 'development-kit', catalog: 'not-listed' } });
+  assert.deepEqual(available, { status: { status: 'missing-engine', target: '26R1-EA', source: 'development-kit', catalog: 'listed' } });
+  await fs.rm(runtime.verifier);
+  const unverified = await discoverStudioEngine({ label: '25.2.6' }, runtime.options);
+  assert.equal(unverified.status.status, 'missing-verifier');
+  assert.equal(unverified.engine, undefined);
+});
+
+test('discovers a target added to the exact cache path during a later local refresh', async (t) => {
+  const runtime = await installation(t);
+  const release = { label: '26R1-EA' };
+  assert.equal((await discoverStudioEngine(release, runtime.options)).status.status, 'missing-engine');
+  const newJar = path.join(runtime.storage, '26R1-EA', 'ifs-dev-buildtasks.jar');
+  await fs.mkdir(path.dirname(newJar));
+  await fs.writeFile(newJar, 'tool');
+  const latest = await discoverStudioEngine(release, runtime.options);
+  assert.equal(latest.status.status, 'ready');
+  assert.equal(latest.engine.jar, await fs.realpath(newJar));
+});

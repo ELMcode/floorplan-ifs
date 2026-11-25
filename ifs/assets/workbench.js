@@ -23,6 +23,9 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS',
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
+const viewTitles = { explore: 'Artifacts', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
+  changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', blueprint: 'Blueprint' };
+const kitUrl = 'https://marketplace.visualstudio.com/items?itemName=IFS.ifsclouddevelopmentkit';
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -34,16 +37,37 @@ function el(name, value, className) {
 }
 
 function button(text, click, className) {
-  const node = el('button', text, className);
+  const node = el('button', text, controlClass(className));
   node.type = 'button';
   node.addEventListener('click', click);
   return node;
 }
 
 function anchor(text, href, className = 'button') {
-  const node = el('a', text, className);
+  const node = el('a', text, controlClass(className));
   node.href = href;
   return node;
+}
+
+function controlClass(name) {
+  return name === 'link' ? name : ['btn', 'soft', ...(name ?? '').split(' ').filter(part => part && part !== 'button')].join(' ');
+}
+
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const use = document.createElementNS(ns, 'use');
+  svg.setAttribute('class', 'i');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+
+function updateViewCount(value, label = 'results') {
+  const output = $('view-count');
+  output.hidden = !Number.isInteger(value);
+  output.textContent = output.hidden ? '' : fmt(value) + ' ' + label;
 }
 
 function option(value, title = value) {
@@ -79,6 +103,7 @@ async function request(address, options) {
 function fillTable(columns, rows) {
   const container = el('div', undefined, 'table-scroll');
   const table = el('table'), head = el('thead'), header = el('tr'), body = el('tbody');
+  table.dataset.view = state.view;
   for (const col of columns) {
     const cell = el('th', col);
     cell.scope = 'col';
@@ -105,13 +130,22 @@ function fillTable(columns, rows) {
 function artifactName(file, line) {
   const label = file.path.split('/').at(-1);
   const box = el('div');
-  box.append(button(label, () => selectArtifact(file.id, state.release, line), 'link'),
+  const entry = button(label, () => selectArtifact(file.id, state.release, line), 'link');
+  entry.classList.add('file-link');
+  entry.prepend(icon(['client', 'app'].includes(file.kind) ? 'screen' : ['plsql', 'plsvc'].includes(file.kind) ? 'trace' : 'files'));
+  box.append(entry,
     el('small', file.path + (file.match ? ' · ' + file.match.name + ' L' + file.match.line : '')));
   return box;
 }
 
 function statusLayer(layer) {
   return el('span', layer, 'layer ' + layer.toLowerCase());
+}
+
+function findingLabel(item) {
+  const main = el('div', (labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : ''));
+  if (item.severity) main.append(el('span', item.severity, 'severity ' + item.severity));
+  return main;
 }
 
 async function renderResults() {
@@ -140,7 +174,7 @@ async function renderResults() {
       filters.code = $('status-filter').value;
       filters.dismissed = $('dismissed').checked ? '1' : undefined;
       columns = ['Finding', 'Artifact', 'Layer', 'Evidence'];
-      row = item => ({ cells: [(labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : ''), button(item.file, () => selectArtifact(item.id), 'link'),
+      row = item => ({ cells: [findingLabel(item), button(item.file, () => selectArtifact(item.id), 'link'),
         statusLayer(item.layer), button(item.name + ' · L' + item.line, () => showSource(item.id, item.line), 'link')] });
     } else {
       route = '/api/changes';
@@ -174,6 +208,7 @@ async function renderResults() {
     }
     const data = await request(url(route, filters));
     if (current !== state.resultRequest) return;
+    updateViewCount(data.total, state.view === 'explore' ? 'artifacts' : state.view === 'issues' ? 'findings' : 'results');
     const output = [];
     if (route === '/api/changes') output.push(el('p', data.before + ' → ' + data.after + ' · ' + fmt(data.changeCount) +
       ' file changes · ' + fmt(data.riskCount) + ' upgrade risks', 'pagination'));
@@ -201,14 +236,21 @@ async function renderResults() {
 function setView(view) {
   state.view = view;
   state.offset = 0;
+  $('view-title').textContent = viewTitles[view];
+  updateViewCount();
   for (const tab of $('views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
+  const mobile = $('mobile-view');
+  mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
+    option(tab.dataset.view, tab.textContent.trim())));
+  mobile.value = view;
   $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view);
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
   $('dismissed-control').hidden = view !== 'issues';
   $('compare-control').hidden = view !== 'changes';
-  $('search').placeholder = view === 'issues' ? 'Search findings' : view === 'changes' ? 'Search changes' : 'Search artifacts';
+  $('search').placeholder = ({ issues: 'Search findings', changes: 'Search changes', objects: 'Search declarations',
+    screens: 'Search screens and API', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
   $('layer').value = view === 'issues' ? 'touched' : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
@@ -239,7 +281,7 @@ async function selectArtifact(id, release = state.release, line) {
   }
   await loadDetail();
   if (line !== undefined) showSource(id, line, release);
-  else if (matchMedia('(max-width: 850px)').matches) $('detail').scrollIntoView({ block: 'nearest' });
+  else if (matchMedia('(max-width: 1060px)').matches) $('detail').scrollIntoView({ block: 'nearest' });
 }
 
 function detailSection(title, key, data, row) {
@@ -279,7 +321,8 @@ function studioPanel(file, release, target) {
       const data = await request(url('/api/studio', { id: file.id }, release), {
         method: 'POST', headers: { 'x-ifs-token': state.info.token },
       });
-      status.textContent = data.target + ' · ' + fmt(data.files) + (data.files === 1 ? ' source file' : ' source files') + ' supplied · ' +
+      status.textContent = data.target + (data.verified ? ' · Verified engine' : '') + ' · ' +
+        fmt(data.files) + (data.files === 1 ? ' source file' : ' source files') + ' supplied · ' +
         (data.diagnostics.length ? fmt(data.diagnostics.length) + (data.diagnostics.length === 1 ? ' diagnostic' : ' diagnostics') :
           'No diagnostics returned for this check') +
         (data.limited ? ' · Context limit reached' : '') + (data.truncated ? ' · Diagnostic list is limited' : '');
@@ -592,8 +635,9 @@ async function setRelease(release) {
     initial.delete('component');
     updateMap();
   }
-  const requestedView = initial.get('view');
-  setView(advancedViews.has(requestedView) ? requestedView : 'explore');
+  const requestedView = initial.get('view') ?? state.view;
+  const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
+  setView(tab && !tab.hidden ? requestedView : 'explore');
   initial.delete('view');
   if (initial.has('object') && Number(initial.get('generation')) === state.generation) {
     const ref = initial.get('object');
@@ -609,6 +653,85 @@ async function setRelease(release) {
 
 function updateMap() {
   $('components-map').href = url('/map', { component: $('component').value });
+}
+
+function bindTheme() {
+  const theme = window.floorplanTheme, toggle = $('workbench-theme');
+  if (!theme) { toggle.hidden = true; return; }
+  const order = ['auto', 'light', 'dark'];
+  const label = choice => choice[0].toUpperCase() + choice.slice(1);
+  const next = () => order[(order.indexOf(theme.get()) + 1) % order.length];
+  const render = () => {
+    const text = 'Theme: ' + label(theme.get()) + '. Press for ' + label(next()) + '.';
+    toggle.setAttribute('aria-label', text);
+    toggle.title = text;
+    toggle.querySelector('use').setAttribute('href', '#i-' + theme.get());
+  };
+  toggle.addEventListener('click', () => {
+    theme.set(next());
+    $('theme-status').textContent = 'Theme is now ' + label(theme.get()) + '.';
+  });
+  window.addEventListener('floorplan-theme-change', render);
+  render();
+}
+
+function updateEngineIndicator() {
+  const current = state.info?.releases[state.release];
+  $('engines').dataset.engineState = current?.studio ? 'available' : current ? 'unavailable' : 'pending';
+}
+
+function renderEngines() {
+  const body = $('engine-details');
+  body.replaceChildren();
+  const items = state.info?.releases ?? [];
+  const list = el('dl');
+  for (const release of items) {
+    const engine = release.studioEngine;
+    const item = el('div');
+    item.append(el('dt', release.label), el('dd', engineDescription(release, engine)));
+    list.append(item);
+  }
+  if (items.length) body.append(list);
+  else body.append(el('p', 'Release status appears once your workspace is indexed.'));
+  const help = el('p');
+  help.append('In the IFS Cloud Development Kit, run ', el('kbd', 'IFS: Select Code Generator Target Version', 'kbd'),
+    ' to install a target offered by IFS. Then refresh local engines here.');
+  const controls = el('div', undefined, 'controls');
+  const official = anchor('Open Development Kit', kitUrl);
+  official.target = '_blank';
+  official.rel = 'noopener noreferrer';
+  const status = el('p');
+  status.setAttribute('role', 'status');
+  const refresh = button('Refresh local engines', async () => {
+    refresh.disabled = true;
+    status.textContent = 'Checking installed engines…';
+    try {
+      await request('/api/studio/refresh', { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+      state.info = await request('/api/state');
+      updateEngineIndicator();
+      renderEngines();
+      if (state.focus && state.focus.kind !== 'object') await loadDetail();
+    } catch (error) { status.textContent = error.message; refresh.disabled = false; }
+  });
+  refresh.disabled = !state.info;
+  controls.append(refresh, official);
+  body.append(help, controls, status);
+}
+
+function engineDescription(release, engine) {
+  const target = engine?.target ?? release.studio;
+  if (release.studio) return release.studio + ' · Native validation available' +
+    (engine?.source === 'development-kit' ? ' · Development Kit' : '');
+  if (!target) return 'Static analysis · Release could not be matched to an IFS engine';
+  const reason = {
+    'missing-engine': engine?.catalog === 'not-listed' ? 'The local Development Kit catalogue does not offer this target.' :
+      engine?.catalog === 'listed' ? 'This target is listed in the Development Kit and is awaiting installation.' :
+        'A matching installed engine was not found.',
+    'missing-java': 'A compatible Java installation is required.',
+    'missing-verifier': 'The Development Kit signature verifier is required.',
+    'discovery-error': 'The installed engines could not be inspected.',
+  }[engine?.status] ?? 'No matching local engine is ready.';
+  return target + ' · ' + reason + ' Static analysis is available.';
 }
 
 async function poll() {
@@ -654,6 +777,7 @@ async function poll() {
       }
       state.lastSnapshot = data.snapshot;
     }
+    updateEngineIndicator();
   } catch (error) { $('summary').textContent = error.message; }
   setTimeout(poll, delay);
 }
@@ -670,6 +794,19 @@ for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'comp
   renderResults();
 });
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
+$('mobile-view').addEventListener('change', event => setView(event.target.value));
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
+      event.target.closest?.('input, select, textarea, [contenteditable]') || $('workspace').hidden || $('filters').hidden ||
+      $('source').open || $('engine-dialog').open) return;
+  event.preventDefault();
+  $('search').focus();
+});
+$('engines').addEventListener('click', () => {
+  renderEngines();
+  $('engine-dialog').showModal();
+});
+$('close-engines').addEventListener('click', () => $('engine-dialog').close());
 $('release').addEventListener('change', () => setRelease(Number($('release').value)).catch(error => {
   $('summary').textContent = error.message;
 }));
@@ -689,4 +826,5 @@ $('freshness').addEventListener('click', async () => {
   } catch (error) { $('summary').textContent = error.message; }
   finally { btn.disabled = false; }
 });
+bindTheme();
 poll();

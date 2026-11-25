@@ -67,7 +67,9 @@ test('IFS engine diagnostics validate the indexed copy and return only mapped so
       { path: 'another/Secret.client', line: 1, severity: 'error', message: 'Outside the supplied snapshot' },
     ] };
   };
-  const { origin, state, file } = await launch(t, engine, { validateStudio });
+  const { origin, state, file } = await launch(t, engine, { validateStudio, discoverStudio: async () => ({
+    status: { status: 'ready', target: engine.expectedTarget, source: 'configured', catalog: 'listed' }, engine,
+  }) });
   const route = origin + '/api/studio?release=0&id=0&generation=' + state.generation;
   const before = await readFile(file, 'utf8');
   const post = { method: 'POST', headers: { 'x-ifs-token': state.token } };
@@ -96,4 +98,37 @@ test('release configuration rejects a different IFS engine release', async t => 
   const [release] = await loadReleases(file);
   assert.equal(release.studio.expectedTarget, '25R2-GA');
   assert.equal(release.studio.jar, path.join(dir, 'tool.jar'));
+});
+
+test('an explicit IFS target can enable automatic engine detection for a custom release label', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-engine-config-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'settings.json');
+  await writeFile(file, JSON.stringify({ releases: [{ label: 'Delivery B', core: 'source', studio: { target: '25R2-SU7' } }] }));
+  const [release] = await loadReleases(file);
+  assert.deepEqual(release.studio, { expectedTarget: '25R2-SU7' });
+});
+
+test('refreshes installed engine status with authorization and without rebuilding the index', async t => {
+  let installed = false;
+  const statusFor = () => ({ status: installed ? 'ready' : 'missing-engine', target: '25R2-GA',
+    source: 'development-kit', catalog: 'listed' });
+  const discoverStudio = async () => installed ? { status: statusFor(), engine: {
+    expectedTarget: '25R2-GA', java: 'private-java.exe', jar: 'private-kit.jar',
+  } } : { status: statusFor() };
+  const { origin, state } = await launch(t, undefined, { discoverStudio });
+  const route = origin + '/api/studio/refresh';
+  const post = { method: 'POST', headers: { 'x-ifs-token': state.token } };
+  assert.deepEqual(state.releases[0].studioEngine, statusFor());
+  assert.equal((await fetch(route, { method: 'POST' })).status, 403);
+  installed = true;
+  const result = await (await fetch(route, post)).json();
+  assert.equal(result.releases[0].studio, '25R2-GA');
+  assert.deepEqual(result.releases[0].studioEngine, statusFor());
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  const after = await fetch(origin + '/api/state').then(response => response.json());
+  assert.equal(after.generation, state.generation);
+  assert.equal(after.releases[0].studio, '25R2-GA');
+  const artifact = await fetch(origin + '/api/artifact?release=0&id=0&generation=' + state.generation).then(response => response.json());
+  assert.deepEqual(artifact.studioEngine, statusFor());
 });

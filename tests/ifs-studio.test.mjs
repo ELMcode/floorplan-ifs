@@ -129,3 +129,38 @@ test('cancels a diagnostic session and cleans scratch when its caller aborts', a
   await assert.rejects(pending, { code: 'STUDIO_ABORTED' });
   assert.deepEqual(await fs.readdir(options.tempRoot), []);
 });
+
+test('checks the installed IFS signer before staging source or starting the language server', async (t) => {
+  const { args, options, launches } = await setup(t);
+  const verifierPath = path.join(path.dirname(args.jar), 'jar-signature-verifier.jar');
+  await fs.writeFile(verifierPath, 'verification helper');
+  const fingerprint = 'A'.repeat(64);
+  const verifier = { jar: verifierPath, algorithm: 'SHA-256', fingerprints: [fingerprint] };
+  let verified = 0;
+  const verifyExec = (executable, values, settings, callback) => {
+    assert.equal(path.basename(executable), path.basename(args.java));
+    assert.deepEqual(values.slice(-2), [args.jar, 'SHA-256']);
+    assert.equal(launches.length, 0);
+    fs.access(path.join(settings.cwd, '..', 'workspace')).then(() => callback(Error('Sources were staged early')), error => {
+      assert.equal(error.code, 'ENOENT');
+      verified++;
+      callback(null, JSON.stringify({ ok: true, signedEntryCount: 1, algorithm: 'SHA-256', fingerprints: [fingerprint] }));
+    });
+  };
+  const result = await studioDiagnostics({ ...args, verifier }, { ...options, verifyExec });
+  assert.equal(result.verified, true);
+  assert.equal(verified, 1);
+  assert.equal(launches.length, 1);
+});
+
+test('rejects an engine that does not match the installed vendor signer fingerprint', async (t) => {
+  const { args, options, launches } = await setup(t);
+  const verifierPath = path.join(path.dirname(args.jar), 'jar-signature-verifier.jar');
+  await fs.writeFile(verifierPath, 'verification helper');
+  const verifier = { jar: verifierPath, algorithm: 'SHA-256', fingerprints: ['A'.repeat(64)] };
+  const verifyExec = (_executable, _values, _settings, callback) => callback(null,
+    JSON.stringify({ ok: true, signedEntryCount: 1, algorithm: 'SHA-256', fingerprints: ['B'.repeat(64)] }));
+  await assert.rejects(studioDiagnostics({ ...args, verifier }, { ...options, verifyExec }), { code: 'STUDIO_SIGNATURE' });
+  assert.equal(launches.length, 0);
+  assert.deepEqual(await fs.readdir(options.tempRoot), []);
+});
