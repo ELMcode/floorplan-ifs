@@ -71,7 +71,7 @@ function archive(entries) {
   return Buffer.concat([...chunks, ...directory, end], offset + directorySize + end.length);
 }
 
-function instructions(target, selected, entryLayer, coreContext, { limited, missingCompanion, missingDeployment }) {
+function instructions(target, selected, entryLayer, coreContext, { limited, missingCompanion, missingDeployment, staged }) {
   const project = entryLayer === 'Cust' ? 'IFS Customization Project' : 'IFS R&D Core Project';
   return [
     'Floorplan for IFS Cloud',
@@ -80,9 +80,10 @@ function instructions(target, selected, entryLayer, coreContext, { limited, miss
     `Target version: ${target}`,
     `Selected ${entryLayer} file: ${selected}`,
     '',
-    '1. Extract this ZIP to a new local folder outside your IFS repositories.',
-    `2. Use a separate, disconnected ${project} for ${target}. In New Project, choose Existing and point Project Folder to the extracted folder containing workspace/.`,
-    `3. Confirm ${target} as Target Version and keep the project locations within the extracted folder.`,
+    staged ? '1. This folder contains the local review copy outside your IFS repositories.' :
+      '1. Extract this ZIP to a new local folder outside your IFS repositories.',
+    `2. Use a separate, disconnected ${project} for ${target}. In New Project, choose Existing and point Project Folder to the review folder containing workspace/.`,
+    `3. Confirm ${target} as Target Version and keep the project locations within the review copy.`,
     ...(entryLayer === 'Cust' ? [
       '   Set Core Files to a separate, complete local copy of the matching IFS release checkout. Keep that copy outside the original IFS repositories.',
       ...(coreContext ? ['   The included core/ directory contains a bounded subset for source reference. The project wizard expects the complete checkout.'] : []),
@@ -96,13 +97,14 @@ function instructions(target, selected, entryLayer, coreContext, { limited, miss
     ...(missingCompanion ? ['Floorplan could not identify a unique companion model for at least one implementation file. Static Code Analysis can require that model.'] : []),
     ...(missingDeployment ? ['Floorplan could not find deploy.ini for at least one component. Static Code Analysis can require this file.'] : []),
     'floorplan-snapshot.json records the copied file paths and SHA-256 checksums.',
-    'Close the temporary Developer Studio project when finished, then remove the extracted copy and archive as appropriate.',
+    'Close the temporary Developer Studio project when finished, then delete the review copy and any ZIP you saved.',
     '',
   ].join('\r\n');
 }
 
-/** Packages the selected layer and bounded local context for the supported Developer Studio project wizard. */
-export function studioReviewBundle({ target, entry, entryLayer, documents, limited = false, missingCompanion = false, missingDeployment = false }) {
+/** Validates and arranges a shared layer-specific snapshot for download or local staging. */
+export function studioReviewSnapshot({ target, entry, entryLayer, documents, limited = false,
+  missingCompanion = false, missingDeployment = false, staged = false }) {
   const expectedTarget = studioTarget({ studio: { expectedTarget: target } });
   if (!expectedTarget || !studioPathParts(entry) || !['Core', 'Cust'].includes(entryLayer) ||
     !Array.isArray(documents) || !documents.length || documents.length > studioContextLimits.files) throw reviewInputError();
@@ -131,11 +133,17 @@ export function studioReviewBundle({ target, entry, entryLayer, documents, limit
   limited = Boolean(limited || missingCompanion || missingDeployment || requiresCoreFiles);
   const manifest = { version: 1, target: expectedTarget, entry: selected, layer: entryLayer, limited, requiresCoreFiles,
     files: copied.map(({ path, layer, bytes }) => ({ path, layer, sha256: createHash('sha256').update(bytes).digest('hex') })) };
-  const bytes = archive([
+  const entries = [
     { path: 'README.txt', bytes: Buffer.from(instructions(expectedTarget, selected, entryLayer, coreContext,
-      { limited, missingCompanion, missingDeployment })) },
+      { limited, missingCompanion, missingDeployment, staged })) },
     { path: 'floorplan-snapshot.json', bytes: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') },
     ...copied,
-  ]);
-  return { bytes, filename: `Floorplan-IFS-Studio-${expectedTarget}.zip`, target: expectedTarget, entry: selected, files: copied.length, limited };
+  ];
+  return { entries, target: expectedTarget, entry: selected, files: copied.length, limited, requiresCoreFiles };
+}
+
+/** Packages the selected layer and bounded local context for the supported Developer Studio project wizard. */
+export function studioReviewBundle(values) {
+  const { entries, target, entry, files, limited } = studioReviewSnapshot(values);
+  return { bytes: archive(entries), filename: `Floorplan-IFS-Studio-${target}.zip`, target, entry, files, limited };
 }

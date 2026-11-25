@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,8 +85,41 @@ function locations({ env, home, platform }) {
   return { extensionRoots, storageRoots };
 }
 
+async function launcherDigest(file) {
+  const handle = await fs.open(file, 'r');
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size < 64 || stat.size > 16 * 1024 * 1024) return;
+    const bytes = await handle.readFile();
+    const header = bytes.readUInt32LE(60);
+    if (bytes.readUInt16LE(0) !== 0x5a4d || header > bytes.length - 4 || bytes.readUInt32LE(header) !== 0x00004550) return;
+    return createHash('sha256').update(bytes).digest('hex');
+  } finally { await handle.close(); }
+}
+
+async function desktopLauncher(folder, paths) {
+  const install = await fs.realpath(folder);
+  for (const file of paths.filter(Boolean)) {
+    // Reject a launcher whose resolved bin directory escapes the installed product.
+    if (path.relative(install, file).toLowerCase() !== path.join('bin', path.basename(file)).toLowerCase() ||
+      !/^developer_studio(?:64)?\.exe$/i.test(path.basename(file))) continue;
+    const digest = await launcherDigest(file).catch(() => undefined);
+    if (digest) return { file, digest };
+  }
+}
+
+/** Checks that the installed launcher still matches the executable detected by the workbench. */
+export async function verifyStudioDesktopLauncher(launcher) {
+  if (!launcher || !localPath(launcher.file) || !/^[a-f\d]{64}$/.test(launcher.digest)) return false;
+  const { file, digest } = launcher;
+  try {
+    return await fs.realpath(file) === file && await launcherDigest(file) === digest;
+  } catch { return false; }
+}
+
 /** Identifies a local Studio installation. The project wizard confirms each supported target. */
-export async function discoverStudioDesktop({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+export async function discoverStudioDesktop({ env = process.env, home = os.homedir(), platform = process.platform,
+  includeLauncher = false } = {}) {
   if (platform !== 'win32') return null;
   const programs = [...new Set([env.ProgramFiles || env.PROGRAMFILES, env['ProgramFiles(x86)']].filter(Boolean))];
   const studios = (await Promise.all(programs.map(folder => subfolders(path.join(folder, 'IFS'), /^DeveloperStudio\d+$/i))))
@@ -98,7 +132,9 @@ export async function discoverStudioDesktop({ env = process.env, home = os.homed
     const log = await smallFile(path.join(appData, 'DeveloperStudio', String(edition), 'var', 'log', 'messages.log'), 8192, { prefix: true });
     const version = /^\s*Product Version\s*=\s*IFS Developer Studio (\d+)\s*\(Build\s+(\d+(?:\.\d+){1,3})(?=[ )])/mi.exec(log ?? '');
     const build = Number(version?.[1]) === edition ? version[2] : undefined;
-    return { name: 'IFS Developer Studio', edition, ...(build && { build }), targetVerification: 'confirm-in-ide' };
+    const launcher = includeLauncher ? await desktopLauncher(folder, launchers).catch(() => undefined) : undefined;
+    return { name: 'IFS Developer Studio', edition, ...(build && { build }), targetVerification: 'confirm-in-ide',
+      ...(launcher && { launcher }) };
   }
   return null;
 }
