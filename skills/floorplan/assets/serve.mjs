@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
+import { findCli } from './cli-discovery.mjs';
 import { fileURLToPath } from 'node:url';
 // written next to this file by the build: how data goes into the page, and the page's Content-Security-Policy
 import { scriptJson, withPolicy, editorTemplate } from './page-safety.mjs';
@@ -113,44 +114,6 @@ const token = crypto.randomBytes(16).toString('hex');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 // ---------- find the CLI that answers: Claude Code or Codex ----------
-function which(cmd) {
-  try {
-    const out = execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  } catch { return []; }
-}
-/** Returns { cmd, args, path } to spawn, or null. Handles native installs, npm shims on Windows, and .js entry points. */
-function resolveCli(candidates, npmEntry) {
-  for (const c of candidates) {
-    if (!c || !fs.existsSync(c)) continue;
-    if (/\.(m?js)$/i.test(c)) return { cmd: process.execPath, args: [c], path: c };
-    if (/\.(cmd|bat|ps1)$/i.test(c) || (process.platform === 'win32' && !path.extname(c))) {
-      // npm shim: run its JS entry point with node directly (spawning .cmd files needs a shell)
-      const cli = path.join(path.dirname(c), 'node_modules', ...npmEntry);
-      if (fs.existsSync(cli)) return { cmd: process.execPath, args: [cli], path: c };
-      const exe = c.replace(/\.(cmd|bat|ps1)$/i, '.exe');
-      if (exe !== c && fs.existsSync(exe)) return { cmd: exe, args: [], path: exe };
-      // newer npm installs ship a real program inside the package (bin/claude.exe) and no JS entry point; the shim beside it can't be spawned
-      const pkgExe = path.join(path.dirname(c), 'node_modules', ...npmEntry.slice(0, 2), 'bin', path.basename(c).replace(/\.[^.]*$/, '') + '.exe');
-      if (fs.existsSync(pkgExe)) return { cmd: pkgExe, args: [], path: pkgExe };
-      continue;
-    }
-    return { cmd: c, args: [], path: c };
-  }
-  return null;
-}
-const HOME = process.env.HOME || process.env.USERPROFILE || '';
-const given = (name) => { const p = opt(name, process.env['FLOORPLAN_' + name.toUpperCase()]); return p ? [p] : null; };
-/** The Codex desktop app keeps its CLI in a versioned folder; newest first. */
-function codexApp() {
-  if (process.platform === 'darwin') return ['/Applications/Codex.app/Contents/Resources/codex'];
-  if (process.platform !== 'win32') return [];
-  const base = path.join(process.env.LOCALAPPDATA || '', 'OpenAI', 'Codex', 'bin');
-  try {
-    return fs.readdirSync(base).map((d) => path.join(base, d, 'codex.exe')).filter((f) => fs.existsSync(f))
-      .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
-  } catch { return []; }
-}
 // The agents that can answer, one entry each: what it's called, where to get it, how to find its CLI, how to
 // run one request (run, below), and whether its answers are held to a schema (structured). Changing a
 // blueprint from the map needs that, so Change is offered only with a structured engine. schemaFile: the
@@ -158,16 +121,12 @@ function codexApp() {
 const ENGINES = {
   claude: {
     name: 'Claude Code CLI', site: 'https://docs.claude.com/en/docs/claude-code', structured: true,
-    find: () => resolveCli(given('claude') || [
-      ...which('claude'),
-      path.join(HOME, '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'),
-      ...(process.platform === 'win32' ? [path.join(process.env.APPDATA || '', 'npm', 'claude.cmd')] : []),
-    ], ['@anthropic-ai', 'claude-code', 'cli.js']),
+    find: () => findCli('claude', opt('claude')),
     run: claudeRun,
   },
   codex: {
     name: 'Codex', site: 'https://developers.openai.com/codex', structured: true, schemaFile: true,
-    find: () => resolveCli(given('codex') || [...which('codex'), ...codexApp()], ['@openai', 'codex', 'bin', 'codex.js']),
+    find: () => findCli('codex', opt('codex')),
     run: codexRun,
   },
 };

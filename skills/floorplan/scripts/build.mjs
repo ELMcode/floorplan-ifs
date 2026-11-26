@@ -632,7 +632,7 @@ fs.writeFileSync(path.join(outDir, 'query.mjs'), `${graphQuery}
 ${fs.readFileSync(path.join(SKILL_DIR, 'assets', 'query-cli.mjs'), 'utf8')}`);
 // Written fresh, not copied: a copy keeps the original's permissions, so a skill installed read-only left
 // read-only files here and the next build couldn't replace them. Removing first replaces one left that way.
-for (const name of ['serve.mjs', 'page-safety.mjs']) {
+for (const name of ['serve.mjs', 'page-safety.mjs', 'cli-discovery.mjs']) {
   const bytes = fs.readFileSync(path.join(SKILL_DIR, 'assets', name));
   fs.rmSync(path.join(outDir, name), { force: true });
   fs.writeFileSync(path.join(outDir, name), bytes);
@@ -685,7 +685,7 @@ else {
     wrote: [
       path.join(outDir, '.gitignore'), path.join(outDir, 'graph.json'), path.join(outDir, 'index.html'),
       ...(args.artifact ? [path.join(outDir, 'artifact.html')] : []),
-      path.join(outDir, 'query.mjs'), path.join(outDir, 'serve.mjs'), path.join(outDir, 'page-safety.mjs'),
+      path.join(outDir, 'query.mjs'), path.join(outDir, 'serve.mjs'), path.join(outDir, 'page-safety.mjs'), path.join(outDir, 'cli-discovery.mjs'),
       ...(scan.blueprint ? [path.join(outDir, '.cache', 'skill.json')] : []),
     ].map(relPath),
     report: report.join('\n'),
