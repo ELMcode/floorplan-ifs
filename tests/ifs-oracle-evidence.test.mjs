@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dictionaryQuery, readDictionaryEvidence } from '../ifs/assets/oracle-evidence.mjs';
+import { oracleTargets } from '../ifs/lib/oracle-targets.mjs';
 
 const stamp = '2026-11-26T10:20:30Z';
 const target = { owner: 'IFSAPP', name: 'TEST_API', family: 'package' };
@@ -29,4 +30,18 @@ test('requires a matching dictionary result and treats absence and truncation ex
   const parsed = read({ ...snapshot, dependencies: Array(51).fill(dep) });
   assert.equal(parsed.dependencies.length, 50);
   assert.equal(parsed.moreDependencies, true);
+});
+
+test('uses explicit package names and relation kinds and can represent a specification and invalid body separately', () => {
+  assert.deepEqual(oracleTargets({ name: 'Demo', kind: 'plsvc', packages: [] }), [{family: 'package', name: 'DEMO_SVC'}]);
+  assert.deepEqual(oracleTargets({ name: 'Demo', kind: 'plsql', packages: ['Declared_Api'],
+    databaseRelations: [{kind:'table', name:'DEMO_TAB'},{kind:'view', name:'DEMO_VIEW'},{kind:'table', name:'DEMO_TAB'}] }),
+    [{family:'package',name:'DECLARED_API'},{family:'table',name:'DEMO_TAB'},{family:'view',name:'DEMO_VIEW'}]);
+  const diagnostic = { type:'PACKAGE BODY', severity:'ERROR', number:201, line:43, column:12 };
+  const value = readDictionaryEvidence(JSON.stringify({ ...snapshot, objects:[...snapshot.objects,{type:'PACKAGE BODY', status:'INVALID'}],
+    diagnostics:Array(21).fill(diagnostic) }), target);
+  assert.equal(value.objects[1].status, 'INVALID');
+  assert.equal(value.moreDiagnostics, true);
+  assert.equal(value.diagnostics.length, 20);
+  assert.equal(value.diagnostics[0].line, 43);
 });
