@@ -64,6 +64,16 @@ function json(res, status, payload) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
 }
 
+function mapNotice(res, status, heading, message, refresh = false) {
+  res.setHeader('Content-Security-Policy', policy);
+  if (refresh) { res.setHeader('Refresh', '4'); res.setHeader('Retry-After', '4'); }
+  return send(res, status, 'text/html; charset=utf-8', '<!doctype html><html lang="en"><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + heading + ' · Floorplan IFS</title>' +
+    '<link rel="stylesheet" href="/floorplan/design.css"><link rel="stylesheet" href="/workbench.css">' +
+    '<script src="/floorplan/theme.js"></script><main class="shell"><section class="hero"><div><h1>' + heading +
+    '</h1><p>' + message + '</p><a class="btn soft" href="/">Open IFS workbench</a></div></section></main></html>');
+}
+
 function revealFolder(folder) {
   const command = process.platform === 'win32' ? path.join(process.env.SystemRoot, 'explorer.exe') :
     process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open';
@@ -306,8 +316,17 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const options = Object.fromEntries(url.searchParams);
     const release = integer(options.release) ?? indexes.length - 1;
     const index = indexes[release];
-    if (!index) return json(res, 404, { error: 'This release is not indexed.' });
+    if (!index) {
+      if (route === '/map' && !options.export) {
+        if (running && (options.release === undefined || config[release])) {
+          return mapNotice(res, 503, 'Preparing the map', 'The release index is loading. This page will retry automatically.', true);
+        }
+        return mapNotice(res, 404, 'Release unavailable', 'Open an indexed release from the workbench.');
+      }
+      return json(res, 404, { error: 'This release is not indexed.' });
+    }
     if (options.generation !== undefined && integer(options.generation) !== generation) {
+      if (route === '/map' && !options.export) return mapNotice(res, 409, 'The index changed', 'Reopen this map from the current release to see its verified sources.');
       return json(res, 409, { error: 'The index was rebuilt. Reopen this result from the workbench.' });
     }
     const id = integer(options.id);
@@ -539,6 +558,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         return send(res, 200, 'text/html; charset=utf-8', html);
       }
     }
+    if (route === '/map' && !options.export) return mapNotice(res, 404, 'Map unavailable', 'The selected files or path could not be found in this release.');
     return payload ? json(res, 200, payload) : json(res, 404, { error: 'This result does not exist in the current index.' });
   }
 

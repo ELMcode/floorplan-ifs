@@ -53,6 +53,22 @@ async function launchFixture(t) {
   return { root, origin, generation, get, data };
 }
 
+test('expired or missing map links provide a route back to the current release', async t => {
+  const { origin, generation } = await launchFixture(t);
+  for (const [query, code, heading] of [
+    ['generation=' + (generation + 1), 409, 'The index changed'],
+    ['level=files&component=ABSENT', 404, 'Map unavailable'],
+    ['release=999', 404, 'Release unavailable'],
+  ]) {
+    const res = await fetch(origin + '/map?' + query);
+    assert.equal(res.status, code);
+    assert.match(res.headers.get('Content-Type'), /text\/html/);
+    const page = await res.text();
+    assert.ok(page.includes(heading) && page.includes('href="/"'));
+  }
+  assert.match((await fetch(origin + '/api/components?generation=' + (generation + 1))).headers.get('Content-Type'), /json/);
+});
+
 test('live component detail preserves every layered declaration and exposes exact verified source anchors', async t => {
   const { root, origin, generation, get, data } = await launchFixture(t);
   const response = await data({ section: 'connections' });
