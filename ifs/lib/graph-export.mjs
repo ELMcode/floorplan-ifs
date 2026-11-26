@@ -115,8 +115,9 @@ function buildEdges(index, files, nodes) {
         const to = relationEdge ? nodes.relation(edge.name, edge.kind === 'write' ? 'table' : 'view').id : fromFile(edge.target, member);
         if (!to) continue;
         const kind = edgeKinds.get(edge.kind) ?? 'reference';
-        const layer = files[edge.source].root;
-        result.push({ id: result.length, from, to, kind, file: edge.source, line: lineNumber(edge.line), layer,
+        const occurrenceFile = edge.evidence?.id ?? edge.source;
+        const line = lineNumber(edge.evidence?.line ?? edge.line);
+        result.push({ id: result.length, from, to, kind, file: occurrenceFile, line, layer: files[occurrenceFile].root,
           dynamic: edge.guards?.[0] ?? null, count: 1, detail: edge.name ?? null, floorplan_kind: edge.kind,
           ...(edge.guards?.length > 1 && { floorplan_guards: edge.guards }),
           ...(edge.effectiveOnly && { floorplan_effective_only: true }) });

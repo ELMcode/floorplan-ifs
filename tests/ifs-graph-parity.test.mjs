@@ -393,6 +393,40 @@ test('qualifies a bare package reference as a call only when an indexed zero-arg
   assert.ok(!index.issues[current.id].some(issue => issue.name === 'Parameters_API.Default_Value'));
 });
 
+test('generated getters retain the authored call lines of their own XML attribute', async t => {
+  const index = await release(t, {
+    'source/stock/Valuation.plsql': source(
+      'layer Core;', 'FUNCTION Price(qty_ NUMBER, mode_ NUMBER DEFAULT 1) RETURN NUMBER IS',
+      'BEGIN RETURN qty_; END Price;',
+    ),
+    'model/stock/Item.entity': [
+      '<ENTITY><NAME>Item</NAME><COMPONENT>STOCK</COMPONENT>',
+      '<ATTRIBUTE><DB_SQL_IMPLEMENTATION><![CDATA[',
+      '  /* Valuation_API.Price(0) */',
+      '  Valuation_API.Price(1)',
+      ']]></DB_SQL_IMPLEMENTATION>',
+      '<NAME>ListPrice</NAME><DATATYPE>NUMBER</DATATYPE><IS_PUBLIC>1</IS_PUBLIC></ATTRIBUTE><ATTRIBUTE>',
+      '<NAME>NetPrice</NAME><DATATYPE>NUMBER</DATATYPE><IS_PUBLIC>1</IS_PUBLIC>',
+      '<DB_SQL_IMPLEMENTATION>Valuation_API.Price(',
+      '  Valuation_API.Price(2),',
+      '  Valuation_API.Price(3))',
+      '</DB_SQL_IMPLEMENTATION></ATTRIBUTE>',
+      '<ATTRIBUTE><NAME>PrivatePrice</NAME><DATATYPE>NUMBER</DATATYPE>',
+      '<DB_SQL_IMPLEMENTATION>Valuation_API.Price(4)</DB_SQL_IMPLEMENTATION></ATTRIBUTE></ENTITY>',
+    ].join('\r\n'),
+  });
+  function proof(method) {
+    const getter = symbol(index, 'Item_API.' + method, 'Core', 'generated-method');
+    return inspectObject(index, getter.ref, { direction: 'outgoing' }).items.map(edge =>
+      [edge.other.name, edge.line, edge.evidence?.line, edge.arity]).sort((a, b) => a[1] - b[1]);
+  }
+  const list = [['Price', 4, 4, 1]];
+  const net = [['Price', 8, 8, 2], ['Price', 9, 9, 1], ['Price', 10, 10, 1]];
+  assert.deepEqual(proof('Get_List_Price'), list);
+  assert.deepEqual(proof('Get_Net_Price'), net);
+  assert.deepEqual(proof('Get'), [...list, ...net]);
+});
+
 test('the effective view can infer an otherwise generated local call from a unique annotated Cust routine', async t => {
   const index = await release(t, {
     'source/stock/StockTask.plsql': source(

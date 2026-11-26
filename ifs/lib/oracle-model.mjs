@@ -876,14 +876,14 @@ function buildGenerated(files, catalog) {
       requested.get(pkg).add(method);
     }
   }
-  const generatedAttribute = (file, attribute, method, keys, type, dependencies) => {
+  const generatedAttribute = (file, attribute, method, keys, type, derivedAttributes) => {
     const parameters = keys.map(attr => attr.column + '_ IN ' + (attr.type ? typeLabel(attr.type) : 'UNKNOWN')).join(',');
     const signature = parameters + (type ? ' RETURN ' + typeLabel(type) : method === 'GET' ? ' RETURN PUBLIC_REC' : '');
     const pkg = toDb(file.name) + '_API';
     const name = pkg + '.' + method;
     const info = { id: file.id, line: attribute?.line ?? file.line, name, arity: keys.length, signature, generated: true,
       ...(attribute ? { attribute: attribute.name } : {}), ...(type ? { returnType: typeLabel(type) } : {}),
-      ...(dependencies.length ? { dependencies } : {}) };
+      ...(derivedAttributes.length ? { derivedAttributes } : {}) };
     append(getters, name, info);
     if (requested.get(pkg)?.has(method)) {
       catalogIndex(calls, name, file, { ...info, type, minimum: keys.length, overload: parameters, route: 'generated' });
@@ -897,15 +897,14 @@ function buildGenerated(files, catalog) {
       const inherited = file.layer === 'Cust' ? base[0]?.oracle.attributes ?? [] : [];
       const keys = [...new Map([...inherited, ...attrs].filter(attr => attr.primary).map(attr => [attr.column, attr])).values()];
       const publicAttrs = attrs.filter(attr => attr.public);
-      const dependencies = new Map(publicAttrs.filter(attr => attr.expression?.kind === 'call')
-        .map(attr => [attr.column, [{ kind: 'call', name: attr.expression.name, line: attr.line }]]));
-      if (publicAttrs.length) generatedAttribute(file, undefined, 'GET', keys, undefined, [...dependencies.values()].flat());
+      if (publicAttrs.length) generatedAttribute(file, undefined, 'GET', keys, undefined,
+        publicAttrs.filter(attr => attr.expression).map(attr => attr.name));
       for (const attr of publicAttrs) {
-        const refs = dependencies.get(attr.column) ?? [];
+        const derived = attr.expression ? [attr.name] : [];
         const translated = attr.rawType === 'ENUMERATION' || attr.enumeratedLookup;
-        generatedAttribute(file, attr, 'GET_' + attr.column, keys, translated ? { kind: 'type', family: 'TEXT' } : attr.type, refs);
+        generatedAttribute(file, attr, 'GET_' + attr.column, keys, translated ? { kind: 'type', family: 'TEXT' } : attr.type, derived);
         if (translated || attr.rawType === 'BOOLEAN') {
-          generatedAttribute(file, attr, 'GET_' + attr.column + '_DB', keys, attr.type, refs);
+          generatedAttribute(file, attr, 'GET_' + attr.column + '_DB', keys, attr.type, derived);
         }
       }
     }
