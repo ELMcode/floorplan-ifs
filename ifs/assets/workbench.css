@@ -431,6 +431,22 @@ td .row-actions .link { color: var(--k-http); }
 .ask-panel textarea, .blueprint-form textarea { width: 100%; resize: vertical; }
 .trace ol { padding-left: 24px; }
 .trace li { margin: 7px 0; }
+.index-picker { max-width: 85ch; margin: 14px 0; }
+.index-picker-input, .index-picker-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.trace .index-picker label { display: grid; gap: 5px; margin: 0; min-width: 0; font-weight: 550; }
+.index-picker-input label { flex: 1 1 14rem; }
+.index-picker-input input, .index-picker-filters select { width: 100%; }
+.index-picker-filters label:first-child { flex: 1 1 12rem; }
+.index-picker-results { margin-top: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-ctl); }
+.trace .index-picker-status, .trace .index-picker-selected { margin: 6px 0; font-size: 12px; }
+.index-picker-rows { display: grid; }
+.index-picker-rows button.link { text-align: left; padding: 7px 4px; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+.index-picker-rows small { display: block; font-weight: 400; color: var(--text-2); }
+.index-picker-results .row-actions:not(:empty) { margin-top: 8px; }
+.assistant-view { max-width: 88ch; }
+.assistant-view details > summary { cursor: pointer; padding-block: 6px; font-weight: 600; }
+.assistant-view .ask-panel { margin-block: 12px; }
+.assistant-view .ask-panel label { display: grid; gap: 5px; }
 .routine-view .pagination { padding: 8px 0 6px; }
 .routine-steps { margin: 0; list-style: decimal-leading-zero; }
 .routine-steps li { border-left: 2px solid var(--hair-2); padding: 7px 10px; background: var(--well); border-radius: 0 8px 8px 0; }
@@ -470,10 +486,26 @@ td .row-actions .link { color: var(--k-http); }
 .trace-depth-4 { margin-inline-start: 40px !important; }
 .trace-depth-5 { margin-inline-start: 50px !important; }
 .trace-depth-6 { margin-inline-start: 60px !important; }
-.blueprint-form { max-width: 82ch; }
+.blueprint-form { max-width: 122ch; container-type: inline-size; }
 .blueprint-form label { display: grid; gap: 4px; }
 .blueprint-form fieldset { border: 1px solid var(--hair-2); border-radius: var(--r-ctl); margin: 10px 0; min-width: 0; }
 .blueprint-form .check { display: inline-flex; align-items: center; gap: 5px; }
+.blueprint-form .blueprint-picker, .blueprint-form .blueprint-tests {
+  border-top: 1px solid var(--hair-2); padding: 9px 0; margin: 8px 0;
+}
+.blueprint-form summary { cursor: pointer; font-weight: 600; }
+.blueprint-form .blueprint-linked { margin: 12px 0; }
+.blueprint-linked code, .blueprint-matches .link { white-space: normal; overflow-wrap: anywhere; }
+.blueprint-matches ul { list-style: none; margin: 0; padding: 0; }
+.blueprint-matches li { border-top: 1px solid var(--hair-2); padding: 5px 0; }
+.blueprint-matches .link { text-align: left; max-width: 100%; }
+.blueprint-fields > label, .blueprint-columns > div { min-width: 0; }
+.blueprint-form input, .blueprint-form select { max-width: 100%; min-width: 0; }
+@container (min-width: 680px) {
+  .blueprint-fields { display: grid; grid-template-columns: 1.6fr 1fr 1fr .7fr; gap: 12px; }
+  .blueprint-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .blueprint-columns > div + div { border-left: 1px solid var(--hair-2); padding-left: 20px; }
+}
 .blueprint-form [role="status"] .btn { margin: 0 8px 8px 0; }
 .blueprint-draft { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--hair-2); }
 .blueprint-draft summary { cursor: pointer; font-weight: 600; }

@@ -59,9 +59,19 @@ async function renderAdvanced(current) {
 }
 
 const emptyStep = { name: '', component: '', kind: 'plsql', note: '', test: '', dependsOn: [] };
+const blueprintSessionKey = 'floorplan.ifs.change-blueprint';
+const newBlueprintStep = () => ({ ...emptyStep, dependsOn: [], targetRelease: state.info?.releases[state.release]?.label });
 function blueprint() {
-  state.blueprint ??= { title: '', summary: '', steps: [{ ...emptyStep }] };
+  state.blueprint ??= { title: '', summary: '', steps: [newBlueprintStep()] };
   return state.blueprint;
+}
+
+async function restoreBlueprint() {
+  if (!state.blueprint) {
+    const { readDraft } = await import('/blueprint-model.mjs');
+    try { state.blueprint ??= readDraft(sessionStorage.getItem(blueprintSessionKey)); } catch { /* New tab or old session. */ }
+  }
+  return blueprint();
 }
 
 function changeBlueprint(mutate) {
@@ -70,11 +80,25 @@ function changeBlueprint(mutate) {
   renderResults();
 }
 
-function addBlueprintStep(file) {
+async function addBlueprintStep(file, release, generation) {
+  const current = await restoreBlueprint();
+  if (generation !== state.generation) return;
+  if (current.steps.length >= 40) { $('detail').append(el('p', 'The blueprint already contains 40 steps.')); return; }
+  let source;
+  try {
+    source = await request(url('/api/blueprint-identity', { id: file.id, generation }, release));
+  } catch (error) {
+    $('detail').append(el('p', error.message));
+    return;
+  }
+  if (generation !== state.generation || source.path !== file.path || source.layer !== file.layer ||
+      source.component !== file.component || source.kind !== file.kind || state.focus?.release !== release || state.focus?.id !== file.id) return;
   const data = blueprint();
-  const step = { ...emptyStep, name: file.name, component: file.component, kind: file.kind };
+  const step = { ...emptyStep, name: file.name, component: file.component, kind: file.kind, layer: file.layer, targetRelease: source.release, source };
   state.planUndo = structuredClone(data);
-  if (data.steps.length === 1 && !data.steps[0].name) data.steps[0] = step;
+  if (data.steps.length === 1 && Object.entries(emptyStep).every(([key, value]) =>
+      JSON.stringify(data.steps[0][key]) === JSON.stringify(value)) && !data.steps[0].report &&
+      !data.steps[0].plannedPath && !data.steps[0].testSource) data.steps[0] = step;
   else if (data.steps.length < 40) data.steps.push(step);
   setView('blueprint');
 }
@@ -92,18 +116,25 @@ function planField(labelText, value, update, max, multi = false) {
 
 async function renderBlueprintView() {
   const revision = state.resultRequest;
-  const { draftControls, draftKinds } = await import('/blueprint-draft.mjs');
+  const generation = state.generation;
+  const [{ draftControls }, { blueprintStepFields }, { saveDraft }, model] = await Promise.all([
+    import('/blueprint-draft.mjs'), import('/blueprint-step.mjs'), import('/blueprint-model.mjs'), restoreBlueprint()]);
   if (revision !== state.resultRequest || state.view !== 'blueprint') return;
-  const model = blueprint();
+  const persist = () => {
+    try { sessionStorage.setItem(blueprintSessionKey, saveDraft(model)); } catch { /* Downloads remain available. */ }
+  };
+  persist();
   const box = el('div', undefined, 'trace blueprint-form');
-  box.append(el('h2', 'IFS change blueprint'), el('p', 'Plan the Cust changes and record how each outcome will be verified.'),
+  const directory = el('datalist');
+  directory.id = 'blueprint-components';
+  directory.append(...[...$('component').options].filter(item => item.value).map(item => option(item.value)));
+  box.append(directory, el('h2', 'IFS change blueprint'), el('p', 'Plan changes using the ' + state.info.releases[state.release].label +
+    ' index. Record expected behavior and results from your own test runs.'),
     planField('Title', model.title, text => { model.title = text; }, 120),
     planField('Project reference (optional)', model.reference || '', text => { model.reference = text; }, 80),
     planField('Objective', model.summary, text => { model.summary = text; }, 800, true));
   for (const [id, step] of model.steps.entries()) {
     const block = el('fieldset');
-    const kind = choose('Artifact', draftKinds.map(x => [x, x]), step.kind);
-    kind.input.addEventListener('change', () => { step.kind = kind.input.value; });
     const prerequisites = el('div', undefined, 'row-actions');
     for (const [i, candidate] of model.steps.entries()) {
       if (i === id) continue;
@@ -121,14 +152,15 @@ async function renderBlueprintView() {
       for (const child of plan.steps) child.dependsOn = child.dependsOn.filter(i => i !== id).map(i => i > id ? i - 1 : i);
     }));
     remove.disabled = model.steps.length === 1;
-    block.append(el('legend', 'Step ' + (id + 1)), planField('Name', step.name, text => { step.name = text; }, 140),
-      planField('Component', step.component, text => { step.component = text; }, 30), kind.label,
-      planField('Change', step.note, text => { step.note = text; }, 800, true),
-      planField('Acceptance test', step.test, text => { step.test = text; }, 800, true), prerequisites, remove);
+    block.append(el('legend', 'Step ' + (id + 1)), ...blueprintStepFields(step, {
+      el, button, choose, planField, request, url, selectArtifact, anchor, directory, changeBlueprint,
+      releaseLabel: state.info.releases[state.release].label, releases: state.info.releases.map(item => item.label), generation,
+      current: () => revision === state.resultRequest && generation === state.generation && state.view === 'blueprint'
+    }), prerequisites, remove);
     box.append(block);
   }
   const controls = el('div', undefined, 'row-actions');
-  const add = button('Add step', () => changeBlueprint(plan => { plan.steps.push({ ...emptyStep, dependsOn: [] }); }));
+  const add = button('Add step', () => changeBlueprint(plan => { plan.steps.push(newBlueprintStep()); }));
   add.disabled = model.steps.length >= 40;
   const undo = button('Undo', () => { state.blueprint = state.planUndo; state.planUndo = undefined; renderResults(); });
   undo.disabled = !state.planUndo;
@@ -137,17 +169,22 @@ async function renderBlueprintView() {
   const review = button('Review blueprint', async () => {
     review.disabled = true;
     try {
-      const result = await request('/api/blueprint', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token },
-        body: JSON.stringify(model) });
+      const snapshot = JSON.stringify(model);
+      const result = await request(url('/api/blueprint'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token },
+        body: snapshot });
+      if (revision !== state.resultRequest || snapshot !== JSON.stringify(model)) return;
       const findings = el('ul');
       for (const i of result.issues) findings.append(el('li', 'Step ' + (i.step + 1) + ' · ' + i.title + ' · ' + i.message));
-      if (!result.issues.length) findings.append(el('li', 'No issues found by the blueprint checks.'));
+      if (!result.issues.length) findings.append(el('li', 'Blueprint checks found no planning issues.'));
       output.replaceChildren(findings, anchor('Open blueprint map', result.url, 'button primary'),
         anchor('Download blueprint map', result.url + '&export=1'));
     } catch (error) { output.replaceChildren(el('p', error.message)); }
     finally { review.disabled = false; }
   }, 'primary');
   controls.append(add, undo, review);
+  const edited = () => { persist(); output.replaceChildren(); };
+  box.addEventListener('input', edited);
+  box.addEventListener('change', edited);
   box.append(controls, output, draftControls({ model, el, button, replace(next) {
     state.planUndo = structuredClone(model);
     state.blueprint = next;

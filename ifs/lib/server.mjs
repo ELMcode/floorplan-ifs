@@ -21,6 +21,8 @@ import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
 import { browseWindowsFolder } from './setup.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
+import { blueprintFiles, blueprintSource, relatedBlueprintTests, resolveBlueprintSource, verifyBlueprintLinks } from './blueprint-sources.mjs';
+import { draftLimit, sourceIdentity } from './blueprint-model.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
 import { discoverStudioEngine, selectStudioEngine, studioTarget } from './studio-engine.mjs';
@@ -59,6 +61,7 @@ const assets = new Map([
   ['/local-assistant.js', ['local-assistant.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/blueprint-draft.mjs', ['blueprint-draft.mjs', 'text/javascript; charset=utf-8']],
+  ['/blueprint-step.mjs', ['blueprint-step.mjs', 'text/javascript; charset=utf-8']],
   ['/artifact-kinds.mjs', [new URL('./artifact-kinds.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/blueprint-model.mjs', [new URL('./blueprint-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
@@ -389,11 +392,17 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (req.method === 'POST' && route === '/api/blueprint') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid blueprint token.' });
       const length = integer(req.headers['content-length']);
-      if (!length || length > 96 * 1024) return json(res, 413, { error: 'The blueprint exceeds the local limit.' });
+      if (!length || length > draftLimit) return json(res, 413, { error: 'The blueprint exceeds the local limit.' });
       try {
+        const revision = generation;
+        if (url.searchParams.has('generation') && integer(url.searchParams.get('generation')) !== revision) {
+          return json(res, 409, { error: 'The index changed. Review the blueprint again.' });
+        }
         const chunks = [];
         for await (const part of req) chunks.push(part);
         const plan = reviewBlueprint(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        await verifyBlueprintLinks(plan, indexes, indexedSource);
+        if (revision !== generation) return json(res, 409, { error: 'The index changed. Review the blueprint again.' });
         const id = randomBytes(12).toString('base64url');
         if (plans.size >= 12) plans.delete(plans.keys().next().value);
         plans.set(id, plan);
@@ -751,6 +760,17 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         });
       }
       payload = { total: matches.length, items };
+    }
+    if (route === '/api/blueprint-files' && integer(options.generation) === generation) payload = blueprintFiles(index, options);
+    if (route === '/api/blueprint-identity' && indexed()) payload = blueprintSource(index, index.files[id]);
+    if ((route === '/api/blueprint-source' || route === '/api/blueprint-related-tests') && integer(options.generation) === generation) {
+      try {
+        const link = sourceIdentity(JSON.parse(options.link));
+        payload = await resolveBlueprintSource(indexes, link, indexedSource);
+        if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the blueprint.' });
+        if (route === '/api/blueprint-related-tests') payload = payload.state === 'matched' && payload.release === release ?
+          relatedBlueprintTests(index, payload.id) : { total: 0, items: [] };
+      } catch { return json(res, 400, { error: 'Invalid blueprint source.' }); }
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);

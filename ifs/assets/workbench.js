@@ -776,9 +776,8 @@ async function loadDetail(sectionId) {
     const pathButtons = el('div', undefined, 'controls');
     pathButtons.append(button('Start path here', () => { setTrace('from', file, release); }),
       button('End path here', () => { setTrace('to', file, release); }));
-    if (['client', 'projection', 'fragment', 'entity', 'plsql', 'plsvc', 'views', 'storage', 'ddlsource'].includes(file.kind)) {
-      pathButtons.append(button('Add to blueprint', () => addBlueprintStep(file)));
-    }
+    const inspectedGeneration = state.generation;
+    pathButtons.append(button('Add to blueprint', () => addBlueprintStep(file, release, inspectedGeneration)));
     const graphControls = el('section', undefined, 'controls');
     const settings = state.focus.map ??= { direction: 'both', depth: '2', kind: '' };
     const dir = choose('Direction', [['both', 'Both'], ['outgoing', 'Dependencies'], ['incoming', 'Dependents']], settings.direction);
