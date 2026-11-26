@@ -11,6 +11,12 @@ test('IFS map registers a local provider and uses the public Floorplan graph que
     { id:'service',label:'Service',kind:'api',summary:'Routine',stats:{files:1,loc:8} }],
     files: [], routes: [], links: [{ a:'n:demo', b:'n:service', k:'call', w:1 }], ifs: { filesByNode: {}, home: '/', items: {}, localAi: false } };
   const query = scope.createGraphQuery(graph);
+  const indexed = scope.createGraphQuery({ ...graph, project: { name: 'Demo' }, meta: {
+    ifsMapLevel: 'components', counts: { files: 3, loc: 38, projectionFiles: 1 } },
+    nodes: graph.nodes.map(n => ({ ...n, stats: { ...n.stats, projectionFiles: 1 } })) });
+  assert.equal(indexed.overview().counts.files, 3);
+  assert.equal(indexed.show('n:demo').size.projectionFiles, 1);
+  assert.equal(indexed.show('n:demo').endpoints, undefined);
   let provider;
   scope.window = { Floorplan: { graph, query, state: {}, addHeaderButton() {}, addPanelSection() {},
     refreshPanel() {}, setAskProvider(label, implementation) { assert.equal(label,'IFS index'); provider = implementation; } } };

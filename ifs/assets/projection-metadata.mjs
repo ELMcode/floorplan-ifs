@@ -100,14 +100,16 @@ function decodeExport(buffer) {
 }
 
 export function projectionMetadataPanel(source, openLine, { el, button, fillTable }) {
-  const panel = el('details', undefined, 'reference-group');
+  const panel = el('details', undefined, 'tool-disclosure');
   panel.append(el('summary', 'Compare projection with OData metadata'));
+  const form = el('div', undefined, 'tool-form');
+  panel.append(form);
   if (!source || !source.sets.length) {
-    panel.append(el('p', source ? 'This projection file has no indexed top-level entity sets.' :
+    form.append(el('p', source ? 'This projection file has no indexed top-level entity sets.' :
       'The projection declaration could not be verified against the current source. Reindex if the file changed.'));
     return panel;
   }
-  panel.append(el('p', 'In your normal IFS browser session, locate ' + source.name +
+  form.append(el('p', 'In your normal IFS browser session, locate ' + source.name +
     ' in API Explorer and save its .svc/$metadata XML. Select the file here to compare direct entity sets in this source. The browser reads the file locally.'));
   const picker = el('input');
   picker.type = 'file';
@@ -138,6 +140,7 @@ export function projectionMetadataPanel(source, openLine, { el, button, fillTabl
       result.append(table, more);
     } catch (error) { if (picker.files[0] === file) result.textContent = error.message; }
   });
-  panel.append(label, result);
+  form.append(label);
+  panel.append(result);
   return panel;
 }

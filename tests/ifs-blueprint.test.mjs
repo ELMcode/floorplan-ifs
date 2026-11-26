@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewBlueprint, renderBlueprint } from '../ifs/lib/blueprint.mjs';
+import { readDraft, saveDraft } from '../ifs/lib/blueprint-model.mjs';
+
+test('local drafts preserve unfinished steps, references and acceptance evidence', () => {
+  const model = { title: '', reference: 'CRIM-007', summary: 'Verify behavior after uplift',
+    steps: [{ name: '', component: '', kind: 'projection', note: '', test: '', dependsOn: [] },
+      { name: 'Verify', component: 'DEMO', kind: 'test', note: '', test: 'Review the response', dependsOn: [0] }] };
+  const bytes = saveDraft(model);
+  assert.deepEqual(readDraft(bytes), model);
+  assert.throws(() => readDraft('{}'), /editable/);
+  assert.throws(() => readDraft(bytes.replace('"CRIM-007"', '"'+ 'A'.repeat(81) + '"')), /size limit/);
+  model.steps[1].dependsOn = [2];
+  assert.throws(() => saveDraft(model), /prerequisite/);
+});
 
 test('IFS blueprint review spots a cycle, missing evidence and schema dependency ordering', () => {
   const plan = reviewBlueprint({ title: 'Warehouse change', steps: [

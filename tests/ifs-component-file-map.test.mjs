@@ -52,6 +52,18 @@ test('empty filtered maps can be reopened and filtered in the viewer; exports om
   assert.doesNotMatch(offline, /ifs-map-filters|"filesByNode"/);
 });
 
+test('downloaded file maps keep file names and omit source directories, editor actions, and parent links', () => {
+  const index = fixture();
+  index.files[0].path = 'internal/source/Unit00.plsql';
+  const options = { level: 'files', component: 'HOME', parentMap: '/map?component=DEMO', q: 'Unit00' };
+  const live = renderIfsMap(index, 0, 42, options);
+  assert.match(live, /internal\/source\/Unit00\.plsql/);
+  assert.match(live, /ifs-map-source\.js/);
+  const exported = renderIfsMap(index, 0, 42, { ...options, export: '1' });
+  assert.match(exported, /Unit00\.plsql/);
+  assert.doesNotMatch(exported, /internal\/source|ifs-map-source\.js|data-ifs-editor|parentMap|\/api\/source\?/);
+});
+
 test('continuous scope includes every owned file and direct external neighbor and preserves typed evidence counts', () => {
   const index = fixture();
   const repeat = { ...index.out[0][1], line: 3 };

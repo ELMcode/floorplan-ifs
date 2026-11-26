@@ -15,7 +15,7 @@
     .ifs-walk-status { color:var(--text-2) }
   `;
   document.head.append(css);
-  window.ifsFileWalk = (id, title) => {
+  window.ifsFileWalk = (id, title, initialDirection = 'outgoing') => {
     if (!Number.isSafeInteger(id)) return;
     const element = (tag, text) => {
       const el = document.createElement(tag);
@@ -40,6 +40,7 @@
     direction.setAttribute('aria-label', 'Link direction');
     direction.add(new Option('Uses', 'outgoing'));
     direction.add(new Option('Used by', 'incoming'));
+    direction.value = initialDirection === 'incoming' ? 'incoming' : 'outgoing';
     const search = element('input');
     search.type = 'search';
     search.placeholder = 'Find a connected file…';
@@ -54,9 +55,8 @@
     const previous = button('Previous', () => load(Math.max(0, offset - size)));
     const next = button('Next', () => load(offset + size));
     const draw = button('Map this path', () => {
-      const params = new URLSearchParams({ release: cfg.release, generation: cfg.generation, id: path[0].id,
-        trail: path.slice(1).map(step => step.hop).join(',') });
-      location.assign('/map?' + params);
+      location.assign(window.ifsMapNavigation.child(cfg, { id: path[0].id,
+        trail: path.slice(1).map(step => step.hop).join(',') }, { s: 'n:artifact-' + path[0].id }));
     });
     const restart = button('Start here', () => { path.splice(0, path.length - 1); reset(); });
     nav.append(previous, next, draw, restart);

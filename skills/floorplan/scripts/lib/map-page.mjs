@@ -34,7 +34,7 @@ function loadTemplate() {
 
 const scripts = new Map();
 
-export function renderMap(graph, { extensions, policy = 'local' } = {}) {
+export function renderMap(graph, { extensions, styles = [], policy = 'local' } = {}) {
   template ??= loadTemplate();
   extensions ??= fs.readdirSync(path.join(assets, 'ui')).filter(n => n.endsWith('.js')).sort().map(n => 'ui/' + n);
   const ui = extensions.map(name => {
@@ -47,6 +47,7 @@ export function renderMap(graph, { extensions, policy = 'local' } = {}) {
     return scripts.get(key);
   }).join('\n');
   const html = template
+    .replace('</head>', () => styles.map(file => '<style>' + fs.readFileSync(file, 'utf8') + '</style>').join('') + '</head>')
     .replace(/__FLOORPLAN_TITLE__/g, () => escapeHtml(graph.project.name + ' map'))
     .replace('<!--__UI_EXTENSIONS__-->', () => ui)
     .replace('/*__FLOORPLAN_DATA__*/null', () => scriptJson(graph));

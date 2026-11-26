@@ -58,7 +58,6 @@ async function renderAdvanced(current) {
   })), resultNavigation(data));
 }
 
-const stepKinds = ['client','projection','fragment','entity','plsql','plsvc','views','storage','ddlsource','test','documentation'];
 const emptyStep = { name: '', component: '', kind: 'plsql', note: '', test: '', dependsOn: [] };
 function blueprint() {
   state.blueprint ??= { title: '', summary: '', steps: [{ ...emptyStep }] };
@@ -91,15 +90,19 @@ function planField(labelText, value, update, max, multi = false) {
   return label;
 }
 
-function renderBlueprintView() {
+async function renderBlueprintView() {
+  const revision = state.resultRequest;
+  const { draftControls, draftKinds } = await import('/blueprint-draft.mjs');
+  if (revision !== state.resultRequest || state.view !== 'blueprint') return;
   const model = blueprint();
   const box = el('div', undefined, 'trace blueprint-form');
   box.append(el('h2', 'IFS change blueprint'), el('p', 'Plan the Cust changes and record how each outcome will be verified.'),
     planField('Title', model.title, text => { model.title = text; }, 120),
+    planField('Project reference (optional)', model.reference || '', text => { model.reference = text; }, 80),
     planField('Objective', model.summary, text => { model.summary = text; }, 800, true));
   for (const [id, step] of model.steps.entries()) {
     const block = el('fieldset');
-    const kind = choose('Artifact', stepKinds.map(x => [x, x]), step.kind);
+    const kind = choose('Artifact', draftKinds.map(x => [x, x]), step.kind);
     kind.input.addEventListener('change', () => { step.kind = kind.input.value; });
     const prerequisites = el('div', undefined, 'row-actions');
     for (const [i, candidate] of model.steps.entries()) {
@@ -145,7 +148,11 @@ function renderBlueprintView() {
     finally { review.disabled = false; }
   }, 'primary');
   controls.append(add, undo, review);
-  box.append(controls, output);
+  box.append(controls, output, draftControls({ model, el, button, replace(next) {
+    state.planUndo = structuredClone(model);
+    state.blueprint = next;
+    renderResults();
+  } }));
   $('results').replaceChildren(box);
 }
 

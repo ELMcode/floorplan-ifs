@@ -270,6 +270,7 @@ export function selectStudioEngine(discovery, selection = 'auto') {
   const publicCopy = ({ id, target, build, location }) => ({ id, target, build, location });
   const selectionInfo = { mode: selection, basis: evidence.basis, value: evidence.value, targets: evidence.targets,
     canInstall: Boolean(java && verifier),
+    prerequisites: { java: Boolean(java), verifier: Boolean(verifier) },
     selected: copy && publicCopy(copy), automatic: preferred && publicCopy(preferred),
     installed: copies.map(publicCopy), offers };
   return { inventory, status, selectionInfo, ...(value === 'ready' && {

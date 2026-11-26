@@ -30,7 +30,6 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
   changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
-const kitUrl = 'https://marketplace.visualstudio.com/items?itemName=IFS.ifsclouddevelopmentkit';
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -636,7 +635,7 @@ function studioPanel(file, release, target) {
   const panel = el('section');
   const status = el('p', target + ' · Validates the selected artifact with locally available dependencies.');
   status.setAttribute('role', 'status');
-  const results = el('ul');
+  const results = el('ul', undefined, 'detail-list');
   const run = button('Run IFS validation', async () => {
     run.disabled = true;
     results.replaceChildren();
@@ -724,7 +723,7 @@ function studioReviewPanel(file, release, target) {
     finally { download.disabled = false; }
   });
   controls.append(download);
-  const report = el('details');
+  const report = el('details', undefined, 'studio-report');
   const choose = el('input');
   choose.type = 'file';
   choose.accept = '.txt,text/plain';
@@ -732,7 +731,7 @@ function studioReviewPanel(file, release, target) {
   label.append(choose);
   const feedback = el('p');
   feedback.setAttribute('role', 'status');
-  const findings = el('ul');
+  const findings = el('ul', undefined, 'detail-list');
   choose.addEventListener('change', async () => {
     const saved = choose.files[0];
     findings.replaceChildren();
@@ -744,14 +743,16 @@ function studioReviewPanel(file, release, target) {
       const result = readStudioOutput(await saved.text(), file.path.split('/').at(-1));
       if (choose.files[0] !== saved) return;
       const counts = result.counts;
-      feedback.textContent = counts ? 'Imported Studio output · ' + counts.errors + ' errors · ' + counts.warnings +
-        ' warnings · ' + counts.info + ' info · ' + result.diagnostics.length + ' linked lines.' :
+      feedback.textContent = counts ? 'Imported Studio output · Errors ' + counts.errors + ' · Warnings ' + counts.warnings +
+        ' · Info ' + counts.info + ' · Linked lines ' + result.diagnostics.length :
         'Studio included this file without an explicit diagnostic count.';
       for (const diag of result.diagnostics) findings.append(detailRow(el('span', diag.message), 'Priority ' + diag.priority +
         ' · ' + diag.name, button('L' + diag.line, () => showSource(file.id, diag.line, release), 'link')));
     } catch (error) { if (choose.files[0] === saved) feedback.textContent = error.message; }
   });
-  report.append(el('summary', 'Import Studio output'), el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  const form = el('div', undefined, 'tool-form');
+  form.append(el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  report.append(el('summary', 'Import Studio output'), form);
   panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location, report);
   return panel;
 }
@@ -1107,193 +1108,12 @@ function updateEngineIndicator() {
   $('engines').dataset.engineState = current?.studio ? 'available' : current ? 'unavailable' : 'pending';
 }
 
-function engineBuildLabel(copy) {
-  return [copy.target, copy.build ?? 'Build unknown', copy.location].join(' · ');
-}
-
-function enginePicker(selection, index, update) {
-  const section = el('dd');
-  const compatible = selection.installed.filter(copy => selection.targets.includes(copy.target));
-  const label = el('label', 'Validation engine for this session');
-  const select = el('select');
-  select.id = 'engine-choice-' + index;
-  label.htmlFor = select.id;
-  select.add(new Option('Automatic' + (selection.automatic ? ' · ' + engineBuildLabel(selection.automatic) : ''), 'auto'));
-  for (const copy of compatible) select.add(new Option(engineBuildLabel(copy), copy.id));
-  if (selection.mode !== 'auto' && !selection.selected) select.add(new Option('Previously selected build unavailable', selection.mode));
-  select.value = selection.mode;
-  select.disabled = compatible.length === 0 && selection.mode === 'auto';
-  select.addEventListener('change', () => update(select, url('/api/studio/select', { build: select.value }, index)));
-  const evidence = [selection.basis, selection.value].filter(Boolean).join(' · ');
-  const policy = selection.targets.length > 1 ? 'Automatic selection prefers ' + selection.targets[0] +
-    ' when installed, then ' + selection.targets[1] + '.' : selection.targets.length ? 'Required target ' + selection.targets[0] + '.' :
-    'Provide the release target in workspace settings.';
-  section.append(el('p', evidence + '. ' + policy), label, select);
-  return section;
-}
-
-function showEngineDownload(job) {
-  const active = job && 'install-' + job.release + '-' + job.target + '-' + job.build;
-  for (const button of document.querySelectorAll('#engine-details [data-installable]')) {
-    button.disabled = Boolean(job) || button.dataset.installable !== 'true';
-    const progress = $(button.id + '-progress');
-    progress.hidden = button.id !== active;
-    if (progress.hidden) continue;
-    const bar = progress.querySelector('progress');
-    const size = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
-    const text = job.phase === 'download' ? 'Downloading ' + size(job.received) + (job.total ? ' of ' + size(job.total) : '') :
-      { connect: 'Connecting to IFS…', verify: 'Checking build, signature and runtime target…', register: 'Selecting the verified generator…' }[job.phase];
-    if (job.phase === 'download' && job.total) { bar.max = job.total; bar.value = job.received; }
-    else bar.removeAttribute('value');
-    bar.setAttribute('aria-valuetext', text);
-    progress.querySelector('span').textContent = text;
-  }
-}
-
-function engineCatalog(releases, update) {
-  const catalog = el('details');
-  catalog.append(el('summary', 'Installed engines and IFS download catalogue'));
-  const installed = new Map(), offers = new Map();
-  for (const { studioSelection: selection } of releases) {
-    if (!selection) continue;
-    for (const copy of selection.installed) installed.set(copy.id, copy);
-    for (const offer of selection.offers) offers.set(offer.target + '/' + offer.build, offer);
-  }
-  function list(heading, items, empty) {
-    catalog.append(el('h3', heading));
-    if (!items.length) { catalog.append(el('p', empty)); return; }
-    const rows = el('ul');
-    for (const item of items) rows.append(item);
-    catalog.append(rows);
-  }
-  list('Installed locally', [...installed.values()].map(copy => el('li', engineBuildLabel(copy))),
-    'No local installation detected.');
-  list('Saved Development Kit catalogue', [...offers.values()].map(offer => {
-    const row = el('li', [offer.target, offer.build ?? 'Build unknown'].join(' · '));
-    if (offer.download) {
-      const link = anchor('Download from IFS', offer.download, 'link');
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.setAttribute('aria-label', 'Download ' + offer.target + ' from IFS');
-      row.append(' · ', link);
-    }
-    const eligible = releases.map((release, index) => ({ ...release, index }))
-      .filter(release => offer.download && offer.build && release.studioSelection?.targets.includes(offer.target));
-    for (const release of eligible) {
-      const exists = release.studioSelection.installed.some(copy => copy.location === 'Workbench cache' && copy.target === offer.target && copy.build === offer.build);
-      if (exists) { row.append(' · Installed in workbench'); continue; }
-      const job = { release: release.index, target: offer.target, build: offer.build, phase: 'connect' };
-      const install = button('Install and use for ' + release.label, () => update(install,
-        url('/api/studio/install', { target: offer.target, build: offer.build }, release.index), 'Installing the IFS generator…', job));
-      install.id = 'install-' + release.index + '-' + offer.target + '-' + offer.build;
-      install.dataset.installable = String(Boolean(release.studioSelection.canInstall));
-      install.disabled = !release.studioSelection.canInstall;
-      if (install.disabled) install.title = 'Install Java 11+ and the official Development Kit signature verifier first.';
-      const progress = el('div', undefined, 'engine-download-progress');
-      progress.id = install.id + '-progress';
-      progress.hidden = true;
-      const bar = el('progress');
-      bar.setAttribute('aria-label', 'IFS generator installation');
-      progress.append(bar, el('span'));
-      row.append(' ', install, progress);
-    }
-    return row;
-  }), 'Open the IFS Cloud Development Kit to check available targets.');
-  if (offers.size) {
-    const license = anchor('IFS Development Tools License Agreement', 'https://developer.ifs.com/assets/pages/development_license_agreement.pdf', 'link');
-    license.target = '_blank'; license.rel = 'noopener noreferrer';
-    const note = el('p', 'Installing downloads a generator from IFS into your private workbench cache under the ');
-    note.append(license, '.');
-    catalog.append(note);
-  }
-  return catalog;
-}
-
-function renderEngines() {
-  const body = $('engine-details');
-  body.replaceChildren();
-  const items = state.info?.releases ?? [];
-  const list = el('dl');
-  for (const [index, release] of items.entries()) {
-    const engine = release.studioEngine;
-    const item = el('div');
-    item.append(el('dt', release.label), el('dd', engineDescription(release, engine)));
-    if (release.studioSelection) item.append(enginePicker(release.studioSelection, index, update));
-    if (release.studioReviewTarget) {
-      const ide = release.studioDesktop;
-      const installed = ide ? 'Developer Studio ' + ide.edition + (ide.build ? ' · build ' + ide.build : '') + ' detected' : 'Developer Studio manual review';
-      const action = ide?.offlineProject ? 'Open review project in offline Studio' : ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
-      item.append(el('dd', installed + ' · Open an artifact, select Tools, then choose “' + action + '”. Confirm ' +
-        release.studioReviewTarget + ' in Project Properties.'));
-    }
-    list.append(item);
-  }
-  if (items.length) body.append(list);
-  else body.append(el('p', 'Release status appears once your workspace is indexed.'));
-  const help = el('p');
-  help.append('In the IFS Cloud Development Kit, run ', el('kbd', 'IFS: Select Code Generator Target Version', 'kbd'),
-    ' to install a target offered by IFS. Then refresh local engines here.');
-  const controls = el('div', undefined, 'controls');
-  const official = anchor('Open Development Kit', kitUrl);
-  official.target = '_blank';
-  official.rel = 'noopener noreferrer';
-  const status = el('p');
-  status.setAttribute('role', 'status');
-  async function update(control, route, progress = 'Checking installed engines…', job) {
-    control.disabled = true;
-    status.textContent = progress;
-    if (job) { state.pendingEngineInstall = job; showEngineDownload(job); }
-    try {
-      const result = await request(route, { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
-      if (job) state.pendingEngineInstall = undefined;
-      state.info = await request('/api/state');
-      updateEngineIndicator();
-      renderEngines();
-      if (route.startsWith('/api/studio/install?')) {
-        $('engine-action-status').textContent = 'Installed, verified and selected · ' + engineBuildLabel(result.studioSelection.selected);
-        $('engine-choice-' + new URL(route, location.href).searchParams.get('release'))?.focus();
-      } else $(control.id)?.focus();
-      if (state.focus?.kind === 'finding') await loadFindingContext(state.focus);
-      else if (state.focus?.kind === 'component') loadComponentDetails(state.focus);
-      else if (state.focus && state.focus.kind !== 'object') await loadDetail();
-    } catch (error) {
-      if (job) { state.pendingEngineInstall = undefined; showEngineDownload(); }
-      $('engine-action-status').textContent = error.message;
-      control.disabled = false;
-    }
-  }
-  const refresh = button('Refresh local engines', () => update(refresh, '/api/studio/refresh'));
-  status.id = 'engine-action-status';
-  refresh.id = 'refresh-local-engines';
-  refresh.disabled = !state.info;
-  controls.append(refresh, official);
-  body.append(engineCatalog(items, update), help, controls, status);
-  showEngineDownload(state.info?.generatorInstall ?? state.pendingEngineInstall);
-}
-
-function engineDescription(release, engine) {
-  const target = engine?.target ?? release.studio;
-  if (release.studio) return 'Native validation available · ' + (release.studioSelection?.selected ?
-    engineBuildLabel(release.studioSelection.selected) : release.studio);
-  if (!target) return 'Static analysis · Release could not be matched to an IFS engine';
-  const reason = {
-    'selection-missing': 'The selected build is unavailable. Choose another build or Automatic.',
-    'missing-engine': engine?.catalog === 'not-listed' ? 'The local Development Kit catalogue does not offer this target.' :
-      engine?.catalog === 'listed' ? 'This target is listed in the Development Kit and is awaiting installation.' :
-        'A matching installed engine was not found.',
-    'missing-java': 'A compatible Java installation is required.',
-    'missing-verifier': 'The Development Kit signature verifier is required.',
-    'discovery-error': 'The installed engines could not be inspected.',
-  }[engine?.status] ?? 'No matching local engine is ready.';
-  return target + ' · ' + reason + ' Static analysis is available.';
-}
-
 async function poll() {
   let delay = 1600;
   try {
     const data = await request('/api/state');
     state.info = data;
-    if ($('engine-dialog').open) showEngineDownload(data.generatorInstall ?? state.pendingEngineInstall);
+    if ($('engine-dialog').open) syncEngineDialog();
     $('cancel-scan').hidden = !data.canCancel;
     $('reveal-cache').hidden = !data.hasCache;
     if (!data.canCancel) $('cancel-scan').disabled = false;
@@ -1408,7 +1228,7 @@ document.addEventListener('keydown', event => {
   $('search').focus();
 });
 $('engines').addEventListener('click', () => {
-  renderEngines();
+  renderEngines(state.release);
   $('engine-dialog').showModal();
 });
 $('delivery-browse').addEventListener('click', async () => {

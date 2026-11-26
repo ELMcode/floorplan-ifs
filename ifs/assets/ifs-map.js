@@ -1,13 +1,18 @@
 (() => {
   const map = window.Floorplan;
   const cfg = map.graph.ifs;
+  const nav = window.ifsMapNavigation;
   const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
   const review = source?.get('findingType');
   const fromFinding = ['diagnostic', 'upgrade', 'forecast'].includes(review) &&
     /^\d+$/.test(source.get('finding') ?? '') && /^\d+$/.test(source.get('reviewRelease') ?? '') &&
     /^\d+$/.test(source.get('id') ?? '');
-  const back = map.addHeaderButton({ label: fromFinding ? 'Back to finding' : 'IFS workbench', icon: fromFinding ? 'left' : 'home',
-    title: fromFinding ? 'Return to this finding and its source evidence' : 'Return to the IFS workbench', onClick() {
+  const parentMap = nav?.parent(cfg) || (cfg.fileScope ? nav.mapUrl(cfg, {}, { s: 'n:component-' + cfg.fileScope.component }) :
+    cfg.focus ? nav.mapUrl(cfg, { level: 'files', mode: 'continuous', component: cfg.focus.component }, { file: cfg.focus.id }) : null);
+  const backLabel = fromFinding ? 'Back to finding' : parentMap ? nav.parentLabel(parentMap) : 'IFS workbench';
+  const back = map.addHeaderButton({ label: backLabel, icon: fromFinding || parentMap ? 'left' : 'home',
+    title: fromFinding ? 'Return to this finding and its source evidence' : backLabel, onClick() {
+      if (!fromFinding && parentMap) { location.assign(parentMap); return; }
       if (!fromFinding) { location.assign(cfg.home); return; }
       const params = new URLSearchParams({ release: source.get('reviewRelease'), generation: cfg.generation,
         view: { diagnostic: 'issues', upgrade: 'changes', forecast: 'replay' }[review], findingType: review, finding: source.get('finding') });
@@ -33,10 +38,11 @@
     const scope = cfg.fileScope;
     const current = new URL(location.href);
     map.addHeaderButton({ label: 'Continuous canvas', icon: 'feature', title: 'Explore every matching file and direct external neighbor', onClick() {
-      const url = new URL(current);
+      const url = new URL(location.href);
       url.searchParams.set('mode', 'continuous');
       url.searchParams.delete('page');
-      url.hash = '';
+      const file = cfg.filesByNode[map.state.selected];
+      url.hash = file === undefined ? '' : 'file=' + file;
       location.assign(url);
     } });
     const visit = (url, page) => {
@@ -93,17 +99,49 @@
   }
   map.addHeaderButton({ label: 'Export', svg: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
+    local.searchParams.delete('parentMap');
     location.assign(local);
   } });
+  function drill(target) {
+    if (!cfg.items[target]) return null;
+    const file = cfg.filesByNode[target];
+    if (file === undefined && target.startsWith('n:component-')) return { label: 'Open file map',
+      href: nav.child(cfg, { component: target.slice('n:component-'.length), level: 'files' }) };
+    if (file !== undefined && (target.startsWith('n:object-') || file !== cfg.focus?.id)) return { label: 'Open file impact map',
+      href: nav.child(cfg, { id: file, direction: 'both' }, { s: 'n:artifact-' + file }) };
+    return null;
+  }
+  map.setItemOpener?.(target => {
+    const next = drill(target);
+    if (next) { location.assign(next.href); return true; }
+    const file = cfg.filesByNode[target];
+    if (file === undefined) return false;
+    nav.preview(cfg, file, cfg.linesByNode[target] || 1);
+    return true;
+  });
   map.addPanelSection('item', target => {
     const item = cfg.items[target];
     if (!item) return null;
     const file = cfg.filesByNode[target];
-    return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button>' +
-      (file !== undefined ? '<button class="btn soft" data-ifs-walk>Follow file links</button>' : '') + '</div></div>',
+    const next = drill(target);
+    return { top: true, html: '<div class="sec"><div class="actions">' +
+      (next ? '<a class="btn primary" data-ifs-drill></a>' : '') +
+      (file !== undefined ? '<button class="btn ' + (next ? 'soft' : 'primary') + '" data-ifs-source>View source</button>' +
+        '<button class="btn soft" data-ifs-editor>Open in VS Code</button><button class="btn soft" data-ifs-walk>Follow file links</button>' : '') +
+      '<button class="btn soft" data-ifs-detail>Open in IFS workbench</button></div><p role="status" data-ifs-source-status></p></div>',
       bind(el) {
+        if (next) {
+          const link = el.querySelector('[data-ifs-drill]');
+          link.href = next.href;
+          link.textContent = next.label;
+          // Highlight controls can update the address without rebuilding the inspector.
+          link.onclick = () => { link.href = drill(target).href; };
+        }
         el.querySelector('[data-ifs-detail]').onclick = () => location.assign(item);
-        if (file !== undefined) el.querySelector('[data-ifs-walk]').onclick = () => window.ifsFileWalk(file, map.query.brief(target)?.name);
+        if (file !== undefined) {
+          nav.bindSource(el, cfg, file, cfg.linesByNode[target] || 1);
+          el.querySelector('[data-ifs-walk]').onclick = () => window.ifsFileWalk(file, map.query.brief(target)?.name);
+        }
       } };
   });
   map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, mode, progress, signal }) => {

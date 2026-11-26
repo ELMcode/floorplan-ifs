@@ -279,7 +279,17 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 .row .rd { color: var(--text-3); font-size: 12.5px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 1px; }
 .row .rp { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .rc { font-size: 12px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.more { color: var(--text-4); font-size: 12.5px; padding: 6px 10px; }
+.more { align-self:flex-start; margin:4px 10px; }
+.relation-types { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:4px; }
+.row .rt > .rn { display:block; }
+.relation-type { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--text-2); }
+.relation-type .dot { width:7px; height:7px; margin:0; }
+.relation-scope { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; color:var(--text-3); font-size:12px; margin:0 0 7px; line-height:1.5; }
+.relation-index { color:var(--text-2); background:transparent; border:0; padding:4px 0; text-decoration:underline; text-underline-offset:3px; cursor:pointer; font:inherit; }
+.relation-index-list { max-height:42vh; overflow:auto; margin-top:8px; }
+.relation-index-list .rd { display:block; overflow:visible; overflow-wrap:anywhere; }
+.ifs-stats { grid-template-columns:repeat(auto-fit,minmax(78px,1fr)); }
+.ifs-stats b { overflow-wrap:anywhere; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); background: rgba(var(--ink), .05); border-radius: 999px; padding: 3px 10px; }
 .callout { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.55; }
@@ -375,6 +385,7 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 #modal .box { width: min(620px, 100%); max-height: min(80vh, 760px); overflow: auto; border-radius: var(--r-panel); background: var(--modal-bg); animation: menuIn .3s var(--ease); padding: 22px 24px 20px; }
 #modal h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; letter-spacing: -.015em; }
 #modal .mb { color: var(--text-2); line-height: 1.6; }
+#modal .btn[hidden] { display:none; }
 #modal pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; line-height: 1.55; background: rgba(var(--ink), .05); border-radius: 14px; padding: 14px 16px; color: var(--text); margin: 12px 0 0; max-height: 46vh; overflow: auto; }
 #modal .ma { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
 #toast { position: fixed; left: calc((100% - var(--pw)) / 2); bottom: 96px; transform: translateX(-50%); z-index: 50; padding: 10px 16px; border-radius: 999px; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity .25s var(--ease), transform .3s var(--ease); }
@@ -541,6 +552,15 @@ const Cap = (t) => t[0].toUpperCase() + t.slice(1);
 if (!G) { document.body.innerHTML = '<p style="padding:2rem">No data. Run build.mjs.</p>'; return; }
 // a blueprint: planned from a PRD, so its files don't exist yet (no line counts, nothing to open in an editor)
 const PLAN = !!G.meta.blueprint;
+const ifsLevel = G.meta.ifsMapLevel;
+const ifsItemLabel = { components: 'Component', files: 'File', objects: 'Object' }[ifsLevel];
+if (ifsItemLabel) {
+  const searchButton = document.getElementById('search-btn');
+  const label = 'Search ' + ifsLevel + ' on this map';
+  searchButton.setAttribute('aria-label', label);
+  searchButton.querySelector('.st').textContent = label;
+  document.getElementById('search').placeholder = label + '…';
+}
 // an exported copy (serve.mjs --export, or the Export button): read-only, for people without Claude or Codex
 const EXPORTED = G.meta.exported || null;
 // set when an exported copy is embedded in a page that takes its "Ask about this" (see askHost)
@@ -555,7 +575,8 @@ const KINDS = ['import', 'http', 'call', 'rpc', 'event', 'queue', 'data', 'confi
 // connection names: plain by default, developer terms when "Show technical detail" is on
 const KIND_TECH = { contains: 'Contains', import: 'Imports', http: 'HTTP', call: 'Calls', rpc: 'RPC', event: 'Events', queue: 'Queues', data: 'Data', config: 'Config' };
 const KIND_PLAIN = { contains: 'Contains', import: 'Uses', http: 'Web requests', call: 'Calls', rpc: 'Calls', event: 'Events', queue: 'Background jobs', data: 'Reads & writes data', config: 'Settings' };
-const KIND_LABEL = new Proxy({}, { get: (_, k) => (technical() ? KIND_TECH : KIND_PLAIN)[k] || k });
+const IFS_LINK_GROUPS = { import: 'Other references', call: 'Calls and actions', data: 'Data reads and writes', config: 'Deployment and layers' };
+const KIND_LABEL = new Proxy({}, { get: (_, k) => (ifsLevel && IFS_LINK_GROUPS[k]) || (technical() ? KIND_TECH : KIND_PLAIN)[k] || k });
 let technicalFlag = false;
 const technical = () => technicalFlag;
 const METHODS = { GET: 1, POST: 1, PUT: 1, PATCH: 1, DELETE: 1, CALL: 1 };
@@ -972,10 +993,11 @@ function cardTip(id) {
   }
   const i = info(id);
   const st = statsOf(id);
-  const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
+  const kind = i.type === 'node' ? ifsItemLabel || i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
   const where = i.type === 'node' ? (i.n.paths || []).join('\n') : i.type === 'route' ? `${i.f.p}${i.r.h ? ` · ${i.r.h}()` : ''}` : i.path || '';
-  const size = !st?.files ? '' : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
-  const hints = [drillable(id) && state.container !== id ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
+  const size = !st?.files ? '' : ifsLevel === 'objects' ? plural(st.files, 'source file') : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
+  const canOpen = (drillable(id) && state.container !== id) || G.ifs?.items?.[id];
+  const hints = [canOpen ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
   return `<div class="tt">${h(i.name)}</div><div class="td" style="text-transform:capitalize">${h(kind)}${size ? ` · ${size}` : ''}</div>${where ? `<div class="tp">${h(where)}</div>` : ''}${recentTip(id)}<div class="th">${hints}</div>`;
 }
 /** Hover lines for recent work: what changed on this card and how it serves the request, or what changed inside it. */
@@ -1401,7 +1423,7 @@ function open(item) {
   if (item.startsWith('x:')) { reveal(connEntity(item)); return; }
   if (item.startsWith('m:')) return;
   if (state.container === 'q:answer' && !drillable(item)) { reveal(item); return; }
-  if (!drillable(item)) { select(item); return; }
+  if (!drillable(item)) { if (!ext.openItem?.(item)) select(item); return; }
   closeSheet();
   go(item, { zoomFrom: item });
 }
@@ -1558,15 +1580,31 @@ const routeRow = (ri, extra = '') => {
   const r = routes[ri];
   return `<a class="row" data-go="r:${ri}"><span class="method" style="--m:${methodVar(r.m)};margin-top:1px">${h(r.m)}</span><span class="rt"><div class="rn">${h(r.name)}</div>${r.d ? `<div class="rd">${h(r.d)}</div>` : ''}<div class="rp">${h(r.p)}</div></span>${extra ? `<span class="rc">${extra}</span>` : ''}</a>`;
 };
-const listSec = (title, rows, count, max = 30) => rows.length ? `<div class="sec"><h3>${h(title)} <span class="c">${count ?? rows.length}</span></h3><div class="list">${rows.slice(0, max).join('')}${rows.length > max ? `<div class="more">+${rows.length - max} more</div>` : ''}</div></div>` : '';
+const panelLists = [];
+function moreLabel(list) {
+  const remaining = list.rows.length - list.shown;
+  return `Show ${Math.min(remaining, list.pageSize)} more · ${remaining} remaining`;
+}
+function panelList(rows, pageSize) {
+  let more = '';
+  if (rows.length > pageSize) {
+    const list = { rows, shown: pageSize, pageSize };
+    const id = panelLists.push(list) - 1;
+    more = `<button type="button" class="btn soft more" data-list-more="${id}">${moreLabel(list)}</button>`;
+  }
+  return `<div class="list">${rows.slice(0, pageSize).join('')}${more}</div>`;
+}
+const listSec = (title, rows, count, max = 30) => rows.length ? `<div class="sec"><h3>${h(title)} <span class="c">${count ?? rows.length}</span></h3>${panelList(rows, max)}</div>` : '';
 const pathBox = (p) => `<div class="pp"><span>${h(p)}</span><button data-copy="${hk(p)}" title="Copy">${iconI('copy')}</button></div>`;
 function header(i) {
-  const kind = i.type === 'node' ? i.kind : i.type === 'symbol' ? i.symKind : i.type === 'route' ? 'Endpoint' : i.type === 'module' ? 'file' : i.type;
+  const ifsKind = i.type === 'node' && ifsItemLabel;
+  const kind = ifsKind || (i.type === 'node' ? i.kind : i.type === 'symbol' ? i.symKind : i.type === 'route' ? 'Endpoint' : i.type === 'module' ? 'file' : i.type);
   return `<div class="ph"><span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span><span class="kindlabel">${h(kind)}</span></div>
     <h2 class="pt">${h(i.name)}</h2>${i.desc ? `<p class="pd">${h(i.desc)}</p>` : '<p class="pd empty">No description yet.</p>'}`;
 }
 
 function renderPanel() {
+  panelLists.length = 0;
   const sel = state.selected;
   let html;
   if (sel && typeof sel === 'object' && sel.edge) html = edgePanel(state.edgeEls.get(sel.edge)?.e);
@@ -1594,13 +1632,31 @@ function renderPanel() {
   panel.innerHTML = html || '';
   extOut.forEach((o, i) => { try { o.bind?.(o.whole ? panel : panel.querySelector(`[data-ext="${i}"]`)); } catch (e) { console.error('floorplan extension', e); } });
   panel.scrollTop = 0;
-  panel.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); reveal(a.dataset.go); }));
-  panel.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
-  panel.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
-  panel.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
+  bindPanelRows(panel);
   panel.querySelector('[data-goroot]')?.addEventListener('click', () => go('root'));
   panel.querySelectorAll('[data-copy]').forEach((a) => a.addEventListener('click', () => { copy(a.dataset.copy, { select: a.previousElementSibling }).then((ok) => { if (ok) a.textContent = '✓'; }); }));
   emit('panel', { selected: sel, container: state.container });
+}
+
+function bindPanelRows(root) {
+  // Use native link keyboard behavior for both the first page and newly revealed rows.
+  for (const a of root.querySelectorAll('a[data-go], a[data-open], a[data-flow], a[data-sel]')) a.setAttribute('href', '#');
+  root.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); reveal(a.dataset.go); }));
+  root.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); open(a.dataset.open); }));
+  root.querySelectorAll('[data-flow]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); startFlow(a.dataset.flow); }));
+  root.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', (ev) => { ev.preventDefault(); select(a.dataset.sel); centerOn(a.dataset.sel); }));
+  for (const button of root.querySelectorAll('[data-list-more]')) button.onclick = () => {
+    const list = panelLists[Number(button.dataset.listMore)];
+    const page = document.createElement('template');
+    page.innerHTML = list.rows.slice(list.shown, list.shown + list.pageSize).join('');
+    bindPanelRows(page.content);
+    const first = page.content.firstElementChild;
+    list.shown = Math.min(list.rows.length, list.shown + list.pageSize);
+    button.before(page.content);
+    if (list.shown === list.rows.length) button.remove();
+    else button.textContent = moreLabel(list);
+    if (first) { if (first.tabIndex < 0) first.tabIndex = -1; first.focus(); }
+  };
 }
 
 function answerPanel() {
@@ -1619,6 +1675,10 @@ const SYSTEM_GROUPS = [
   { label: 'Developer tools', hint: 'scripts, tests, deployment', kinds: ['script', 'test', 'infra'] },
 ];
 function systemsSection(tops) {
+  if (ifsLevel) {
+    const title = { components: 'Components', files: 'Files', objects: 'Objects' }[ifsLevel];
+    return listSec(title, tops.map(item => rowFor(item)), tops.length, 12);
+  }
   const placed = new Set();
   const parts = SYSTEM_GROUPS.map((g) => {
     const items = tops.filter((t) => g.kinds.includes(info(t).kind));
@@ -1630,18 +1690,65 @@ function systemsSection(tops) {
   return `<div class="sec"><h3>Systems <span class="c">${tops.length}</span></h3>${parts.join('')}</div>`;
 }
 
+function ifsStats(stats, overview = false) {
+  const metric = (value, label) => Number.isSafeInteger(value) ? `<div><b>${value.toLocaleString('en-US')}</b><span>${label}</span></div>` : '';
+  const objects = ifsLevel === 'objects';
+  return `<div class="stats ifs-stats">${metric(stats.files, objects ? 'source files' : 'files')}${overview || !objects ? metric(stats.loc, objects ? 'lines in source files' : 'source lines') : ''}${metric(stats.projectionFiles, 'projection files')}</div>`;
+}
+
 function overviewPanel() {
   const p = G.project;
   const tops = kids.get('root') || [];
   const undescribed = G.files.filter((f) => f.auto).length + routes.filter((r) => r.auto).length;
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--accent)">${icon('feature')}</span><span class="kind">${PLAN ? 'Blueprint' : 'Codebase'}</span></div><h2 class="pt">${h(p.name)}</h2>${p.summary ? `<p class="pd">${h(p.summary)}</p>` : ''}
-      <div class="stats" style="margin-top:14px"><div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}<div><b>${fmt(routes.length)}</b><span>endpoints</span></div></div>
+      ${ifsLevel ? ifsStats(G.meta.counts, true) : `<div class="stats" style="margin-top:14px"><div><b>${fmt(G.meta.counts.files)}</b><span>${PLAN ? 'planned files' : 'files'}</span></div>${PLAN ? `<div><b>${fmt((G.screens || []).length)}</b><span>screens</span></div>` : `<div><b>${fmt(G.meta.counts.loc)}</b><span>lines</span></div>`}<div><b>${fmt(routes.length)}</b><span>endpoints</span></div></div>`}
       ${undescribed ? `<div class="callout">${undescribed} files and endpoints still use generated names. Run the skill again to describe them.</div>` : ''}</div>
     ${systemsSection(tops)}
     ${listSec('Guided flows', G.flows.map((f) => `<a class="row" data-flow="${hk(f.id)}"><span class="dot" style="background:var(--accent)"></span><span class="rt"><div class="rn">${h(f.title)}</div>${f.description ? `<div class="rd">${h(f.description)}</div>` : ''}</span><span class="rc">${f.steps.length} steps</span></a>`))}
     ${listSec('Repositories', G.meta.repos.map((r) => `<div class="row" style="cursor:default"><span class="dot" style="background:var(--text-4)"></span><span class="rt"><div class="rn">${h(r.name)}</div><div class="rp">${h(r.branch || '')} @ ${h((r.head || '').slice(0, 7))}</div></span></div>`))}
     ${p.entrypoints?.length ? listSec('Entrypoints', p.entrypoints.filter((e) => files.has(e)).map((e) => rowFor('f:' + e))) : ''}
     <div class="sec" style="color:var(--text-3);line-height:1.7;font-size:12px">Click a card to inspect it · double-click to open it<br><span class="kbd">/</span> search · <span class="kbd">⌫</span> up · <span class="kbd">F</span> fit · <span class="kbd">P</span> inspector</div>`;
+}
+
+function accumulateRelations(types, link) {
+  const entries = link.relations ? Object.entries(link.relations) : [[link.k, link.w]];
+  for (const [kind, count] of entries) {
+    const label = link.relations ? relationName(kind) : KIND_LABEL[link.k];
+    const group = types.get(kind) || { label, color: link.k, count: 0 };
+    group.count += count;
+    types.set(kind, group);
+  }
+}
+
+function relationName(kind) {
+  return kind === 'component' ? 'Deployment dependency' : humanize(kind);
+}
+
+function addConnection(groups, peer, link) {
+  const group = groups.get(peer) || { peer, count: 0, types: new Map() };
+  group.count += link.w;
+  accumulateRelations(group.types, link);
+  groups.set(peer, group);
+}
+
+function relationBadges(types) {
+  return `<span class="relation-types">${[...types.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)).map(type =>
+    `<span class="relation-type"><span class="dot" aria-hidden="true" style="background:var(--k-${KINDS.includes(type.color) ? type.color : 'import'})"></span>${h(type.label)} · ${type.count.toLocaleString('en-US')}</span>`).join('')}</span>`;
+}
+
+function connectionRows(groups) {
+  return [...groups.values()].sort((a, b) => b.count - a.count || nameOf(a.peer).localeCompare(nameOf(b.peer))).map(group => {
+    const peer = info(group.peer);
+    return `<a class="row" data-go="${hk(group.peer)}"><span class="rt"><span class="rn">${h(peer.name)}</span>${peer.desc ? `<span class="rd">${h(peer.desc)}</span>` : ''}${relationBadges(group.types)}</span></a>`;
+  });
+}
+
+function connectionSection(item, title, direction, rows) {
+  if (!ifsLevel) return listSec(title, rows);
+  const unit = { components: 'component', files: 'file', objects: 'object' }[ifsLevel];
+  const count = plural(rows.length, unit);
+  return `<div class="sec"><h3>${title}</h3><div class="relation-scope"><span>${count} on this map</span>${G.ifs ?
+    `<button type="button" class="relation-index" aria-label="Browse full index: ${title}" data-index-direction="${direction}" data-index-item="${hk(item)}">Browse full index</button>` : ''}</div>${panelList(rows, 10)}</div>`;
 }
 
 function connections(item) {
@@ -1654,12 +1761,9 @@ function connections(item) {
     if (ia === ib) continue;
     const peer = peerOf(ia ? l.b : l.a);
     const m = ia ? out : inn;
-    const key = peer + '|' + l.k;
-    const cur = m.get(key) || { peer, k: l.k, w: 0 };
-    cur.w += l.w; m.set(key, cur);
+    addConnection(m, peer, l);
   }
-  const rows = (m) => [...m.values()].sort((a, b) => b.w - a.w).map((c) => rowFor(c.peer, `${KIND_LABEL[c.k]} · ${c.w}`, `var(--k-${c.k})`));
-  return { out: rows(out), inn: rows(inn) };
+  return { out: connectionRows(out), inn: connectionRows(inn) };
 }
 
 function itemPanel(item, viaConnector) {
@@ -1674,7 +1778,8 @@ function itemPanel(item, viaConnector) {
     if (n?.paths?.length || i.d) html += pathBox(i.d ? i.d.path + '/' : n.paths.join('  '));
     if (actions.length) html += `<div class="actions">${actions.join('')}</div>`;
     html += '</div>';
-    if (s?.files) {
+    if (ifsLevel && s) html += `<div class="sec">${ifsStats(s)}</div>`;
+    else if (s?.files) {
       const langs = Object.entries(n?.stats.langs || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
       const tot = langs.reduce((a, [, v]) => a + v, 0) || 1;
       const palette = ['#a78bfa', '#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
@@ -1685,7 +1790,7 @@ function itemPanel(item, viaConnector) {
     if (n?.packages?.length || n?.hosts?.length || n?.tags?.length) html += `<div class="sec"><h3>Matched by</h3><div class="tags">${[...n.packages.map((p) => 'pkg ' + p), ...n.hosts.map((p) => 'host ' + p), ...n.tags.map((t) => '#' + t)].map((t) => `<span class="tag">${h(t)}</span>`).join('')}</div></div>`;
     html += listSec('Inside', (kids.get(item) || []).filter((k) => !k.startsWith('f:')).map((k) => rowFor(k)));
     const c = connections(item);
-    html += listSec('Used by', c.inn) + listSec('Depends on', c.out);
+    html += connectionSection(item, 'Used by', 'incoming', c.inn) + connectionSection(item, 'Depends on', 'outgoing', c.out);
     const fl = (i.d ? i.d.files : G.files.filter((f) => chain('f:' + f.p).includes(item))).slice().sort((a, b) => b.loc - a.loc);
     html += listSec(PLAN ? 'Planned files' : 'Files', fl.map((f) => rowFor('f:' + f.p, PLAN ? '' : fmt(f.loc))), fl.length, 25);
   } else if (i.type === 'file' || i.type === 'module') {
@@ -1699,10 +1804,13 @@ function itemPanel(item, viaConnector) {
     html += `</div><div class="sec"><div class="stats">${PLAN ? `<div><b>${fmt(G.links.filter((l) => l.a === fid).length)}</b><span>uses</span></div>` : `<div><b>${fmt(f.loc)}</b><span>lines</span></div>`}<div><b>${(routesByFile.get(f.p) || []).length}</b><span>endpoints</span></div><div><b>${technical() ? (f.s || []).length : fmt(G.links.filter((l) => l.b === 'f:' + f.p).length)}</b><span>${technical() ? 'exports' : 'used by'}</span></div></div>
       ${owner ? `<div class="list" style="margin-top:12px">${rowFor('n:' + owner.id, 'module')}</div>` : ''}</div>`;
     html += listSec('Endpoints', (routesByFile.get(f.p) || []).map((ri) => routeRow(ri)), undefined, 60);
-    const inL = G.links.filter((l) => l.b === fid), outL = G.links.filter((l) => l.a === fid);
-    const rowL = (l, other) => rowFor(other, l.calls?.length ? plural(l.calls.length, 'call') : KIND_LABEL[l.k], `var(--k-${l.k})`);
-    html += listSec('Used by', inL.map((l) => rowL(l, l.a)));
-    html += listSec('Depends on', outL.map((l) => rowL(l, l.b)));
+    const incoming = new Map(), outgoing = new Map();
+    for (const link of G.links) {
+      if (link.b === fid) addConnection(incoming, link.a, link);
+      if (link.a === fid) addConnection(outgoing, link.b, link);
+    }
+    html += listSec('Used by', connectionRows(incoming));
+    html += listSec('Depends on', connectionRows(outgoing));
     const handlers = new Set((routesByFile.get(f.p) || []).map((ri) => routes[ri].h));
     if (technical()) html += listSec('Exports', (f.s || []).map((s, k) => [s, k]).filter(([s]) => !handlers.has(s[0])).map(([s, k]) => `<a class="row" ${parentOf.has(`s:${f.p}#${k}`) ? `data-go="s:${hk(f.p)}#${k}"` : ''}><span class="dot" style="background:var(--n-symbol)"></span><span class="rt"><div class="rn" style="font-family:var(--mono);font-size:12px">${h(s[0])}</div>${s[4] ? `<div class="rd">${h(s[4])}</div>` : ''}</span><span class="rc">${h(s[1])} · L${s[2]}</span></a>`), undefined, 60);
   } else if (i.type === 'route') {
@@ -1735,8 +1843,11 @@ function edgePanel(e) {
   const desc = e.links.map((l) => l.desc).filter(Boolean);
   const ep = (id) => id.startsWith('x:') ? connEntity(id) : id;
   const pairs = e.links.filter((l) => l.a.startsWith('f:') || l.b.startsWith('f:'));
+  const relations = new Map();
+  if (ifsLevel) for (const link of e.links) accumulateRelations(relations, link);
   return `<div class="sec"><div class="ph"><span class="ico" style="--c:var(--k-${e.k})">${icon(e.k === 'http' ? 'route' : 'feature')}</span><span class="kind">${KIND_LABEL[e.k]} connection</span></div>
       <h2 class="pt">${h(nameOf(e.a))} → ${h(nameOf(e.b))}</h2>
+      ${relations.size ? relationBadges(relations) : ''}
       <p class="pd">${desc.length ? h(desc.join(' ')) : `${plural(e.w, 'connection')}${eps.length ? ` across ${plural(eps.length, 'endpoint')}` : ''}${e.k === 'http' && eps.length ? ', matched from call sites to route definitions' : ''}.`}</p>
       <div class="actions"><button class="btn soft" data-go="${hk(ep(e.a))}">Go to source</button><button class="btn soft" data-go="${hk(ep(e.b))}">Go to target</button></div></div>
     ${listSec('Endpoints', eps.map((x) => routeRow(x.i, plural(x.n, 'call'))), eps.length, 40)}
@@ -2351,7 +2462,7 @@ window.addEventListener('keydown', (ev) => {
   }
   else if (ev.key === 'f' || ev.key === 'F') fit(true);
   else if (ev.key === 'p' || ev.key === 'P') $('#btn-panel').click();
-  else if (ev.key === 'Enter' && typeof state.selected === 'string') open(state.selected);
+  else if (ev.key === 'Enter' && !ev.target.closest?.('a, button, summary, [role="button"]') && typeof state.selected === 'string') open(state.selected);
   else if (state.flow && ev.key === 'ArrowRight') $('#fl-next')?.click();
   else if (state.flow && ev.key === 'ArrowLeft') $('#fl-prev')?.click();
   else if (ev.key === '=' || ev.key === '+') zoomBy(1.2);
@@ -2416,7 +2527,7 @@ window.Floorplan = Object.freeze({
   info, chain, children: (id) => visibleKids(id), parentOf: (id) => parentOf.get(id), exists: (id) => Q.exists(id),
   files, nodes, routes, colorOf, iconKey,
   // html helpers
-  h, hk, revealHidden, icon, iconI, fmt, plural, md,
+  h, hk, revealHidden, icon, iconI, fmt, plural, md, relationName,
   // navigation
   go, reveal, select, open, up, fit, bringIntoView, zoomToItem: centerOn,
   render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
@@ -2432,6 +2543,7 @@ window.Floorplan = Object.freeze({
     setEngine('local', label);
   },
   setPresentation(presentation) { ext.presentation = presentation; },
+  setItemOpener(handler) { ext.openItem = handler; },
   refreshSelection: applySelection,
   // a blueprint's Change mode: whether it's available here, and putting a request in the Ask bar to finish and send
   canChange: () => canChange(),
