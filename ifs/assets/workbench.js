@@ -894,6 +894,7 @@ function notePanel(id, release, value) {
 }
 
 function askPanel(id, release, evidenceShown = false) {
+  const generation = state.generation;
   const section = el('section', undefined, 'ask-panel');
   const label = el('label', 'Ask local AI');
   const input = el('textarea');
@@ -909,17 +910,27 @@ function askPanel(id, release, evidenceShown = false) {
     send.disabled = true;
     output.replaceChildren(el('p', 'Waiting for the local model…'));
     try {
-      const result = await request(url('/api/ask', { id }, release), { method: 'POST',
+      const result = await request(url('/api/ask', { id, generation }, release), { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token }, body: JSON.stringify({ question }) });
       output.replaceChildren(el('p', result.answer, 'model-answer'));
-      if (evidenceShown) return;
+      if (result.citations.note) output.append(el('p', result.citations.note, 'evidence-note'));
+      const sources = el('div', undefined, 'row-actions');
+      for (const key of result.citations.cited) {
+        const ref = result.evidence.find(item => item.ref === key);
+        sources.append(button('[' + key + '] ' + ref.layer + ' · ' + ref.file + ' · L' + ref.line,
+          () => showSource(ref.artifact, ref.line, release, generation), 'link'));
+      }
+      if (sources.childElementCount) output.append(sources);
+      if (evidenceShown && result.responseKind !== 'index-fallback') return;
       const evidence = el('details');
+      evidence.open = result.responseKind === 'index-fallback';
       const references = el('ul', undefined, 'detail-list');
       for (const ref of result.evidence) {
         references.append(detailRow(el('span', '[' + ref.ref + ']'), ref.text,
-          button('L' + ref.line, () => showSource(ref.artifact, ref.line, release), 'link')));
+          button(ref.layer + ' · ' + ref.file + ' · L' + ref.line,
+            () => showSource(ref.artifact, ref.line, release, generation), 'link')));
       }
-      evidence.append(el('summary', 'Index evidence'), references);
+      evidence.append(el('summary', 'Facts supplied for this question'), references);
       output.append(evidence);
     } catch (error) { output.replaceChildren(el('p', error.message)); }
     finally { send.disabled = false; }
@@ -928,10 +939,10 @@ function askPanel(id, release, evidenceShown = false) {
   return section;
 }
 
-async function showSource(id, line, release = state.release) {
+async function showSource(id, line, release = state.release, generation = state.generation) {
   const { list, current } = beginSourceView('Source evidence', 'Loading source…');
   try {
-    const data = await request(url('/api/source', { id, line }, release));
+    const data = await request(url('/api/source', { id, line, generation }, release));
     if (!current()) return;
     const editor = $('editor');
     $('source-path').textContent = data.path + ' · L' + data.line;

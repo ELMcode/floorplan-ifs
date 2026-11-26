@@ -176,8 +176,13 @@
         body: JSON.stringify({ question: question.slice(0, 1200) }) });
       const model = await response.json();
       if (!response.ok) throw new Error(model.error ?? 'The local model is unavailable.');
-      const evidence = model.evidence.slice(0, 12).map(e => '[' + e.ref + '] L' + e.line + ' · ' + e.text);
-      return { title: 'IFS index answer', answer: model.answer + '\n\nEvidence\n' + evidence.map(line => '- ' + line).join('\n'),
+      const refs = new Set(model.citations.cited);
+      const fallback = model.responseKind === 'index-fallback';
+      const evidence = model.evidence.filter(e => fallback || refs.has(e.ref)).map(e =>
+        '- [' + e.ref + '] ' + e.layer + ' · ' + e.file + ' · L' + e.line + ' · ' + e.text);
+      const heading = fallback ? 'Facts supplied for this question' : 'Cited evidence';
+      const sections = [model.answer, model.citations.note, evidence.length ? heading + '\n' + evidence.join('\n') : ''];
+      return { title: 'IFS index answer', answer: sections.filter(Boolean).join('\n\n'),
         items: items.map(id => ({ id, note: index.brief(id).description })) };
     }
     const evidence = [];
