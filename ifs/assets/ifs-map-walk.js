@@ -4,6 +4,7 @@
   const css = document.createElement('style');
   css.textContent = `
     .ifs-walk { display:grid; gap:12px; min-width:0 }
+    .ifs-walk [hidden] { display:none }
     .ifs-walk :is(input,select) { font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--hair-2); border-radius:6px; padding:7px; min-width:0 }
     .ifs-walk-crumbs,.ifs-walk-nav,.ifs-walk-tools { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
     .ifs-walk-tools input { flex:1; min-width:9em }

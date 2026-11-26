@@ -511,7 +511,7 @@ html.wk svg.dim .node:not(.hl) foreignObject { opacity: .28; }
 <aside id="panel"></aside>
 <div id="panel-resize" title="Drag to resize"></div>
 <div id="ctxmenu" class="menu glass" hidden></div>
-<div id="modal"><div class="box glass"></div></div>
+<div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="box glass"></div></div>
 <div id="toast" class="glass"></div>
 <div id="palette"><div class="box glass">
   <div class="in"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="search" placeholder="Search by name, description, path or route…" autocomplete="off" spellcheck="false"></div>
@@ -2339,8 +2339,12 @@ function setTechnical(on) {
 }
 function showModal({ title = '', html = '', actions = [] } = {}) {
   const m = $('#modal'), box = m.querySelector('.box');
-  box.innerHTML = `<h2>${h(title)}</h2><div class="mb">${html}</div><div class="ma">${actions.map((a, i) => `<button class="btn ${a.primary ? 'primary' : 'soft'}" data-mi="${i}">${a.icon ? iconI(a.icon) : ''}${h(a.label)}</button>`).join('')}<button class="btn" data-close>Close</button></div>`;
-  const close = () => m.classList.remove('open');
+  const opener = document.activeElement;
+  box.innerHTML = `<h2 id="modal-title">${h(title)}</h2><div class="mb">${html}</div><div class="ma">${actions.map((a, i) => `<button class="btn ${a.primary ? 'primary' : 'soft'}" data-mi="${i}">${a.icon ? iconI(a.icon) : ''}${h(a.label)}</button>`).join('')}<button class="btn" data-close>Close</button></div>`;
+  const close = () => {
+    m.classList.remove('open');
+    if (opener?.isConnected) opener.focus();
+  };
   box.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => { const a = actions[+b.dataset.mi]; if (a.onClick?.(close) !== false && !a.keepOpen) close(); });
   box.querySelector('[data-close]').onclick = close;
   m.onmousedown = (ev) => { if (ev.target === m) close(); };
@@ -2372,6 +2376,17 @@ window.Floorplan = Object.freeze({
   info, chain, children: (id) => visibleKids(id), parentOf: (id) => parentOf.get(id), exists: (id) => Q.exists(id),
   files, nodes, routes, colorOf, iconKey,
   // html helpers
+  const controls = () => [...box.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], [tabindex="0"]')]
+    .filter(el => el.getClientRects().length > 0);
+  m.onkeydown = ev => {
+    ev.stopPropagation();
+    if (ev.key === 'Escape') { ev.preventDefault(); close(); return; }
+    if (ev.key !== 'Tab') return;
+    const items = controls();
+    if (ev.shiftKey && document.activeElement === items[0]) { ev.preventDefault(); items.at(-1)?.focus(); }
+    else if (!ev.shiftKey && document.activeElement === items.at(-1)) { ev.preventDefault(); items[0]?.focus(); }
+  };
+  controls()[0]?.focus();
   h, hk, revealHidden, icon, iconI, fmt, plural, md,
   // navigation
   go, reveal, select, open, up, fit, render: (o) => render({ keepTransform: true, ...o }), refreshPanel: () => renderPanel(),
