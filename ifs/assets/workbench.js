@@ -636,7 +636,7 @@ function studioPanel(file, release, target) {
   const panel = el('section');
   const status = el('p', target + ' · Validates the selected artifact with locally available dependencies.');
   status.setAttribute('role', 'status');
-  const results = el('ul');
+  const results = el('ul', undefined, 'detail-list');
   const run = button('Run IFS validation', async () => {
     run.disabled = true;
     results.replaceChildren();
@@ -724,7 +724,7 @@ function studioReviewPanel(file, release, target) {
     finally { download.disabled = false; }
   });
   controls.append(download);
-  const report = el('details');
+  const report = el('details', undefined, 'studio-report');
   const choose = el('input');
   choose.type = 'file';
   choose.accept = '.txt,text/plain';
@@ -732,7 +732,7 @@ function studioReviewPanel(file, release, target) {
   label.append(choose);
   const feedback = el('p');
   feedback.setAttribute('role', 'status');
-  const findings = el('ul');
+  const findings = el('ul', undefined, 'detail-list');
   choose.addEventListener('change', async () => {
     const saved = choose.files[0];
     findings.replaceChildren();
@@ -744,14 +744,16 @@ function studioReviewPanel(file, release, target) {
       const result = readStudioOutput(await saved.text(), file.path.split('/').at(-1));
       if (choose.files[0] !== saved) return;
       const counts = result.counts;
-      feedback.textContent = counts ? 'Imported Studio output · ' + counts.errors + ' errors · ' + counts.warnings +
-        ' warnings · ' + counts.info + ' info · ' + result.diagnostics.length + ' linked lines.' :
+      feedback.textContent = counts ? 'Imported Studio output · Errors ' + counts.errors + ' · Warnings ' + counts.warnings +
+        ' · Info ' + counts.info + ' · Linked lines ' + result.diagnostics.length :
         'Studio included this file without an explicit diagnostic count.';
       for (const diag of result.diagnostics) findings.append(detailRow(el('span', diag.message), 'Priority ' + diag.priority +
         ' · ' + diag.name, button('L' + diag.line, () => showSource(file.id, diag.line, release), 'link')));
     } catch (error) { if (choose.files[0] === saved) feedback.textContent = error.message; }
   });
-  report.append(el('summary', 'Import Studio output'), el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  const form = el('div', undefined, 'tool-form');
+  form.append(el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  report.append(el('summary', 'Import Studio output'), form);
   panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location, report);
   return panel;
 }

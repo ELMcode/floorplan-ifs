@@ -1,7 +1,7 @@
 'use strict';
 
 function oracleEvidencePanel(targets) {
-  const panel = el('details', undefined, 'reference-group');
+  const panel = el('details', undefined, 'tool-disclosure');
   panel.append(el('summary', 'Check the deployed Oracle object'));
   const select = choose('Database object', targets.map((target, i) => [String(i), target.name + ' · ' + target.family]), '0');
   const owner = el('input');
@@ -9,17 +9,21 @@ function oracleEvidencePanel(targets) {
   owner.maxLength = 128;
   const ownerLabel = el('label', 'Object owner');
   ownerLabel.append(owner);
+  const fields = el('div', undefined, 'tool-fields');
+  fields.append(select.label, ownerLabel);
   const prompt = el('p', 'Confirm the suggested object name. Run the SELECT in your existing read-only session and copy the METADATA_JSON value. Your database session determines the environment.');
   const query = el('textarea');
   query.readOnly = true;
   query.rows = 6;
   query.setAttribute('aria-label', 'Read-only Oracle query');
+  const queryLabel = el('label', 'Read-only Oracle query');
+  queryLabel.append(query);
   const input = el('textarea');
   input.rows = 4;
   input.maxLength = 131072;
   const inputLabel = el('label', 'METADATA_JSON result');
   inputLabel.append(input);
-  const result = el('section');
+  const result = el('section', undefined, 'tool-result');
   result.setAttribute('aria-live', 'polite');
   function target() { return { ...targets[Number(select.input.value)], owner: owner.value.trim().toUpperCase() }; }
   const generate = async () => {
@@ -61,6 +65,8 @@ function oracleEvidencePanel(targets) {
       result.append(el('p', 'Compiled lines refer to deployed Oracle code. Confirm the environment and release before comparing with local Core or Cust sources.'));
     } catch (error) { result.textContent = error.message; }
   });
-  panel.append(prompt, select.label, ownerLabel, query, copy, inputLabel, inspect, result);
+  const form = el('div', undefined, 'tool-form');
+  form.append(prompt, fields, queryLabel, copy, inputLabel, inspect, result);
+  panel.append(form);
   return panel;
 }

@@ -10,8 +10,9 @@ function beginSourceView(title, loading) {
   tools.replaceChildren();
   list.replaceChildren(el('p', loading, 'empty'));
   if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
-  return { dialog, list, tools, current: () => serial === state.sourceRequest && dialog.open };
+  list.scrollTop = 0;
+  list.scrollLeft = 0;
+  return { list, tools, current: () => serial === state.sourceRequest && dialog.open };
 }
 
 function sourceExcerptRows(data) {
@@ -127,7 +128,7 @@ function unifiedDiffRows(rows) {
 }
 
 async function showDiff(item) {
-  const { dialog, list, tools, current } = beginSourceView('Source comparison', 'Loading comparison…');
+  const { list, tools, current } = beginSourceView('Source comparison', 'Loading comparison…');
   try {
     const data = await request(url('/api/diff', { before: item.before, after: item.after,
       beforeLine: item.beforeLine, afterLine: item.afterLine }));
@@ -140,7 +141,7 @@ async function showDiff(item) {
       if (data.clipped) rows.unshift(el('p', 'Showing a bounded window around the first change or selected declaration.', 'empty'));
       list.replaceChildren(...rows);
     };
-    input.addEventListener('change', () => { render(); dialog.scrollTop = 0; });
+    input.addEventListener('change', () => { render(); list.scrollTop = 0; list.scrollLeft = 0; });
     tools.replaceChildren(label);
     tools.hidden = false;
     render();

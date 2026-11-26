@@ -56,8 +56,9 @@ function componentContext(data, section, release) {
   return focusedGraph('Component context', links, [], draw);
 }
 
-function componentTable(label, columns, cells) {
+function componentTable(label, columns, cells, compact = false) {
   const table = fillTable(columns, cells.map(row => ({ cells: row })));
+  if (!compact) table.setAttribute('data-layout', 'records');
   table.tabIndex = 0;
   table.setAttribute('role', 'region');
   table.setAttribute('aria-label', label);
@@ -139,7 +140,7 @@ function componentSectionContent(data, { release }, section, filter, setFilter) 
       else rows.push(el('p', 'No artifacts of this type.', 'inspection-empty'));
     } else rows.push(componentTable('Component artifact types', ['Type', 'Core files', 'Cust files'],
       data.kinds.map(item => [button(item.kind === 'component' ? 'deploy.ini' : item.kind, () => setFilter({ kind: item.kind, offset: 0 }), 'link'),
-        fmt(item.core), fmt(item.cust)])));
+        fmt(item.core), fmt(item.cust)]), true));
     return rows;
   }
 

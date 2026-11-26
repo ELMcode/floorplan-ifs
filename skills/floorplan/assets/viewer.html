@@ -553,6 +553,14 @@ if (!G) { document.body.innerHTML = '<p style="padding:2rem">No data. Run build.
 // a blueprint: planned from a PRD, so its files don't exist yet (no line counts, nothing to open in an editor)
 const PLAN = !!G.meta.blueprint;
 const ifsLevel = G.meta.ifsMapLevel;
+const ifsItemLabel = { components: 'Component', files: 'File', objects: 'Object' }[ifsLevel];
+if (ifsItemLabel) {
+  const searchButton = document.getElementById('search-btn');
+  const label = 'Search ' + ifsLevel + ' on this map';
+  searchButton.setAttribute('aria-label', label);
+  searchButton.querySelector('.st').textContent = label;
+  document.getElementById('search').placeholder = label + '…';
+}
 // an exported copy (serve.mjs --export, or the Export button): read-only, for people without Claude or Codex
 const EXPORTED = G.meta.exported || null;
 // set when an exported copy is embedded in a page that takes its "Ask about this" (see askHost)
@@ -985,10 +993,11 @@ function cardTip(id) {
   }
   const i = info(id);
   const st = statsOf(id);
-  const kind = i.type === 'node' ? i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
+  const kind = i.type === 'node' ? ifsItemLabel || i.kind : i.type === 'route' ? 'endpoint' : i.type === 'symbol' ? i.symKind : i.type === 'module' ? 'file' : i.type;
   const where = i.type === 'node' ? (i.n.paths || []).join('\n') : i.type === 'route' ? `${i.f.p}${i.r.h ? ` · ${i.r.h}()` : ''}` : i.path || '';
   const size = !st?.files ? '' : ifsLevel === 'objects' ? plural(st.files, 'source file') : PLAN ? (i.type === 'file' || i.type === 'module' ? 'planned' : plural(st.files, 'planned file')) : i.type === 'file' || i.type === 'module' ? `${fmt(st.loc)} lines` : `${plural(st.files, 'file')} · ${fmt(st.loc)} lines`;
-  const hints = [drillable(id) && state.container !== id ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
+  const canOpen = (drillable(id) && state.container !== id) || G.ifs?.items?.[id];
+  const hints = [canOpen ? '<span><span class="kbd">2×click</span> open</span>' : '', '<span><span class="kbd">right-click</span> more</span>'].join('');
   return `<div class="tt">${h(i.name)}</div><div class="td" style="text-transform:capitalize">${h(kind)}${size ? ` · ${size}` : ''}</div>${where ? `<div class="tp">${h(where)}</div>` : ''}${recentTip(id)}<div class="th">${hints}</div>`;
 }
 /** Hover lines for recent work: what changed on this card and how it serves the request, or what changed inside it. */
@@ -1588,7 +1597,7 @@ function panelList(rows, pageSize) {
 const listSec = (title, rows, count, max = 30) => rows.length ? `<div class="sec"><h3>${h(title)} <span class="c">${count ?? rows.length}</span></h3>${panelList(rows, max)}</div>` : '';
 const pathBox = (p) => `<div class="pp"><span>${h(p)}</span><button data-copy="${hk(p)}" title="Copy">${iconI('copy')}</button></div>`;
 function header(i) {
-  const ifsKind = i.type === 'node' && { components: 'Component', files: 'File', objects: 'Object' }[ifsLevel];
+  const ifsKind = i.type === 'node' && ifsItemLabel;
   const kind = ifsKind || (i.type === 'node' ? i.kind : i.type === 'symbol' ? i.symKind : i.type === 'route' ? 'Endpoint' : i.type === 'module' ? 'file' : i.type);
   return `<div class="ph"><span class="ico" style="--c:${colorOf(i)}">${icon(iconKey(i))}</span><span class="kindlabel">${h(kind)}</span></div>
     <h2 class="pt">${h(i.name)}</h2>${i.desc ? `<p class="pd">${h(i.desc)}</p>` : '<p class="pd empty">No description yet.</p>'}`;

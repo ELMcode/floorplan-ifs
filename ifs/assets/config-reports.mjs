@@ -232,7 +232,8 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
     element('p', 'Read a saved report from Configuration Analyzer History in the deployed IFS environment. Imported details stay in this browser tab.'));
   const options = element('details');
   options.append(element('summary', 'Export a report with SQLcl'));
-  const form = element('form', undefined, 'blueprint-form');
+  const form = element('form', undefined, 'tool-form');
+  const fields = element('div', undefined, 'tool-fields');
   const id = element('input');
   id.inputMode = 'numeric';
   id.maxLength = 38;
@@ -244,7 +245,8 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
   environment.maxLength = 48;
   const detail = element('input');
   detail.type = 'checkbox';
-  const detailLabel = field('Include configuration names and analyzer messages', detail);
+  const detailLabel = element('label', undefined, 'check');
+  detailLabel.append(detail, 'Include configuration names and analyzer messages');
   const lookup = element('details');
   const lookupSql = element('textarea');
   lookupSql.rows = 3;
@@ -281,8 +283,8 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
   form.addEventListener('input', () => { expected = undefined; feedback.textContent = ''; });
   const submit = element('button', 'Download read-only SQL', 'btn');
   submit.type = 'submit';
-  form.append(field('Report ID', id), field('View owner', owner), field('Environment label', environment),
-    detailLabel, element('p', 'Detailed exports save names and the first 300 characters of each analyzer message to the local JSON file. Messages can contain environment-specific details.'), submit);
+  fields.append(field('Report ID', id), field('View owner', owner), field('Environment label', environment));
+  form.append(fields, detailLabel, element('p', 'Detailed exports save names and the first 300 characters of each analyzer message to the local JSON file. Messages can contain environment-specific details.'), submit);
   options.append(lookup, form, feedback);
   const picker = element('input');
   picker.type = 'file';
@@ -332,6 +334,8 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
     feedback.textContent = '';
     clear();
   });
-  section.append(options, field('Import a local report JSON file', picker), clearButton, status, result);
+  const importArea = element('div', undefined, 'tool-form');
+  importArea.append(field('Import a local report JSON file', picker), clearButton, status);
+  section.append(options, importArea, result);
   return section;
 }
