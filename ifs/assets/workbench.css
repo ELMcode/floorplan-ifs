@@ -525,6 +525,12 @@ dialog header div { flex: 1; }
 .routine-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 9px 14px; }
 .routine-tab { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; }
 .routine-tab .btn { overflow-wrap: anywhere; white-space: normal; }
+.column-shortcuts .routine-tab { gap: 0; border: 1px solid var(--hair-2); border-radius: var(--r-ctl); background: var(--surface); }
+.column-shortcuts .routine-tab:has([aria-pressed="true"]) { border-inline-start: 3px solid var(--k-data); }
+.column-shortcuts .routine-tab .btn { background: transparent; color: var(--text-2); font-weight: 520; min-height: 30px; padding: 4px 8px; }
+.column-shortcuts .routine-tab .btn:hover { color: var(--text); background: var(--surface-hover); }
+.column-shortcuts .routine-tab .link { padding: 4px 8px; border-inline-start: 1px solid var(--hair-2); color: var(--text-2); }
+.routine-column:focus-within .routine-column-heading { border-color: var(--k-data); }
 .routine-inline { margin-block-start: 8px; border: 1px solid var(--hair-2); border-radius: 8px; background: var(--well); }
 .routine-inline > summary { cursor: pointer; padding: 8px 10px; color: var(--text-2); overflow-wrap: anywhere; }
 .routine-inline > .routine-panel { padding: 0 10px 8px; }

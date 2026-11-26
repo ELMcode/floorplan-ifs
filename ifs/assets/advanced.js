@@ -646,6 +646,7 @@ function renderRoutine(current) {
   box.append(resolution.label);
   const tabs = el('nav', undefined, 'routine-tabs');
   tabs.setAttribute('aria-label', 'Open traces');
+  if (state.routineColumnsOpen) tabs.classList.add('column-shortcuts');
   const multipleReleases = new Set(entries.map(entry => entry.release)).size > 1;
   for (const entry of entries) {
     const tab = el('span', undefined, 'routine-tab');
@@ -653,7 +654,7 @@ function renderRoutine(current) {
       (entry.artifact ? entry.artifact + '.' : '') + entry.name, entry.layer, 'L' + entry.line].filter(Boolean).join(' · ');
     const inView = state.routineColumnsOpen ? state.routineColumns.some(column => column.key === entry.key) : entry === active;
     const select = button(caption, () => state.routineColumnsOpen ? openRoutineColumn(entry, entry.release) : activateRoutine(entry.key),
-      inView ? 'primary' : undefined);
+      inView && !state.routineColumnsOpen ? 'primary' : undefined);
     select.setAttribute('aria-pressed', String(inView));
     const close = button('×', () => closeRoutine(entry.key), 'link');
     close.setAttribute('aria-label', 'Close trace ' + caption);
