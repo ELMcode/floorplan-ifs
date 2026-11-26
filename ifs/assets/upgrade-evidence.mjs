@@ -165,6 +165,11 @@ function makeWorkspace(ctx) {
   cust.value = String(ctx.info.releases.length === 2 ? 0 : ctx.release);
   const from = node('input'), to = node('input');
   from.placeholder = 'e.g. 23R2 GA'; to.placeholder = 'e.g. 25R2 SU6';
+  const labels = ctx.info.releases.map(release => release.label.trim());
+  const recognizable = /^(?:\d{2}\.[12]\.\d{1,3}|\d{2}R[12](?:\s*(?:GA|SU\s*\d{1,3}))?)$/i;
+  if (labels.length === 2 && labels[0] !== labels[1] && labels.every(value => recognizable.test(value))) {
+    [from.value, to.value] = labels;
+  }
   apiOptions.append(label('Indexed Cust to check', cust), label('From (optional)', from), label('Through (optional)', to));
   const scope = node('p', 'Blank bounds include all transitions in this workbook. Check the included releases before using its results.');
   const setKind = () => {
@@ -279,6 +284,7 @@ function makeWorkspace(ctx) {
           s.endpointRows + ' rows match a direct entity set or page binding. Confirm actual usage before raising an upgrade finding.';
         if (s.partialRows) summary += ' ' + s.partialRows + ' of the included rows come from transitions that only partially overlap the requested range.';
         if (s.unreadableFiles) summary += ' Sources unavailable for comparison: ' + s.unreadableFiles + '.';
+        if (!ctx.info.releases[release].layers.includes('Cust')) summary += ' This index contains no Cust root. Only workbook coverage is available.';
       } else {
         data = parseUpgradeReport(readText(bytes), type);
         summary = data.rows.length + (data.rows.length === 1 ? ' entry' : ' entries') + ' in the IFS report. Confirm its release before using the source links.';

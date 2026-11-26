@@ -300,8 +300,7 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
     loaded = false;
   };
   picker.addEventListener('change', async () => {
-    clear();
-    const generation = revision;
+    const generation = ++revision;
     const target = expected;
     const file = picker.files[0];
     if (!file) return;
@@ -309,7 +308,8 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
       if (file.size > fileLimit) throw new Error('Choose a Configuration Analyzer JSON export up to 512 KiB.');
       const evidence = readConfigReport(await file.text(), target);
       if (revision !== generation) return;
-      displayReport(result, evidence, (summary, afterItem) => {
+      const page = element('div');
+      displayReport(page, evidence, (summary, afterItem) => {
         id.value = summary.reportId;
         owner.value = summary.owner;
         environment.value = summary.environment;
@@ -317,11 +317,14 @@ export function createConfigReportSection({ onReport = () => {} } = {}) {
         options.open = true;
         download({ ...summary, afterItem });
       });
+      result.replaceChildren(page);
       status.textContent = 'Read ' + evidence.summary.label + ' locally.';
       loaded = true;
       expected = undefined;
       onReport(evidence.summary);
-    } catch (error) { if (revision === generation) status.textContent = error.message; }
+    } catch (error) {
+      if (revision === generation) status.textContent = error.message + (loaded ? ' The previous report is still open.' : '');
+    }
   });
   const clearButton = button('Clear report', () => {
     picker.value = '';
