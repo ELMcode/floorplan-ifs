@@ -180,25 +180,110 @@ async function findJava({ env, platform }, explicit) {
   }
 }
 
-/** Finds an installed release-specific engine and a public status that excludes local paths. */
+const buildPattern = /^[a-z0-9][a-z0-9._+-]{0,79}$/i;
+const editorNames = ['VS Code', 'VS Code Insiders', 'Cursor', 'VSCodium'];
+
+async function coreRelease(core) {
+  if (!localPath(core)) return;
+  try {
+    const root = await fs.realpath(core);
+    const metadata = path.join(root, 'fndbas', 'source', 'version.txt');
+    if (await fs.realpath(metadata) !== metadata) return;
+    const value = (await smallFile(metadata, 256))?.trim();
+    if (namedTarget(value)) return value;
+  } catch { /* Component-only trees may omit Foundation metadata. */ }
+}
+
+function releaseEvidence(release, metadata) {
+  const name = metadata ?? releaseName(release);
+  const basis = metadata ? 'Core fndbas/source/version.txt' : namedTarget(release.label) ? 'Release label' :
+    namedTarget(name) ? 'Core folder name' : 'Workspace configuration';
+  const displayName = namedTarget(name) ? name : undefined;
+  const explicit = release.studio?.expectedTarget;
+  const base = studioTarget({ label: name, studio: { expectedTarget: explicit } });
+  if (!base) return { basis, value: displayName, targets: [] };
+  const update = !explicit && /^(\d{2})[._]([12])[._]([1-9]\d*)$/.exec(name ?? '');
+  const targets = update ? [base.replace(/-GA$/, '-SU' + update[3]), base] : [base];
+  return { basis, value: displayName ?? base, targets };
+}
+
+function catalogDownload(target, url) {
+  const official = 'https://ifsdevtools.blob.core.windows.net/ifs-dev-tools/IFSCodeGenerator/' + target + '/ifs-dev-buildtasks.jar';
+  return url === official ? official : undefined;
+}
+
+export async function studioReleaseEvidence(release) {
+  return releaseEvidence(release, await coreRelease(release.core));
+}
+
+async function installedCopy(candidate) {
+  const jar = await regularFile(candidate.jar);
+  if (!jar) return;
+  const reported = candidate.build ?? (await smallJson(path.join(path.dirname(jar), 'metadata.json'), 4096))?.buildVersion;
+  const build = typeof reported === 'string' && buildPattern.test(reported) ? reported : undefined;
+  const stat = await fs.stat(jar, { bigint: true }).catch(() => undefined);
+  if (!stat) return;
+  const fileIdentity = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+  const id = createHash('sha256').update([candidate.target, jar, fileIdentity, build].join('|')).digest('hex').slice(0, 24);
+  return { ...candidate, jar, build, id, fileIdentity };
+}
+
+/** Selects only from an inventory prepared locally for this release. */
+export function selectStudioEngine(discovery, selection = 'auto') {
+  if (!discovery?.inventory) return discovery;
+  const { inventory } = discovery;
+  const { copies, java, verifier, offers, evidence, hasCatalog, preferred, fallback } = inventory;
+  const copy = selection === 'auto' ? preferred : copies.find(item => item.id === selection && evidence.targets.includes(item.target));
+  const target = copy?.target ?? fallback;
+  const source = copy?.source ?? inventory.source;
+  const catalog = hasCatalog ? offers.some(item => item.target === target) ? 'listed' : 'not-listed' : 'unknown';
+  const value = !target ? 'unknown-target' : !copy ? selection === 'auto' ? 'missing-engine' : 'selection-missing' :
+    !java ? 'missing-java' : !verifier ? 'missing-verifier' : 'ready';
+  const status = { status: value, ...(target && { target, source, catalog }), ...(copy?.build && { build: copy.build }) };
+  const publicCopy = ({ id, target, build, location }) => ({ id, target, build, location });
+  const selectionInfo = { mode: selection, basis: evidence.basis, value: evidence.value, targets: evidence.targets,
+    selected: copy && publicCopy(copy), automatic: preferred && publicCopy(preferred),
+    installed: copies.map(publicCopy), offers };
+  return { inventory, status, selectionInfo, ...(value === 'ready' && {
+    engine: { expectedTarget: target, java, jar: copy.jar, fileIdentity: copy.fileIdentity, verifier } }) };
+}
+
+/** Reads installed Kit metadata and its saved catalogue. Discovery never starts a generator or downloads an engine. */
 export async function discoverStudioEngine(release, { env = process.env, home = os.homedir(), platform = process.platform } = {}) {
-  const expectedTarget = studioTarget(release);
-  if (!expectedTarget) return { status: { status: 'unknown-target' } };
+  const evidence = await studioReleaseEvidence(release);
+  const { storageRoots, extensionRoots } = locations({ env, home, platform });
   const explicit = release.studio;
-  const { extensionRoots, storageRoots } = locations({ env, home, platform });
-  const candidates = explicit?.jar ? [explicit.jar] : storageRoots.map(root => path.join(root, expectedTarget, 'ifs-dev-buildtasks.jar'));
-  const [jarFiles, catalogs] = await Promise.all([
-    Promise.all(candidates.map(regularFile)), Promise.all(storageRoots.map(root => smallJson(path.join(root, 'versions-cache.json'), 256 * 1024))),
-  ]);
-  const availableTargets = catalogs.filter(catalog => Array.isArray(catalog?.versions)).map(catalog => catalog.versions);
-  const catalog = availableTargets.length ? (availableTargets.some(versions => versions.some(version => version?.version === expectedTarget)) ?
-    'listed' : 'not-listed') : 'unknown';
-  const source = explicit?.jar ? 'configured' : 'development-kit';
-  const status = value => ({ status: value, target: expectedTarget, source, catalog });
-  const jar = jarFiles.find(Boolean);
-  if (!jar) return { status: status('missing-engine') };
-  const [java, verifier] = await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]);
-  if (!java) return { status: status('missing-java') };
-  if (!verifier) return { status: status('missing-verifier') };
-  return { status: status('ready'), engine: { expectedTarget, java, jar, verifier } };
+  const candidates = [];
+  const offers = new Map();
+  let hasCatalog = false;
+  if (explicit?.jar && evidence.targets.length) candidates.push({ jar: explicit.jar, target: evidence.targets.at(-1),
+    location: 'Workspace override', source: 'configured' });
+  for (const build of explicit?.builds ?? []) candidates.push({ ...build, location: 'Workspace archive', source: 'configured' });
+  const stores = await Promise.all(storageRoots.map(async root => ({
+    catalog: await smallJson(path.join(root, 'versions-cache.json'), 256 * 1024),
+    folders: await subfolders(root, targetPattern) })));
+  for (const [index, { catalog, folders }] of stores.entries()) {
+    for (const folder of folders) candidates.push({ jar: path.join(folder, 'ifs-dev-buildtasks.jar'),
+      target: path.basename(folder).toUpperCase(), location: editorNames[index], source: 'development-kit' });
+    if (!Array.isArray(catalog?.versions)) continue;
+    hasCatalog = true;
+    for (const row of catalog.versions) {
+      if (typeof row?.version !== 'string' || !targetPattern.test(row.version)) continue;
+      const target = row.version.toUpperCase();
+      const build = typeof row.buildVersion === 'string' && buildPattern.test(row.buildVersion) ? row.buildVersion : undefined;
+      const key = target + '|' + (build ?? '');
+      if (!offers.has(key)) offers.set(key, { target, build, download: catalogDownload(target, row.url) });
+    }
+  }
+  const found = (await Promise.all(candidates.map(installedCopy))).filter(Boolean);
+  const copies = found.filter((item, index) => found.findIndex(other => other.id === item.id) === index);
+  const matches = copies.filter(copy => evidence.targets.includes(copy.target));
+  const preferred = explicit?.jar ? matches.find(copy => copy.location === 'Workspace override') :
+    matches.sort((a, b) => evidence.targets.indexOf(a.target) - evidence.targets.indexOf(b.target) ||
+      (b.build ?? '').localeCompare(a.build ?? '', 'en', { numeric: true }) || a.location.localeCompare(b.location))[0];
+  const [java, verifier] = matches.length ? await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]) : [];
+  const catalogEntries = [...offers.values()];
+  const fallback = evidence.targets.find(target => catalogEntries.some(offer => offer.target === target)) ?? evidence.targets.at(-1);
+  return selectStudioEngine({ inventory: { copies, java, verifier, offers: catalogEntries, evidence, hasCatalog,
+    preferred, fallback, source: explicit?.jar ? 'configured' : 'development-kit' } });
 }

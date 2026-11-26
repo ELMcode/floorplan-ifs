@@ -21,6 +21,7 @@ const messages = {
   STUDIO_INPUT: 'The Developer Studio input or scratch location is invalid.',
   STUDIO_RUNTIME: 'The configured Developer Studio Java runtime or language server could not start.',
   STUDIO_SIGNATURE: 'The IFS engine signature did not match the installed vendor trust configuration.',
+  STUDIO_BUILD_CHANGED: 'The selected IFS engine file changed. Refresh local engines and check the selected build.',
   STUDIO_TARGET: 'The Developer Studio language server did not report the required release.',
   STUDIO_PROTOCOL: 'The Developer Studio language server returned an invalid or oversized response.',
   STUDIO_TIMEOUT: 'The Developer Studio language server did not publish diagnostics before the time limit.',
@@ -132,13 +133,14 @@ function childEnvironment(java, temporary) {
   };
 }
 
-async function verifyJar({ java, jar, verifier, profile, signal }, { verifyExec, timeoutMs }) {
+async function verifyJar({ java, jar, verifier, fileIdentity, profile, signal }, { verifyExec, timeoutMs }) {
   try {
     const helper = await runtimeFile(verifier.jar, (name) => name === 'jar-signature-verifier.jar');
     const trusted = new Set(verifier.fingerprints);
     if (verifier.algorithm !== 'SHA-256' || !trusted.size || [...trusted].some(value => !/^[A-F0-9]{64}$/.test(value))) throw Error();
     const identity = (stat) => [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
     const before = identity(await fs.stat(jar, { bigint: true }));
+    if (fileIdentity && before !== fileIdentity) throw new StudioError('STUDIO_BUILD_CHANGED');
     const args = [`-Duser.home=${profile}`, `-Djava.io.tmpdir=${profile}`, `-Djdk.jar.maxSignatureFileSize=${signatureFileLimit}`,
       '-XX:-UsePerfData', '-cp', helper, 'com.ifs.devtools.verifier.JarSignatureVerifier', jar, verifier.algorithm];
     const stdout = await new Promise((resolve, reject) => {
@@ -152,8 +154,9 @@ async function verifyJar({ java, jar, verifier, profile, signal }, { verifyExec,
     if (result.ok !== true || result.algorithm !== verifier.algorithm || !Number.isSafeInteger(result.signedEntryCount) ||
         result.signedEntryCount <= 0 || !fingerprints.length || !fingerprints.every(value => trusted.has(value)) ||
         identity(await fs.stat(jar, { bigint: true })) !== before) throw Error();
-  } catch {
+  } catch (error) {
     checkAbort(signal);
+    if (error instanceof StudioError && error.code === 'STUDIO_BUILD_CHANGED') throw error;
     throw new StudioError('STUDIO_SIGNATURE');
   }
 }
@@ -284,7 +287,7 @@ function exchange({ java, jar, profile, workspace, selected, languageId, expecte
 }
 
 /** Ask the configured IFS language server to validate a single source file in an isolated local snapshot. */
-export async function studioDiagnostics({ java, jar, verifier, documents, entry, expectedTarget, signal }, {
+export async function studioDiagnostics({ java, jar, verifier, fileIdentity, documents, entry, expectedTarget, signal }, {
   tempRoot = os.tmpdir(), protectedRoots = [], timeoutMs = 25000, spawn: spawnProcess = spawn, verifyExec = execFile,
 } = {}) {
   checkAbort(signal);
@@ -302,7 +305,7 @@ export async function studioDiagnostics({ java, jar, verifier, documents, entry,
     const profile = path.join(isolated, 'profile');
     const workspace = path.join(isolated, 'workspace');
     await fs.mkdir(profile, { mode: 0o700 });
-    if (verifier) await verifyJar({ java: javaFile, jar: jarFile, verifier, profile, signal }, { verifyExec, timeoutMs });
+    if (verifier) await verifyJar({ java: javaFile, jar: jarFile, verifier, fileIdentity, profile, signal }, { verifyExec, timeoutMs });
     for (const file of files) {
       checkAbort(signal);
       const destination = path.join(workspace, ...file.parts);

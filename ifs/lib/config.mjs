@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { studioTarget } from './studio-engine.mjs';
+import { studioReleaseEvidence } from './studio-engine.mjs';
 
 export async function loadReleases(filename) {
   const config = path.resolve(filename);
@@ -9,20 +9,29 @@ export async function loadReleases(filename) {
     throw new Error('The configuration needs one or two releases.');
   }
   const root = value => typeof value === 'string' && value.trim() ? path.resolve(path.dirname(config), value) : undefined;
-  const releases = input.releases.map(entry => {
+  const releases = await Promise.all(input.releases.map(async entry => {
     const result = { label: entry?.label, core: root(entry?.core), cust: root(entry?.cust) };
     if (entry?.studio !== undefined) {
       const jar = root(entry.studio?.jar);
       const java = root(entry.studio?.java);
-      const target = studioTarget({ ...result, studio: { expectedTarget: entry.studio?.target } });
+      const evidence = await studioReleaseEvidence({ ...result, studio: { expectedTarget: entry.studio?.target } });
+      const target = evidence.targets.at(-1);
       if (!entry.studio || typeof entry.studio !== 'object' || Array.isArray(entry.studio) || !target ||
           (!jar && entry.studio.jar !== undefined) || (!java && entry.studio.java !== undefined)) {
         throw new Error('Local IFS validation needs an engine target matching the release and valid paths for any overrides.');
       }
-      result.studio = { ...(java && { java }), ...(jar && { jar }), expectedTarget: target };
+      const builds = entry.studio.builds;
+      if (builds !== undefined && (!Array.isArray(builds) || builds.length > 64 || builds.some(item =>
+        !item || !evidence.targets.includes(item.target) || !root(item.jar) ||
+        typeof item.build !== 'string' || !/^[a-z0-9][a-z0-9._+-]{0,79}$/i.test(item.build)))) {
+        throw new Error('Each Studio archive needs a compatible target, build version and local JAR path.');
+      }
+      result.studio = { ...(java && { java }), ...(jar && { jar }),
+        ...((entry.studio.target !== undefined || jar) && { expectedTarget: target }),
+        ...(builds && { builds: builds.map(({ target, build, jar }) => ({ target, build, jar: root(jar) })) }) };
     }
     return result;
-  });
+  }));
   if (releases.some(entry => typeof entry.label !== 'string' || !entry.label.trim() || (!entry.core && !entry.cust))) {
     throw new Error('Each release needs a label and a Core or Cust directory.');
   }

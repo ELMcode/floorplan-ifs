@@ -291,3 +291,30 @@ test('refreshes installed engine status with authorization and without rebuildin
   const artifact = await fetch(origin + '/api/artifact?release=0&id=0&generation=' + state.generation).then(response => response.json());
   assert.deepEqual(artifact.studioEngine, statusFor());
 });
+
+test('a session build choice reaches validation and rejects stale, foreign and unauthorized choices', async t => {
+  const target = '25R2-GA';
+  const copies = ['1', '2'].map((build, i) => ({ target, build, location: 'Workspace archive', source: 'configured',
+    jar: 'private-build-' + build, id: String(i).repeat(24) }));
+  const foreign = { ...copies[0], id: 'b'.repeat(24), target: '23R2-GA' };
+  const discoverStudio = async () => ({ inventory: { copies: [...copies, foreign], java: 'private-java', verifier: {},
+    offers: [], evidence: { basis: 'Release label', value: '25.2.7', targets: [target] }, hasCatalog: false,
+    preferred: copies[1], fallback: target, source: 'configured' } });
+  let used;
+  const validateStudio = async engine => { used = engine.jar; return { target, diagnostics: [] }; };
+  const { origin, state } = await launch(t, undefined, { discoverStudio, validateStudio }, '25.2.7');
+  const choose = (id, generation = state.generation, token = state.token) => fetch(origin + '/api/studio/select?' +
+    new URLSearchParams({ build: id, release: 0, generation }), { method: 'POST', headers: { 'x-ifs-token': token } });
+  assert.equal((await choose(copies[0].id, state.generation, '')).status, 403);
+  assert.equal((await choose(copies[0].id, state.generation - 1)).status, 409);
+  assert.equal((await choose(foreign.id)).status, 400);
+  const result = await (await choose(copies[0].id)).json();
+  assert.equal(result.studioEngine.build, '1');
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  const diagnostics = await fetch(origin + '/api/studio?release=0&id=0&generation=' + state.generation,
+    { method: 'POST', headers: { 'x-ifs-token': state.token } });
+  assert.equal(diagnostics.status, 200);
+  assert.equal((await diagnostics.json()).build, '1');
+  assert.equal(used, copies[0].jar);
+  assert.equal((await (await choose('auto')).json()).studioEngine.build, '2');
+});

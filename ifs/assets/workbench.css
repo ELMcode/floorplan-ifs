@@ -401,13 +401,18 @@ dialog header div { flex: 1; }
 }
 
 .engine-dialog { width: min(calc(100vw - 24px), 560px); }
-.engine-details { display: grid; gap: 12px; padding: 16px 17px 20px; }
+.engine-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 17px 20px; }
 .engine-details p { color: var(--text-2); }
-.engine-details dl { margin: 0; display: grid; gap: 8px; }
+.engine-details dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .engine-details dl > div { padding: 10px 12px; background: var(--well); border-radius: var(--r-ctl); }
 .engine-details dt { font-weight: 620; }
 .engine-details dd { margin: 2px 0 0; color: var(--text-2); }
 .engine-details kbd { white-space: normal; overflow-wrap: anywhere; }
+.engine-details label { display: block; margin: 7px 0 3px; color: var(--text); }
+.engine-details select { max-width: 100%; }
+.engine-details details { min-width: 0; overflow-wrap: anywhere; }
+.engine-details details h3 { margin: 10px 0 4px; }
+.engine-details details ul { margin: 0; padding-left: 1.25rem; }
 
 @media (max-width: 1060px) {
   .workspace { grid-template-columns: 160px minmax(0, 1fr); gap: 14px; }

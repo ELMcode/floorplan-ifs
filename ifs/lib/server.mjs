@@ -19,7 +19,7 @@ import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
-import { discoverStudioEngine, studioTarget } from './studio-engine.mjs';
+import { discoverStudioEngine, selectStudioEngine, studioTarget } from './studio-engine.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
 import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
@@ -106,6 +106,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let asking = false;
   let validating = false;
   let studioEngines = [], studioDesktop, discoveringStudio;
+  const studioSelections = new Map();
   let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
   const supportsReplay = config.length === 2 && config.every(release => release.core && release.cust);
@@ -125,10 +126,14 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     return discoveringStudio;
   }
 
+  const selectedStudio = release => selectStudioEngine(studioEngines[release], studioSelections.get(release));
+  const reviewTarget = (release, backend = selectedStudio(release)) => backend?.inventory ? backend.status.target : studioTarget(config[release]);
+
   function studioMetadata(release) {
     const { launcher, ...desktop } = studioDesktop ?? {};
-    return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status,
-      studioReviewTarget: studioTarget(config[release]),
+    const backend = selectedStudio(release);
+    return { studio: backend?.engine?.expectedTarget, studioEngine: backend?.status, studioSelection: backend?.selectionInfo,
+      studioReviewTarget: reviewTarget(release, backend),
       studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher) } : null };
   }
 
@@ -273,6 +278,20 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       catch { return json(res, 503, { error: 'The system file manager could not open the index folder.' }); }
       return json(res, 202, { accepted: true });
     }
+    if (req.method === 'POST' && route === '/api/studio/select') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
+      const release = integer(url.searchParams.get('release'));
+      const selection = url.searchParams.get('build');
+      if (!indexes[release] || integer(url.searchParams.get('generation')) !== generation) {
+        return json(res, 409, { error: 'The release index changed. Refresh the engine list.' });
+      }
+      const available = selectStudioEngine(studioEngines[release], selection);
+      if (selection !== 'auto' && (!available?.selectionInfo?.selected || !/^[a-f0-9]{24}$/.test(selection))) {
+        return json(res, 400, { error: 'Choose an installed build compatible with this release.' });
+      }
+      studioSelections.set(release, selection);
+      return json(res, 200, studioMetadata(release));
+    }
     if (req.method === 'POST' && route === '/api/studio/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
       await refreshStudio();
@@ -337,7 +356,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     };
     let payload;
     if (studioOpen && indexed()) {
-      const target = studioTarget(config[release]);
+      const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
       const launcher = studioDesktop?.launcher;
       if (!launcher) return json(res, 409, { code: 'STUDIO_DESKTOP_UNAVAILABLE', error: 'The installed Developer Studio launcher is unavailable.' });
@@ -372,7 +391,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (studioReview && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
-      const target = studioTarget(config[release]);
+      const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
       const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
       if (!copy || integer(options.generation) !== generation) {
@@ -390,7 +409,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (studio && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
-      const backend = studioEngines[release];
+      const backend = selectedStudio(release);
       const engine = backend?.engine;
       if (!studioSupports(index.files[id])) return json(res, 404, { error: 'Local IFS validation is unavailable for this artifact.' });
       if (!engine) return json(res, 409, { code: 'STUDIO_UNAVAILABLE', error: 'No exact local IFS engine is ready for this release.',
@@ -409,13 +428,14 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         const diagnostics = result.diagnostics.filter(item => copy.byUri.has(item.path))
           .map(item => ({ ...item, id: copy.byUri.get(item.path).id }));
         return json(res, 200, { target: result.target, version: result.version, verified: result.verified,
-          source: backend?.status?.source, files: copy.documents.length,
+          source: backend?.status?.source, build: backend?.status?.build, files: copy.documents.length,
           limited: copy.limited, truncated: result.truncated || diagnostics.length !== result.diagnostics.length, diagnostics });
       } catch (error) {
         const detail = {
           STUDIO_RUNTIME: 'The installed Java runtime or IFS engine could not start. Refresh engine detection after checking the installation.',
           STUDIO_SIGNATURE: 'The IFS engine signature could not be verified. Reinstall it through the IFS Cloud Development Kit.',
           STUDIO_TARGET: 'The IFS engine reports a different release.',
+          STUDIO_BUILD_CHANGED: 'The selected generator changed on disk. Refresh local engines and check the selected build.',
           STUDIO_TIMEOUT: 'The IFS engine did not publish diagnostics before its time limit.',
           STUDIO_VALIDATION: 'The IFS engine could not finish checking this source.',
           STUDIO_INPUT: 'The selected context could not be copied safely for validation.',

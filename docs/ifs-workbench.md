@@ -83,7 +83,11 @@ The optional integration posts the question and a bounded list of indexed facts 
 
 Install the official **IFS Cloud Development Kit** extension for VS Code or a compatible editor. From its command palette, run **IFS: Select Code Generator Target Version** and select a target offered by IFS. Open **IFS engines** in the workbench to check the status of each release, and choose **Refresh local engines** after an installation. That refresh reads the installed Kit cache without rebuilding the source index.
 
-The workbench discovers the matching local generator, its IFS signature verifier, and Java 11 or later. For a separate Java installation, set `JAVA_HOME` or add its `bin` directory to `PATH`. Use the optional `studio` object when a target or path needs to be specified explicitly. A decimal release label defaults to the GA engine for its train. A label such as `25.2.7` can explicitly select the matching `25R2-SU7` engine.
+**Automatic** reads the release from Core’s `fndbas/source/version.txt`. For component-only trees it uses a recognizable release label or Core folder name. For example, `25.2.7` prefers an installed `25R2-SU7` build and falls back to `25R2-GA`. An explicit `studio.target` pins the target. Within a target, automatic selection uses the highest available local build version, unless `studio.jar` pins the generator. The dialog identifies the release evidence, target, build and installation source.
+
+Use **Validation engine for this session** to select another compatible installed build. The selection applies to that release until the workbench process exits or you switch to **Automatic**. Refreshing the inventory preserves the selection. If the selected file changes or disappears, pick a build again. **Installed engines and IFS download catalogue** lists local copies separately from the Kit's saved catalogue. **Download from IFS** opens the official generator URL on your click. The Kit also supports installing through its command palette. The workbench itself reads local metadata during discovery and refresh. [IFS Cloud Development Kit instructions](https://marketplace.visualstudio.com/items?itemName=IFS.ifsclouddevelopmentkit)
+
+The workbench discovers the Kit’s signature verifier and Java 11 or later. Set `JAVA_HOME` for a separate Java installation or add its `bin` directory to `PATH`. To retain multiple licensed generators for the same target, list your local archives under `studio.builds` with the build versions supplied by IFS. The installed Kit's `metadata.json` provides build labels for managed copies. Each verification checks the JAR signature and the engine's own target response.
 
 ```json
 {
@@ -95,7 +99,9 @@ The workbench discovers the matching local generator, its IFS signature verifier
       "studio": {
         "target": "25R2-GA",
         "java": "C:/path/to/jdk/bin/java.exe",
-        "jar": "C:/path/to/25R2-GA/ifs-dev-buildtasks.jar"
+        "builds": [
+          { "target": "25R2-GA", "build": "25.2.0.0938.LSP.20260707", "jar": "D:/ifs-tools/archive/25R2-GA/ifs-dev-buildtasks.jar" }
+        ]
       }
     }
   ]
@@ -105,6 +111,8 @@ The workbench discovers the matching local generator, its IFS signature verifier
 Select a source artifact, open **Tools**, then choose **Run IFS validation**. The workbench validates the generator signature with the verifier installed by the Kit and checks the target reported by the server before opening the document. It stages the selected file, reachable model context and available component descriptors in a temporary local directory. Diagnostics link back to the indexed source. The session uses standard input and output, no database settings, and cleans up its staged files. The portable ZIP includes the workbench and Node runtime. Obtain IFS engines through the official Kit under the applicable IFS license.
 
 ### Review an older target in Developer Studio
+
+On the tested installation, Developer Studio 18's launcher help listed project opening and a Java language server. Its generated synthetic 23R2 project's `ant -projecthelp -verbose` listed compilation and distribution targets. Neither listed an unattended IFS Static Code Analysis action. Starting the base Studio module `ifs-dev-buildtasks-ifsapp.jar` (build `25.2.0830`) as a standalone language server in that isolated project exited with code 1 and reported a missing main manifest attribute. The installed Kit catalogue had no 23R2 engine. For this installation the verified route is the IDE's **Static Code Analysis…** action in a matching offline project. [IFS Static Code Analyzer](https://docs.ifs.com/techdocs/26r2/060_development/050_development_tools/002_developer_studio/030_reference/800_static_code_analyzer/) · [IFS Developer Studio target versions](https://docs.ifs.com/techdocs/26r2/060_development/050_development_tools/002_developer_studio/020_project_setup/070_target_version/)
 
 Use **Tools → Download Studio review copy** in an artifact when your installed Developer Studio offers the target. This works independently of the VS Code generator catalogue. The November 2026 catalogue started at 25R1. IFS also documents older IDE targets including 23R2-GA and 22R2-GA. The **IFS engines** dialog shows the requested target for each release. Check its availability in the project wizard on the reviewing machine.
 
