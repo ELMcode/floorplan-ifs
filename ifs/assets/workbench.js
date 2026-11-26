@@ -826,6 +826,7 @@ async function loadDetail(sectionId) {
       ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
       ...(data.studioReviewTarget ? [studioReviewPanel(file, release, data.studioReviewTarget)] : []),
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
+      ...(metadataTool ? [metadataTool.projectionMetadataPanel(data.projectionContract, line => showSource(id, line, release), { el, button, fillTable })] : []),
       pathActions,
       ...(state.info.localAi ? [askPanel(id, release)] : []),
       notePanel(id, release, data.reviewNote));

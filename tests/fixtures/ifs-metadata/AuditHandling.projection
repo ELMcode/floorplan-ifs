@@ -1,0 +1,9 @@
+projection AuditHandling;
+component SYNTEST;
+layer Core;
+
+entityset Audits for Audit;
+entityset Archives for Audit;
+entityset Cases for CaseRecord;
+entityset ExternalItems for ExternalItem;
+entityset OpenItems for Audit;
