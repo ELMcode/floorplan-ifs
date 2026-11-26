@@ -10,7 +10,7 @@
     title: fromFinding ? 'Return to this finding and its source evidence' : 'Return to the IFS workbench', onClick() {
       if (!fromFinding) { location.assign(cfg.home); return; }
       const params = new URLSearchParams({ release: source.get('reviewRelease'), generation: cfg.generation,
-        view: review === 'forecast' ? 'replay' : 'issues', findingType: review, finding: source.get('finding') });
+        view: { diagnostic: 'issues', upgrade: 'changes', forecast: 'replay' }[review], findingType: review, finding: source.get('finding') });
       if (review === 'diagnostic') params.set('id', source.get('id'));
       location.assign('/?' + params);
     } });
