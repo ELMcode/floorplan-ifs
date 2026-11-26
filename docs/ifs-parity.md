@@ -18,6 +18,19 @@ The comparison targets IFS Dependency Map **v0.5.1** (`af7436b88ae3842891b6f46d0
 
 The workbench also provides Screens & API browsing, recent Cust changes, local review notes, Floorplan tours and answer boards, design blueprints, and scoped offline diagram exports. [Workbench guide](ifs-workbench.md)
 
+## Windows desktop walkthrough
+
+The installed v0.5.1 Windows application indexed its own public Core, Cust and previous Core fixtures through its three folder pickers. The native index reported 54 files, 28 units, 105 objects and 148 links. Its default findings sidebar showed 6 errors, 9 warnings and 5 information items in the Cust-related scope. The upgrade-only filter showed 6 items. The counts depend on the selected scope and differ from the single-release audit below.
+
+| Action exercised in the desktop application | Result checked in Floorplan |
+| --- | --- |
+| Select SHPORD under Components, switch Cust scope, highlight the full chain and inspect its deployment declarations. | The component directory shows four components referenced by Cust code. SHPORD lists all six deployment declarations with matching layer, type, file and line. MPCCOM is declared in both layers and has no direct authored SHPORD reference in Uses. Declaration evidence and authored code references have separate tabs. |
+| Open the component file map, inspect external neighbors and switch to objects for a selected file. | The inspector links to a native Floorplan graph of the component's physical files. SHPORD shows 29 owned files and 13 direct external neighbors. File filters can select types, relationships, layer, path or Cust-touched scope. A Cust-only search for ShopOrder produced 8 files with neighbors disabled. Selecting a node opens its indexed artifact. |
+| Select the column ambiguity in the upgrade findings sidebar. | The desktop app highlights the files and offers before/after Core evidence and the involved customization. The scoped Workbench Findings tab opens the same fixture issue. Compare evidence, release diffs and upgrade replay provide the related source views. |
+| Select the Cust override of Check_Insert___ in Objects, switch to Trace and expand the super call. | The desktop trace displays the Core implementation, nested calls, and a conditional branch. The workbench provides its own trace inspector with inline callee expansion, branch selection and line-linked steps. |
+
+The desktop application also offers jump-to-band buttons, independently adjustable highlight intensity and width, and draggable trace columns. The fork retains Floorplan's canvas layout and the Workbench trace inspector. The file map bounds each page at 40 owned files and the 24 strongest direct external neighbors. Its summary reports both the displayed and matching counts. File pages, the artifact inspector, and paginated Uses and Used by views give access to the underlying index.
+
 ## Command-line coverage
 
 Use `node ifs/query.mjs`. Commands accept offline roots through `--core`, `--cust` or both, or a local workbench `--config`. Query commands also support `--port` with the running workbench. [Reference scanner CLI](https://github.com/phbronson999/ifs-dependency-map/blob/v0.5.1/ifs-depmap/crates/ifsdep-core/src/bin/ifsdep.rs) · [Reference AI query CLI](https://github.com/phbronson999/ifs-dependency-map/blob/v0.5.1/ifs-depmap/crates/ifsdep-core/src/bin/ifsdep-ai.rs)
