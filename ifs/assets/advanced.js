@@ -6,7 +6,9 @@ const objectKinds = ['page', 'entityset', 'singleton', 'command', 'action', 'fun
 const replayStatuses = { addressed: 'No longer reported after a Cust edit', 'still-reported': 'Still reported after a Cust edit',
   unchanged: 'Unchanged Cust', removed: 'Cust artifact removed', edited: 'Edited with related findings', ambiguous: 'Ambiguous artifact identity' };
 const editStatuses = { 'forecast-alert': 'Forecast alert', 'added-cust': 'New Cust artifact', 'core-changed': 'Underlying Core changed',
-  'dependency-changed': 'Referenced Core changed', 'no-observed-link': 'No matching static evidence' };
+  'dependency-changed': 'Referenced Core changed', 'no-observed-link': 'No matching static evidence',
+  'comment-or-format-only': 'Equivalent instructions', 'empty-layer-placeholder': 'Empty layer removed',
+  'companion-forecast': 'Forecast on a related artifact' };
 
 function resultNavigation(data, size = 35) {
   const controls = el('div', undefined, 'row-actions');
@@ -486,20 +488,75 @@ async function renderReplay(current) {
   if (state.replayView === 'delivery-continuity' && data.continuity) {
     const review = data.continuity;
     const controls = el('div', undefined, 'pagination');
-    controls.append(el('span', review.target + ' · ' + fmt(review.substantive) + ' baseline Cust scripts with content'), viewControl.label);
-    const note = el('p', 'Use this review when enabling IFS Delivery Continuity. CDB files are permitted for traditional deliveries. Check which changes still need to be represented in the target schema.');
-    const coverage = el('p', fmt(review.scanned) + ' CDB files inspected · ' + fmt(review.empty) +
-      ' empty or comment-only · ' + fmt(review.incomplete) + ' requiring manual inspection');
+    const labels = { 'all-captured': 'All captured statements found', 'some-captured': 'Some statements found',
+      'schema-evidence': 'Schema evidence only', 'related-sql': 'Related SQL only', 'no-match': 'No captured match',
+      'manual': 'Manual inspection', 'target-incomplete': 'Target scan incomplete' };
+    const timing = { 'present-at-same-path': 'Present at the same path before', 'new-at-path': 'First seen at this path',
+      'baseline-incomplete': 'Baseline scan incomplete' };
+    const comparison = { 'same-declared-sql-type': 'Same declared SQL type', 'same-type-family-and-length': 'Same captured type family and length',
+      'same-type-family': 'Same captured type family', 'different-captured-type': 'Different captured type', 'column-name': 'Same column name',
+      'same-key-name-and-columns': 'Same key name and columns', 'same-key-columns': 'Same captured key columns',
+      'same-model-key-columns': 'Same modeled primary-key columns' };
+    const selector = choose('Operation evidence', [['', 'All results'], ...Object.entries(labels)], state.replayFilter ?? '');
+    selector.input.addEventListener('change', () => { state.replayFilter = selector.input.value; state.offset = 0; renderResults(); });
+    controls.append(el('span', review.target + ' · ' + fmt(review.substantive) + ' baseline Cust scripts with content'), viewControl.label, selector.label);
+    const note = el('p', 'Use this review when enabling IFS Delivery Continuity. Traditional deliveries can still use CDB files. Check execution order, runtime arguments, and schema behavior before relying on matching source.');
+    const counts = [fmt(review.scanned) + ' CDB files inspected', fmt(review.empty) + ' empty or comment-only',
+      fmt(review.incomplete) + ' unavailable'];
+    if (review.operationCoverage) {
+      const { baseline, target } = review.operationCoverage;
+      counts.push(fmt(baseline.inspected) + ' baseline and ' + fmt(target.inspected) + ' target source candidates checked');
+      const missed = baseline.unreadable + baseline.truncated + target.unreadable + target.truncated;
+      if (missed) counts.push(fmt(missed) + ' candidates incomplete');
+    }
+    const coverage = el('p', counts.join(' · '));
     const rows = data.items.map(item => {
       const name = el('div', item.name);
       name.append(el('small', item.path));
       const actions = el('div', undefined, 'row-actions');
       if (item.inspection === 'substantive') actions.append(button('Baseline source', () => showSource(item.oldCust, item.oldCustLine, 0), 'link'));
       if (item.newCust != null) actions.append(button('Delivered source', () => showSource(item.newCust, item.newCustLine, 1), 'link'));
-      return { cells: [name, item.inspection === 'substantive' ? 'Contains script content' : 'Check source (' + item.inspection + ')', item.status, actions] };
+      const operations = item.operations;
+      const outcome = el('div', operations ? labels[operations.classification] : '');
+      if (operations) {
+        const summary = [fmt(operations.exact) + ' of ' + fmt(operations.total) + ' captured statements found'];
+        if (operations.schemaLocations) summary.push(fmt(operations.schemaLocations) + ' with same-table schema evidence');
+        if (operations.unresolved) summary.push(fmt(operations.unresolved) + ' unresolved constructs');
+        if (operations.truncated) summary.push('Source scan truncated');
+        outcome.append(el('small', summary.join(' · ')));
+        if (operations.evidence.length) {
+          const details = el('details');
+          details.append(el('summary', operations.evidenceLimited ? 'Review sampled evidence' : 'Review source evidence'));
+          const links = el('ul');
+          for (const evidence of operations.evidence) {
+            const entry = el('li');
+            entry.append(button(evidence.kind + ' · baseline L' + evidence.line, () => showSource(item.oldCust, evidence.line, 0), 'link'));
+            const locations = el('ul');
+            const addLocation = (target, label) => {
+              const info = el('li');
+              info.append(button(target.layer + '/' + target.path + ' · L' + target.line, () => showSource(target.id, target.line, 1), 'link'));
+              info.append(el('small', [label, timing[target.timing], target.contextDependent ? 'Review execution context' : ''].filter(Boolean).join(' · ')));
+              if (target.previous) info.append(button('Previous L' + target.previous.line,
+                () => showSource(target.previous.id, target.previous.line, 0), 'link'));
+              for (const prior of target.earlierElsewhere ?? []) info.append(button('Earlier ' + prior.layer + '/' + prior.path + ' · L' + prior.line,
+                () => showSource(prior.id, prior.line, 0), 'link'));
+              locations.append(info);
+            };
+            for (const target of evidence.matches) addLocation(target, 'Exact statement');
+            for (const target of evidence.schema ?? []) addLocation(target, comparison[target.comparison]);
+            for (const target of evidence.candidates) addLocation(target, 'Same statement form with different literals');
+            entry.append(locations);
+            links.append(entry);
+          }
+          details.append(links);
+          outcome.append(details);
+        }
+      } else outcome.textContent = item.inspection === 'substantive' ?
+        (['retained', 'moved'].includes(item.status) ? 'Same script content' : '') : 'Check source (' + item.inspection + ')';
+      return { cells: [name, item.status, outcome, actions] };
     });
     updateViewCount(data.total, 'scripts');
-    area.replaceChildren(controls, note, coverage, fillTable(['Baseline Cust script', 'Inspection', 'Delivery', 'Sources'], rows), resultNavigation(data));
+    area.replaceChildren(controls, note, coverage, fillTable(['Baseline Cust script', 'Delivery', 'Operation evidence', 'Sources'], rows), resultNavigation(data));
     return;
   }
   const filter = choose('Delivery evidence', [['', 'All results'], ...Object.entries(edits ? editStatuses : replayStatuses)], state.replayFilter ?? '');
@@ -517,7 +574,10 @@ async function renderReplay(current) {
       const proofs = el('div', undefined, 'row-actions');
       if (item.before !== null || item.after !== null) proofs.append(button('Cust diff', () => showDiff(item), 'link'));
       if (item.oldCore !== null || item.newCore !== null) proofs.append(button('Core diff', () => showDiff({ before: item.oldCore, after: item.newCore }), 'link'));
-      return { cells: [name, item.status, editStatuses[item.state], proofs] };
+      if (item.companion) proofs.append(button('Related forecast source', () => showSource(item.companion.id, item.companion.line, 0), 'link'));
+      const correlation = el('div', editStatuses[item.state] ?? item.state);
+      if (item.evidence) correlation.append(el('small', item.evidence));
+      return { cells: [name, item.status, correlation, proofs] };
     });
     area.replaceChildren(counts, summary, fillTable(['Cust artifact', 'Change', 'Forecast correlation', 'Sources'], entries), resultNavigation(data));
     return;

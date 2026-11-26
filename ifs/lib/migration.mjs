@@ -140,15 +140,17 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
       row.newCore = f?.layer === 'Core' ? core.get(f.path) ?? null : null;
     }
   }
-  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1]);
+  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1], { onProgress });
   return replay;
 }
 
 export function listReplay(replay, options = {}) {
   const query = (options.q ?? '').trim().toLowerCase();
   const showEdits = options.view === 'edits';
-  const selected = showEdits ? replay.edits : options.view === 'delivery-continuity' ? replay.continuity?.rows ?? [] : replay.rows;
-  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
+  const showContinuity = options.view === 'delivery-continuity';
+  const selected = showEdits ? replay.edits : showContinuity ? replay.continuity?.rows ?? [] : replay.rows;
+  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status ||
+    (showContinuity && r.operations?.classification === options.status)) &&
     (!query || [r.code, r.component, r.path, r.member, r.name, r.oldPath, r.newPath]
       .filter(Boolean).join(' ').toLowerCase().includes(query)));
   const integer = (value, fallback) => Number.isSafeInteger(+value) && +value >= 0 ? +value : fallback;
@@ -158,6 +160,7 @@ export function listReplay(replay, options = {}) {
   const continuitySummary = continuity ? {
     target: continuity.target, scanned: continuity.scanned, substantive: continuity.substantive,
     empty: continuity.empty, incomplete: continuity.incomplete, counts: continuity.counts,
+    operationCoverage: continuity.operationCoverage, operationCounts: continuity.operationCounts,
   } : null;
   return { ...summary, continuity: continuitySummary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
 }
