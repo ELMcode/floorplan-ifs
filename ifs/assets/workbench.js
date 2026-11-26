@@ -158,7 +158,7 @@ function findingLabel(item, release = state.release) {
   return main;
 }
 
-function renderTriage(counts, preparation = false) {
+function renderTriage(counts, preparation = false, referenceWarnings = 0) {
   const box = $('triage');
   const prior = box.contains(document.activeElement) ? document.activeElement.dataset.severity : undefined;
   const total = counts.error + counts.warning + counts.info;
@@ -180,6 +180,11 @@ function renderTriage(counts, preparation = false) {
     control.setAttribute('aria-label', caption + ' findings, ' + fmt(count));
     if (!preparation) control.setAttribute('aria-pressed', String(state.findingSeverity === value));
     nodes.push(control);
+  }
+  if (!preparation && referenceWarnings && (!state.findingSeverity || state.findingSeverity === 'warning')) {
+    const specific = counts.warning - referenceWarnings;
+    nodes.push(el('small', 'Warnings · ' + fmt(specific) + ' specific · ' + fmt(referenceWarnings) +
+      ' unresolved or ambiguous references', 'triage-scope'));
   }
   box.replaceChildren(...nodes);
   box.hidden = false;
@@ -222,7 +227,9 @@ async function renderResults() {
       route = '/api/issues';
       filters.layer ||= 'all';
       filters.component = $('component').value;
-      filters.code = $('status-filter').value;
+      const findingType = $('status-filter').value;
+      if (findingType === 'reference-warnings') filters.warningGroup = 'reference';
+      else filters.code = findingType;
       filters.triage = '1';
       filters.severity = state.findingSeverity;
       filters.withIssueIndex = '1';
@@ -274,7 +281,7 @@ async function renderResults() {
     }
     const data = await request(url(route, filters));
     if (current !== state.resultRequest) return;
-    if (state.view === 'issues') renderTriage(data.counts);
+    if (state.view === 'issues') renderTriage(data.counts, false, data.referenceWarnings);
     updateViewCount(data.total, state.view === 'explore' ? 'artifacts' : state.view === 'issues' ? 'findings' : 'results');
     const output = [];
     if (route === '/api/changes') output.push(el('p', data.before + ' → ' + data.after + ' · ' + fmt(data.changeCount) +
@@ -384,7 +391,9 @@ function updateStatuses() {
   const keys = Object.keys(labels);
   const items = view === 'issues' ? issueTypes : $('compare').value === 'risks' ? keys.filter(k => !issueTypes.includes(k)) :
     ['added', 'removed', 'modified', 'moved'];
-  $('status-filter').replaceChildren(option('', 'All results'), ...items.map(value => option(value, labels[value] ?? value)));
+  $('status-filter').replaceChildren(option('', 'All results'),
+    ...(view === 'issues' ? [option('reference-warnings', 'Unresolved or ambiguous reference warnings')] : []),
+    ...items.map(value => option(value, labels[value] ?? value)));
 }
 
 let inspectionSession, inspectionFrames = [], inspectionIndex = -1, inspectionOrigin;

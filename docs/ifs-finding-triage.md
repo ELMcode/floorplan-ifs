@@ -1,6 +1,6 @@
 # Review findings from the first screen
 
-Opening an indexed single release or a delivered customization shows **Findings**. Three severity counts sit above the results. Select **Errors**, **Warnings** or **Info** to narrow the list. **All** restores the priority order, with errors first and informational findings last. Counts use the current search, component, finding type, layer and dismissal filters. A severity selection keeps the other counts visible.
+Opening an indexed single release or a delivered customization shows **Findings**. Three severity counts sit above the results. Select **Errors**, **Warnings** or **Info** to narrow the list. **All** restores the priority order, with errors first and informational findings last. Counts use the current search, component, finding type, layer and dismissal filters. A severity selection keeps the other counts visible. Within warnings, specific code and contract diagnostics precede generic unresolved or ambiguous reference warnings. The warning breakdown includes both groups. Under Filters, select **Unresolved or ambiguous reference warnings** to review that group together, or select a single rule.
 
 When the release contains a Cust layer, the opening scope is **Touched by Cust**. Its findings can belong to Cust files or to affected Core files. Open the layer menu and choose **All layers** to review the whole indexed scope. A Core-only release opens on **All layers**.
 

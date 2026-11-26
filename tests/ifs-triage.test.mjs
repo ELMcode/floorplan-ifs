@@ -32,3 +32,28 @@ test('severity counts respect query, layers and dismissed state independently of
   assert.equal(all.total, 4);
   assert.equal(all.items.at(-1).dismissed, true);
 });
+
+test('specific warnings lead reference warnings through page boundaries while retaining source positions and all rule filters', () => {
+  const row = (code, name, severity = 'warning') => ({ code, name, severity, line: 1 });
+  const sample = { files, touched: index.touched, issues: [
+    [row('UNRESOLVED', 'Core reference')],
+    [row('UNRESOLVED', 'Generic first'), row('PLSQL_NULL_COMPARISON', 'Null check'), row('AMBIGUOUS', 'Generic second'),
+      row('UNRESOLVED', 'Review separately', 'error')],
+    [row('CALL_ARITY_MISMATCH', 'Call check'), row('UNRESOLVED', 'Dismissed'), row('DEMO', 'Info', 'info')],
+  ] };
+  const get = opts => listIssues(sample, { layer: 'touched', triage: '1', ...opts }, review);
+  assert.deepEqual(get({}).items.map(i => [i.id, i.issueIndex]), [[1, 3], [1, 1], [2, 0], [1, 0], [1, 2], [2, 2]]);
+  const boundary = get({ severity: 'warning', offset: 1, limit: 2 });
+  assert.deepEqual(boundary.items.map(i => i.name), ['Call check', 'Generic first']);
+  assert.deepEqual(boundary.counts, { error: 1, warning: 4, info: 1 });
+  assert.equal(boundary.referenceWarnings, 2);
+  assert.deepEqual(get({ warningGroup: 'reference' }).items.map(i => i.name), ['Generic first', 'Generic second']);
+  const single = get({ code: 'UNRESOLVED' });
+  assert.deepEqual(single.counts, { error: 1, warning: 1, info: 0 });
+  assert.equal(single.referenceWarnings, 1);
+  assert.equal(get({ layer: 'all', dismissed: '1', warningGroup: 'reference' }).total, 4);
+  assert.equal(get({ severity: 'warning', warningGroup: 'reference', offset: 3 }).items.length, 0);
+  assert.equal(get({ code: 'AMBIGUOUS', severity: 'warning' }).items[0].name, 'Generic second');
+  assert.equal(get({ q: 'Null check' }).referenceWarnings, 0);
+  assert.equal(get({ q: 'nothing matches' }).total, 0);
+});

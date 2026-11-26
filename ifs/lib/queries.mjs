@@ -108,34 +108,40 @@ function severityCounts() {
 
 function triageIssues(index, filters, review) {
   const base = { ...filters, triage: undefined, severity: undefined, offset: 0, limit: 1, counts: '1' };
-  const { counts } = listIssues(index, base, review);
+  const group = filters.warningGroup === 'reference' ? 'reference' : undefined;
+  const { counts, referenceWarnings } = scanIssues(index, base, review, { warningGroup: group, countReferences: true });
   const offset = bounded(filters.offset, 0, 0, Number.MAX_SAFE_INTEGER);
   const limit = bounded(filters.limit, 50, 1, 200);
   const items = [];
   let total = 0;
-  // Read only the severity buckets intersecting the requested window. Their
-  // counts include sibling severities so switching a filter keeps context.
-  for (const severity of ['error', 'warning', 'info']) {
+  // Keep natural finding identities within each priority and only materialize
+  // rows intersecting the requested window, even for large reference backlogs.
+  const buckets = [['error', counts.error], ['warning', counts.warning - referenceWarnings, 'specific'],
+    ['warning', referenceWarnings, 'reference'], ['info', counts.info]];
+  for (const [severity, size, warningGroup] of buckets) {
     if (filters.severity && filters.severity !== severity) continue;
     const start = Math.max(0, offset - total);
-    total += counts[severity];
-    if (start < counts[severity] && items.length < limit) {
-      items.push(...listIssues(index, { ...base, counts: undefined, severity, offset: start, limit: limit - items.length,
-        withIssueIndex: '1' }, review).items);
+    total += size;
+    if (start < size && items.length < limit) {
+      items.push(...scanIssues(index, { ...base, counts: undefined, severity, offset: start,
+        limit: limit - items.length, withIssueIndex: '1' }, review, { warningGroup, knownTotal: size }).items);
     }
   }
-  return { total, offset, items, counts };
+  return { total, offset, items, counts, referenceWarnings };
 }
 
 export function listIssues(index, filters = {}, review) {
-  if (filters.triage === '1') return triageIssues(index, filters, review);
+  return filters.triage === '1' ? triageIssues(index, filters, review) : scanIssues(index, filters, review);
+}
+
+function scanIssues(index, filters, review, { warningGroup, countReferences = false, knownTotal } = {}) {
   const items = [];
   const inScope = issueScope(index, filters);
   const q = filters.q?.trim().toLowerCase();
   const offset = bounded(filters.offset, 0, 0, Number.MAX_SAFE_INTEGER);
   const limit = bounded(filters.limit, 50, 1, 200);
   const counts = filters.counts ? severityCounts() : undefined;
-  let total = 0;
+  let total = 0, referenceWarnings = 0;
   for (const file of index.files) {
     if (!inScope(file)) continue;
     for (const [issueIndex, issue] of index.issues[file.id].entries()) {
@@ -143,17 +149,21 @@ export function listIssues(index, filters = {}, review) {
       if (q && !(file.name + ' ' + issue.name + ' ' + file.component).toLowerCase().includes(q)) continue;
       const severity = severityOf(issue);
       if (filters.severity && filters.severity !== severity) continue;
+      const reference = severity === 'warning' && (issue.code === 'UNRESOLVED' || issue.code === 'AMBIGUOUS');
+      if (warningGroup && reference !== (warningGroup === 'reference')) continue;
       const note = review?.(file, issue);
       if (note !== undefined && filters.dismissed !== '1') continue;
       if (counts) counts[Object.hasOwn(counts, severity) ? severity : 'warning']++;
+      if (countReferences && reference) referenceWarnings++;
       if (total++ < offset || items.length >= limit) continue;
       items.push({ id: file.id, file: file.name, path: file.path, component: file.component, layer: file.layer, ...issue,
         ...(counts || filters.withIssueIndex === '1' ? { severity } : {}),
         ...(filters.withIssueIndex === '1' ? { issueIndex } : {}),
         ...(note !== undefined ? { dismissed: true, reviewNote: note } : {}) });
+      if (knownTotal !== undefined && items.length === limit) return { total: knownTotal, offset, items };
     }
   }
-  return { total, offset, items, ...(counts ? { counts } : {}) };
+  return { total, offset, items, ...(counts ? { counts } : {}), ...(countReferences ? { referenceWarnings } : {}) };
 }
 
 export function impact(index, id, options = {}) {
