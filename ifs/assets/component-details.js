@@ -17,7 +17,8 @@ function loadComponentDetails(frame) {
   if (description) heading.append(el('p', description));
   const actions = el('div', undefined, 'controls');
   actions.append(anchor('Component map', url('/map', { component }, release)),
-    anchor('Open file map', url('/map', { component, level: 'files', mode: 'continuous' }, release)));
+    anchor('Open file map', url('/map', { component, level: 'files', mode: 'continuous' }, release)),
+    anchor('View contributors', url('/', { view: 'contributors', component }, release)));
   const groups = componentDetailTabs.map(([section, name]) => {
     const panel = el('section');
     let activated = false;

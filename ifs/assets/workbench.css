@@ -112,11 +112,13 @@ h1, h2, h3, p { margin: 0; }
 .hero h1 { font-size: clamp(29px, 3.2vw, 40px); letter-spacing: -.045em; line-height: 1.1; font-weight: 630; }
 .hero p { color: var(--text-2); margin-top: 8px; font-size: 13px; }
 .hero-actions { flex-wrap: wrap; }
-#workspace-actions { position: relative; }
-#workspace-actions summary { list-style: none; cursor: pointer; }
-#workspace-actions summary::-webkit-details-marker { display: none; }
-#workspace-actions > div { position: absolute; inset-block-start: calc(100% + 5px); inset-inline-start: 0; z-index: 4; min-width: 176px; padding: 4px; background: var(--surface); border: 1px solid var(--hair-2); border-radius: var(--r-ctl); }
-#workspace-actions > div .btn { display: flex; width: 100%; justify-content: start; }
+#index-tools { display: grid; gap: 20px; padding: 18px; }
+#index-tools h3 { margin: 0; font-size: 15px; }
+#index-tools p { margin: 5px 0 10px; color: var(--text-2); }
+#index-tools .row-actions { margin: 0; }
+#index-feedback:empty { display: none; }
+#index-startup:not(:empty) { border: 1px solid var(--hair); border-radius: var(--r-panel); }
+#workbench-version { margin-top: 28px; color: var(--text-3); font-size: 12px; }
 .hero-actions .primary { margin-inline-start: 3px; }
 .metrics {
   display: grid;
@@ -390,7 +392,7 @@ tr[data-active="true"] td:first-child { box-shadow: inset 2px 0 var(--ring); }
 .row-actions .link { min-height: 26px; display: inline-flex; align-items: center; }
 td .row-actions .link { color: var(--k-http); }
 .inspection-tablist .link[aria-selected="true"] { border-color: var(--k-data); }
-.analysis-panel:has(#results > .trace) > .analysis-heading { display: none; }
+.analysis-panel:has(#results > .trace:not(.change-history)) > .analysis-heading { display: none; }
 .empty { padding: 18px 19px; color: var(--text-3); line-height: 1.6; }
 .detail-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .detail-heading h2 { font-size: 18px; letter-spacing: -.02em; overflow-wrap: anywhere; }
@@ -444,6 +446,18 @@ td .row-actions .link { color: var(--k-http); }
 .index-picker-rows small { display: block; font-weight: 400; color: var(--text-2); }
 .index-picker-results .row-actions:not(:empty) { margin-top: 8px; }
 .assistant-view { max-width: 88ch; }
+.change-history { max-width: 96ch; overflow-wrap: anywhere; }
+.change-history .inspection-tablist { margin-top: 10px; }
+.change-history [role=tabpanel] { padding-top: 14px; }
+.change-history .author-lookup { display: grid; gap: 6px; max-width: 30rem; margin: 14px 0 10px; }
+.change-history h2 { margin: 0 0 5px; font-size: 17px; }
+.change-history h3 { font-size: 14px; }
+.change-history .controls { align-items: end; }
+.change-history .controls label, .history-repo label { display: grid; gap: 4px; }
+.history-repo select { max-width: 100%; width: fit-content; }
+.change-history li { padding-inline-start: 4px; }
+.change-history li small { display: block; color: var(--text-2); }
+.change-history .history-authors { margin-bottom: 10px; }
 .assistant-view details > summary { cursor: pointer; padding-block: 6px; font-weight: 600; }
 .assistant-view .ask-panel { margin-block: 12px; }
 .assistant-view .ask-panel label { display: grid; gap: 5px; }

@@ -8,9 +8,11 @@ export async function loadReleases(filename) {
   if (!Array.isArray(input?.releases) || input.releases.length < 1 || input.releases.length > 2) {
     throw new Error('The configuration needs one or two releases.');
   }
+  if (input.aiLocalOnly !== undefined && typeof input.aiLocalOnly !== 'boolean') throw new Error('aiLocalOnly must be a boolean.');
   const root = value => typeof value === 'string' && value.trim() ? path.resolve(path.dirname(config), value) : undefined;
   const releases = await Promise.all(input.releases.map(async entry => {
     const result = { label: entry?.label, core: root(entry?.core), cust: root(entry?.cust) };
+    if (input.aiLocalOnly === true) result.aiLocalOnly = true;
     if (entry?.studio !== undefined) {
       const jar = root(entry.studio?.jar);
       const java = root(entry.studio?.java);

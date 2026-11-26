@@ -53,6 +53,8 @@ test('switching the evidence review updates both the tools and import choices, a
   ]) {
     const nodes = [...open(index).descendants()];
     const links = nodes.filter(node => node.tag === 'a');
+    assert.equal(nodes.filter(node => node.tag === 'strong').some(node => node.textContent === 'Delivery Continuity readiness'), readiness);
+    assert.ok(nodes.every(node => !/25R2 Readiness Tool/i.test(node.textContent || '')));
     assert.equal(nodes.some(node => node.tag === 'option' && node.value === 'readiness'), readiness);
     assert.equal(links.some(link => link.href.endsWith('Readiness-and-Preparation-Tools.pdf')), readiness);
     for (const name of ['Configuration Analyzer', 'Page Rebase Designer']) {

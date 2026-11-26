@@ -25,7 +25,7 @@ Asking questions on the map runs Claude Code or Codex, which talk to Anthropic o
 
 ### The IFS workbench
 
-The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. The IFS map uses the shared viewer with a local extension and has no waitlist or cloud Ask path. If you explicitly configure local inference, the workbench sends questions and selected index evidence to the supplied port on `127.0.0.1`. [IFS workbench guide](ifs-workbench.md)
+The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. The IFS map uses the shared viewer. Ask is opt-in. Selecting a provider can send a question and indexed facts to a loopback server, the consultant's Codex or Claude Code provider, or a custom inference URL. Restrict a confidential workspace to loopback inference with `--local-ai-only` or the workspace policy. [IFS workbench guide](ifs-workbench.md)
 
 ### The programs it runs
 

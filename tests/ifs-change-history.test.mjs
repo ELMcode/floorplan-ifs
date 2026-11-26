@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { changeComments, changePage, localFileHistory } from '../ifs/lib/change-history.mjs';
+import { changeComments, changePage, contributorPage, localFileHistory, localReleaseHistory } from '../ifs/lib/change-history.mjs';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 
 test('change comments keep date spellings and distinguish literal text from source comments', () => {
@@ -44,6 +44,17 @@ test('page cursors resume within a file, preserve missing-file counts and exclud
   assert.equal(end.unavailable, 1);
   assert.equal(end.oversized, 1);
   assert.equal(end.next, null);
+  const authors = await contributorPage(index, {}, read, () => true);
+  assert.deepEqual(authors.authors.map(a => [a.author, a.count, a.files]), [['Test', 60, [1]]]);
+  const rest = await contributorPage(index, authors.next, read, () => true);
+  assert.deepEqual(rest.authors.map(a => [a.author, a.count]), [['Test', 3]]);
+  assert.equal(rest.unavailable, 1);
+  assert.equal(rest.oversized, 1);
+  let reads = 0;
+  const canceled = await changePage(index, {}, async () => { reads++; return raw; }, () => reads === 0);
+  assert.equal(reads, 1);
+  assert.equal(canceled.completedFiles, 0);
+  assert.deepEqual(canceled.hits, []);
 });
 
 async function fixture(t) {
@@ -65,7 +76,7 @@ test('local history is path-scoped, literal and bounded and omits email addresse
   await writeFile(path.join(root, other), '-- ticket: OTHER-23\n');
   git('add', '--', other);
   git('commit', '-qm', 'Different path');
-  const index = { roots: { Cust: root }, files: [{ id: 0, layer: 'Cust', path: file }] };
+  const index = { roots: { Cust: root }, files: [{ id: 0, layer: 'Cust', component: 'DEMO', path: file }] };
   const history = await localFileHistory(index, 0);
   assert.equal(history.status, 'ready');
   assert.equal(history.commits.length, 1);
@@ -73,6 +84,13 @@ test('local history is path-scoped, literal and bounded and omits email addresse
   assert.match(history.commits[0].commit, /^[a-f\d]{40,64}$/);
   assert.match(history.commits[0].authorDate, /^\d{4}-/);
   assert.doesNotMatch(JSON.stringify(history), /example\.invalid|Different path/);
+  const release = await localReleaseHistory(index);
+  assert.equal(release.roots[0].layer, 'Cust');
+  assert.deepEqual(release.roots[0].commits.map(c => c.subject), ['Different path', 'Create test fixture for [address removed]']);
+  assert.deepEqual(release.roots[0].commits[0].files, [{ path: other }]);
+  const filtered = await localReleaseHistory(index, { layer: 'Cust', component: 'DEMO' });
+  assert.equal(filtered.roots[0].commits.length, 1);
+  assert.deepEqual(filtered.roots[0].commits[0].files, [{ id: 0, component: 'DEMO', path: file }]);
   const searchPath = process.env.PATH;
   try {
     process.env.PATH = '';
@@ -82,6 +100,24 @@ test('local history is path-scoped, literal and bounded and omits email addresse
   await writeFile(path.join(root, 'plain', file), '');
   index.roots.Cust = path.join(root, 'plain');
   assert.equal((await localFileHistory(index, 0)).status, 'no-repository');
+});
+
+test('repository author coverage includes only the newest 100 commits on local HEAD and reports missing roots', async t => {
+  try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('Git is unavailable'); return; }
+  const root = await fixture(t), core = path.join(root, 'core'), cust = path.join(root, 'cust');
+  await Promise.all([mkdir(core), mkdir(cust)]);
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: core });
+  const commits = [];
+  for (let i = 0; i < 102; i++) {
+    commits.push('commit refs/heads/main\ncommitter ' + (i < 2 ? 'Older' : 'Recent') + ' <fixture@example.invalid> ' +
+      (1700000000 + i) + ' +0000\ndata ' + String(i).length + '\n' + i + '\n');
+  }
+  execFileSync('git', ['fast-import', '--quiet'], { cwd: core, input: commits.join('\n') + '\ndone\n', stdio: ['pipe', 'pipe', 'pipe'] });
+  const { roots } = await localReleaseHistory({ roots: { Core: core, Cust: cust } });
+  assert.equal(roots[0].more, true);
+  assert.equal(roots[0].commits.length, 100);
+  assert.ok(roots[0].commits.every(c => c.author === 'Recent'));
+  assert.equal(roots[1].status, 'no-repository');
 });
 
 test('workbench requires generation and indexed IDs, checks content hashes and serves the change search locally', async t => {
@@ -95,10 +131,21 @@ test('workbench requires generation and indexed IDs, checks content hashes and s
   const base = 'http://127.0.0.1:' + app.server.address().port;
   const { generation } = await (await fetch(base + '/api/state')).json();
   const get = query => fetch(base + '/api/change-annotations?release=0' + query);
+  const directory = route => fetch(base + route + '?release=0&generation=' + generation);
   assert.equal((await get('&q=REQ')).status, 409);
   assert.equal((await get('&generation=' + generation + '&path=etc&q=REQ')).status, 400);
   assert.equal((await get('&generation=' + generation + '&id=999')).status, 400);
   assert.equal((await get('&generation=' + generation + '&q=x')).status, 400);
+  assert.equal((await fetch(base + '/api/contributors?release=0')).status, 409);
+  assert.equal((await fetch(base + '/api/release-history?release=0&generation=' + generation + '&path=elsewhere')).status, 400);
+  const listing = await (await directory('/api/contributors')).json();
+  assert.deepEqual(listing.authors.map(a => [a.author, a.count, a.layers]), [['Fixture', 1, ['Cust']]]);
+  assert.equal(listing.completedFiles, 1);
+  assert.equal((await (await directory('/api/release-history')).json()).roots[0].status, 'no-repository');
+  const partialName = await (await get('&generation=' + generation + '&author=Fix')).json();
+  assert.deepEqual(partialName.hits, []);
+  const exactName = await (await get('&generation=' + generation + '&author=Fixture')).json();
+  assert.equal(exactName.hits.length, 1);
   const page = await (await get('&generation=' + generation + '&q=fixture')).json();
   assert.equal(page.hits[0].ticket, 'REQ-231');
   assert.equal(page.hits[0].line, 1);

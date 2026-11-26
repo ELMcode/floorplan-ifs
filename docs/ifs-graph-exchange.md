@@ -4,7 +4,7 @@ Review graph JSON from IFS Dependency Map v0.5.1 in Floorplan, or export an inde
 
 ## Open a graph
 
-In Floorplan, choose **Workspace → Open saved graph** and select the JSON from your machine. The browser reads the file directly. Use **Graph nodes** to search components, files, units, objects and SQL relations. Select a node to follow incoming and outgoing links. Use **Findings** to review severity, Cust involvement, evidence and any diff included in the graph.
+In Floorplan, choose **Open saved graph** and select the JSON from your machine. The browser reads the file directly. Use **Graph nodes** to search components, files, units, objects and SQL relations. Select a node to follow incoming and outgoing links. Use **Findings** to review severity, Cust involvement, evidence and any diff included in the graph.
 
 Search supports qualified routine names such as `Shop_Order_API.Release__` and `ShopOrder.Release__`. A graph contains recorded dependencies and locations. Source navigation in this viewer stays within the imported graph.
 

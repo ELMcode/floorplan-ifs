@@ -28,8 +28,8 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS',
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
-const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
-  changes: 'Release comparison', assistant: 'Ask & AI', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
+const viewTitles = { index: 'Source index', explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
+  changes: 'Release comparison', contributors: 'Contributors', assistant: 'Ask & AI', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -101,7 +101,7 @@ function url(route, options = {}, release = state.release) {
 async function request(address, options) {
   const response = await fetch(address, options);
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? 'The local request failed.');
+  if (!response.ok) throw Object.assign(new Error(data.error ?? 'The local request failed.'), { status: response.status });
   return data;
 }
 
@@ -208,6 +208,7 @@ async function renderResults() {
   const root = $('results');
   root.setAttribute('aria-busy', 'true');
   try {
+    if (state.view === 'index') { root.replaceChildren(); return; }
     if (state.view === 'evidence') {
       const { evidenceWorkspace } = await import('/upgrade-evidence.mjs');
       if (current !== state.resultRequest) return;
@@ -218,6 +219,7 @@ async function renderResults() {
       return;
     }
     if (state.view === 'components') { await renderComponents(current); return; }
+    if (state.view === 'contributors') { renderChangeHistory(); return; }
     if (state.view === 'assistant') { renderAssistant(); return; }
     if (state.view === 'trace') {
       await renderTrace(current);
@@ -344,12 +346,14 @@ async function renderComponents(current) {
 }
 
 function setView(view) {
+  if (view !== 'contributors') state.contributorController?.abort();
   closeDetail();
   if (view !== state.view) {
     state.searches[state.view] = $('search').value;
     $('search').value = state.searches[view] ?? '';
   }
   state.view = view;
+  placeIndexTools();
   $('triage').hidden = true;
   if (view === 'changes' && state.info.upgradeStage === 'preparation') prepareTriage();
   state.offset = 0;
@@ -370,7 +374,7 @@ function setView(view) {
   mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
     option(tab.dataset.view, tab.textContent.trim())));
   mobile.value = view;
-  $('filters').hidden = ['assistant', 'trace', 'routine', 'blueprint', 'evidence'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('filters').hidden = ['index', 'assistant', 'trace', 'routine', 'blueprint', 'evidence', 'contributors'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
   $('more-filters').open = false;
   $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
@@ -531,7 +535,7 @@ function detailSection(title, key, data, row) {
   return section;
 }
 
-function inspectionTabs(groups, frame, label = 'File details') {
+function inspectionTabs(groups, frame, label = 'File details', idPrefix = 'inspection') {
   const container = el('div', undefined, 'inspection-tabs');
   const list = el('div', undefined, 'inspection-tablist');
   list.setAttribute('role', 'tablist');
@@ -551,9 +555,9 @@ function inspectionTabs(groups, frame, label = 'File details') {
   container.append(list);
   for (const [i, group] of groups.entries()) {
     const tab = button(group.name, () => activate(group.name, false), 'link');
-    tab.id = 'inspection-tab-' + i;
+    tab.id = idPrefix + '-tab-' + i;
     const panel = group.panel;
-    panel.id ||= 'inspection-panel-' + i;
+    panel.id ||= idPrefix + '-panel-' + i;
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', panel.id);
     if (group.count !== undefined) tab.append(el('span', fmt(group.count), 'tab-count'));
@@ -848,7 +852,7 @@ async function loadDetail(sectionId) {
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
       ...(metadataTool ? [metadataTool.projectionMetadataPanel(data.projectionContract, line => showSource(id, line, release), { el, button, fillTable })] : []),
       pathActions,
-      ...(state.info.localAi ? [askPanel(id, release)] : []),
+      ...(state.info.aiProvider ? [askPanel(id, release)] : []),
       button('Open in Ask & AI', () => openArtifactAssistant(file, release), 'link'),
       notePanel(id, release, data.reviewNote));
     const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
@@ -893,10 +897,10 @@ function notePanel(id, release, value) {
   return section;
 }
 
-function askPanel(id, release, evidenceShown = false) {
+function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, token } = state.info) {
   const generation = state.generation;
   const section = el('section', undefined, 'ask-panel');
-  const label = el('label', 'Ask local AI');
+  const label = el('label', 'Your question');
   const input = el('textarea');
   input.placeholder = 'What does this artifact depend on?';
   input.maxLength = 1200;
@@ -908,10 +912,11 @@ function askPanel(id, release, evidenceShown = false) {
     const question = input.value.trim();
     if (!question) { input.focus(); return; }
     send.disabled = true;
-    output.replaceChildren(el('p', 'Waiting for the local model…'));
+    output.replaceChildren(el('p', 'Waiting for ' + aiProviderNames[aiProvider.kind] + '…'));
     try {
       const result = await request(url('/api/ask', { id, generation }, release), { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token }, body: JSON.stringify({ question }) });
+        headers: { 'Content-Type': 'application/json', 'x-ifs-token': token },
+        body: JSON.stringify({ question, providerRevision: aiRevision }) });
       output.replaceChildren(el('p', result.answer, 'model-answer'));
       if (result.citations.note) output.append(el('p', result.citations.note, 'evidence-note'));
       const sources = el('div', undefined, 'row-actions');
@@ -932,10 +937,11 @@ function askPanel(id, release, evidenceShown = false) {
       }
       evidence.append(el('summary', 'Facts supplied for this question'), references);
       output.append(evidence);
-    } catch (error) { output.replaceChildren(el('p', error.message)); }
+    } catch (error) { output.replaceChildren(el('p', error.message),
+      anchor('Review provider settings', url('/', { view: 'assistant', settings: 'provider', id, generation }, release), 'link')); }
     finally { send.disabled = false; }
   });
-  section.append(label, send, output);
+  section.append(el('p', aiDisclosure(aiProvider)), label, send, output);
   return section;
 }
 
@@ -998,6 +1004,7 @@ async function setRelease(release) {
   state.traceFrom = null;
   state.traceTo = null;
   state.assistantArtifact = null;
+  state.historyArtifact = null;
   resetRoutineReview();
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
@@ -1030,13 +1037,22 @@ async function setRelease(release) {
   $('components-map').hidden = !components.length;
   updateMap();
   $('workspace').hidden = false;
+  if (['contributors', 'history'].includes(initial.get('view')) && (initial.has('component') || initial.has('layer'))) {
+    const layers = state.info.releases[release].layers;
+    const layer = initial.get('layer');
+    state.contributorScope = { release, generation: state.generation,
+      layer: layer === 'all' || layers.includes(layer) ? layer : layers.includes('Cust') ? 'Cust' : 'Core',
+      component: components.find(item => item.name === initial.get('component'))?.name ?? '' };
+    initial.delete('component');
+    initial.delete('layer');
+  }
   if (initial.has('component')) {
     $('component').value = initial.get('component');
     initial.delete('component');
     updateMap();
   }
   const opening = initial.has('id') ? 'explore' : state.info.upgradeStage === 'preparation' ? 'changes' : 'issues';
-  const requestedView = initial.get('view') ?? (state.openedWorkspace ? state.view : opening);
+  const requestedView = initial.get('view') === 'history' ? 'contributors' : initial.get('view') ?? (state.openedWorkspace ? state.view : opening);
   state.openedWorkspace = true;
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
@@ -1060,11 +1076,16 @@ async function setRelease(release) {
     const findingType = initial.get('findingType');
     if (Number.isSafeInteger(finding) && ['upgrade', 'forecast'].includes(findingType)) openFinding(findingType, finding, release);
     else if (Number.isSafeInteger(id)) {
-      if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
+      if (requestedView === 'assistant') {
+        const generation = state.generation;
+        const data = await request(url('/api/artifact', { id, limit: 1 }, release));
+        if (state.view === 'assistant' && state.generation === generation && state.release === release) openArtifactAssistant(data.file, release);
+      } else if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
       else selectArtifact(id);
     }
   }
   initial.delete('id');
+  initial.delete('settings');
   initial.delete('finding');
   initial.delete('findingType');
 }
@@ -1103,6 +1124,7 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
+    $('workbench-version').textContent = 'Floorplan for IFS Cloud ' + data.workbenchVersion;
     if ($('engine-dialog').open) syncEngineDialog();
     $('cancel-scan').hidden = !data.canCancel;
     $('reveal-cache').hidden = !data.hasCache;
@@ -1155,23 +1177,21 @@ async function poll() {
     }
     updateEngineIndicator();
   } catch (error) { $('summary').textContent = error.message; }
+  placeIndexTools();
   setTimeout(poll, delay);
 }
 
 let debounce;
-const workspaceActions = $('workspace-actions');
+function placeIndexTools() {
+  const indexed = !$('workspace').hidden;
+  const host = $(indexed ? 'index-view' : 'index-startup');
+  const panel = $('index-tools');
+  if (panel.parentElement !== host) host.append(panel);
+  panel.hidden = indexed && state.view !== 'index';
+}
 $('reveal-cache').addEventListener('click', async () => {
   try { await request('/api/reveal-cache', { method: 'POST', headers: { 'x-ifs-token': state.info.token } }); }
   catch (error) { $('summary').textContent = error.message; }
-});
-document.addEventListener('click', event => {
-  if (workspaceActions.open && (!workspaceActions.contains(event.target) || event.target.closest('button,a'))) workspaceActions.open = false;
-});
-workspaceActions.addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
-    workspaceActions.open = false;
-    workspaceActions.querySelector('summary').focus();
-  }
 });
 $('cancel-scan').addEventListener('click', async () => {
   $('cancel-scan').disabled = true;
@@ -1201,8 +1221,12 @@ $('more-filters').addEventListener('keydown', event => {
     $('more-filters').querySelector('summary').focus();
   }
 });
-for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
-$('mobile-view').addEventListener('change', event => setView(event.target.value));
+function navigateView(view) {
+  if (view === 'contributors') state.historyArtifact = null;
+  setView(view);
+}
+for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => navigateView(tab.dataset.view));
+$('mobile-view').addEventListener('change', event => navigateView(event.target.value));
 $('compare-evidence').addEventListener('click', () => setView('evidence'));
 document.addEventListener('keydown', event => {
   if (state.focus && event.key === 'Escape' && !$('source').open && !$('engine-dialog').open &&
@@ -1254,7 +1278,7 @@ $('freshness').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const report = await request(url('/api/snapshot-status'));
-    $('summary').textContent = report.fresh ? 'Indexed source metadata is current.' :
+    $('index-feedback').textContent = report.fresh ? 'Indexed source metadata is current.' :
       [report.changed + ' changed', report.added + ' added', report.removed + ' removed', report.inaccessible + ' unavailable'].join(' · ');
   } catch (error) { $('summary').textContent = error.message; }
   finally { btn.disabled = false; }

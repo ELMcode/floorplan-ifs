@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/engine-dialog.css">
   <script defer src="/engine-dialog.js"></script>
   <script defer src="/index-picker.js"></script>
+  <script defer src="/ai-destination.js"></script>
   <script defer src="/local-assistant.js"></script>
   <script defer src="/advanced.js"></script>
   <script defer src="/component-details.js"></script>
@@ -56,21 +57,23 @@
     <section class="hero" aria-labelledby="title">
       <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
       <div class="hero-actions">
-        <details id="workspace-actions"><summary class="btn soft">Workspace <span aria-hidden="true">▾</span></summary>
-          <div>
-            <button id="freshness" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Check sources</button>
-            <button id="refresh" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Reindex</button>
-            <a class="btn" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
-            <button id="find-change-comments" class="btn" type="button" aria-haspopup="dialog">Find Cust change comments</button>
-            <button id="reveal-cache" class="btn" type="button" hidden>Show index folder</button>
-          </div>
-        </details>
+        <a class="btn soft" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
         <button id="cancel-scan" class="btn soft" type="button" hidden>Cancel scan</button>
         <a id="components-map" class="btn primary" hidden><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open component map<svg class="i" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
       </div>
     </section>
     <dl id="metrics" class="metrics" hidden></dl>
     <div id="warnings" class="notice" hidden></div>
+    <div id="index-startup">
+      <section id="index-tools" aria-label="Source index controls">
+        <div><h3>Indexed sources</h3><p>Check whether the indexed files have changed since the last scan.</p>
+          <button id="freshness" class="btn soft" type="button" disabled>Check sources</button></div>
+        <div><h3>Rebuild index</h3><p>Read the configured source folders again and update the local index.</p>
+          <div class="row-actions"><button id="refresh" class="btn soft" type="button" disabled>Reindex</button>
+          <button id="reveal-cache" class="btn" type="button" hidden>Show index folder</button></div></div>
+        <p id="index-feedback" role="status"></p>
+      </section>
+    </div>
     <section id="workspace" class="workspace" hidden aria-label="IFS analysis" tabindex="-1">
       <label class="mobile-view"><span>View</span><select id="mobile-view" aria-label="Analysis view"></select></label>
       <nav id="views" aria-label="Analysis views">
@@ -80,6 +83,7 @@
           <button class="btn" type="button" data-view="components" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Components</button>
           <button class="btn" type="button" data-view="objects" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-objects"></use></svg>Objects</button>
           <button class="btn" type="button" data-view="screens" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-screen"></use></svg>Screens &amp; API</button>
+          <button class="btn" type="button" data-view="contributors" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-objects"></use></svg>Contributors</button>
         </div>
         <div class="nav-group" role="group" aria-label="Analysis">
           <div class="nav-label" aria-hidden="true">Investigate</div>
@@ -94,6 +98,9 @@
           <button class="btn" type="button" data-view="replay" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-replay"></use></svg>Upgrade replay</button>
           <button class="btn" type="button" data-view="evidence" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Upgrade evidence</button>
           <button class="btn" type="button" data-view="blueprint" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-plan"></use></svg>Blueprint</button>
+        </div>
+        <div class="nav-group" role="group" aria-label="Local settings">
+          <button class="btn" type="button" data-view="index" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Source index</button>
         </div>
       </nav>
       <div class="analysis-panel">
@@ -121,12 +128,14 @@
         <label id="status-control" hidden><span>Finding or change type</span><select id="status-filter"></select></label>
         </div></details>
         </div>
+        <div id="index-view"></div>
         <div class="result-layout">
           <section id="results" aria-label="Results"></section>
           <section id="detail" aria-label="Source inspector" tabindex="-1" hidden></section>
         </div>
       </div>
     </section>
+    <footer id="workbench-version"></footer>
   </main>
   <dialog id="source" aria-labelledby="source-title">
     <header><div><h2 id="source-title">Source evidence</h2><p id="source-path"></p></div><a id="editor" class="btn soft" hidden>Open in VS Code</a><button id="close-source" class="btn soft" aria-label="Close source">Close</button></header>

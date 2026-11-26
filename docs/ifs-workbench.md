@@ -47,7 +47,7 @@ For a two-Core comparison with the same Cust tree on both sides, add `--previous
 
 ## Inspect and compare
 
-Use **Workspace** to check source freshness, reindex, open a saved Dependency Map JSON or reveal the configured index folder. During a scan, **Cancel scan** stops at the next available checkpoint. Choose **Workspace → Reindex** to restart.
+Open **Source index** in the navigation to check source freshness, reindex or reveal the configured index folder. **Open saved graph** beside the component map opens a saved Dependency Map JSON. During a scan, **Cancel scan** stops at the next available checkpoint. Choose **Source index → Reindex** to restart.
 
 - **Explore** searches artifact names and paths across the active release. Enable **Symbols** to include matching declarations. Select an artifact to inspect incoming and outgoing links, declarations and findings. Line references open a bounded source excerpt. VS Code links are available where its URL handler is installed.
 - **Components** lists every indexed component. Search by technical name or deployment description. Choose a component to inspect its deployment declarations, direct incoming and outgoing code references, artifact types or findings. A declaration links to its exact Core or Cust source line. **Open file map** shows the component's files and direct external neighbors. Use **File filters** for types, links, layer and search, or page through large components. **IFS workbench** returns to the component inspector.
@@ -84,22 +84,37 @@ node ifs/query.mjs --port 47917 trace Customer_Order_API.Get --layer Core
 node ifs/query.mjs --port 47917 findings --layer touched
 ```
 
-## Local AI
+## Ask & AI
 
-Open **Ask & AI** and choose an indexed artifact to read graph evidence and follow it to the source or map. This works immediately without a model. For a generated explanation, start a trusted local inference service. Under **Connect a local model**, enter its port, list the models it serves and select one. The selection applies to this workbench session. Use **Disconnect** to return to indexed evidence alone. The command-line option can also configure a model when launching the workbench. Floorplan's generic plugin retains its original provider workflow for projects that may use those providers.
+Choose an indexed artifact in **Ask & AI** to explore its evidence. To ask a question, open the provider selector. The workbench and the interactive IFS map share the selected destination for this server session.
+
+| Provider | Setup |
+| --- | --- |
+| Local server | Start a trusted local inference service. Enter its loopback port, list its models and select one. |
+| Codex CLI | Install and sign in to Codex on this computer. Select Codex in the workbench. Leave the model blank for the CLI default, or enter a supported model. |
+| Claude Code CLI | Install and sign in to Claude Code on this computer. Select Claude Code and use its default or an explicit model. |
+| Custom server | Enter an OpenAI-compatible API base URL such as `http://inference-host:8080/v1` or your HTTPS gateway. Optionally enter a Bearer API key. Discover models or enter the model ID directly if the server only supports chat completions. |
+
+Local startup from the command line remains available.
 
 ```powershell
 llama-server -m 'D:\models\model.gguf' --alias ifs-local --host 127.0.0.1 --port 8088
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json' --local-ai-port 8088
 ```
 
-The IFS map reuses the original Floorplan Ask bar. The fork added a provider hook to that viewer so the IFS map can use the same local inference endpoint as **Ask & AI**. The generic map retains the original Claude Code and Codex integration, with access to the project according to the selected provider. The IFS provider sends the question and a bounded selection of graph facts to a trusted loopback service, including each fact's evidence ID, basename, layer and line. Source bodies and directory paths stay in the workbench. Without a model, the IFS map can display graph facts directly. [Floorplan Ask and privacy](privacy-and-security.md) · [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+**What gets sent.** Selecting a CLI uses its existing sign-in. If Codex has global instructions, the provider selector asks whether to include them with questions before enabling Codex. Discovering models on a custom server sends a request to its models endpoint with the optional key. Asking sends your question and selected index facts, which can include the release label, identifiers, declaration signatures, basenames, layers and line numbers. These can be confidential. Choose a destination authorized for the workspace. HTTP sends prompts and any key in cleartext over the network. Use HTTPS for a protected connection to a remote host. Provider settings and the custom key live in server memory for the session. Disconnect to clear the selection.
+
+For a workspace restricted to inference on this computer, set the top-level JSON property `"aiLocalOnly": true` beside `releases`, or start with `--local-ai-only`. This setting is enforced by the server. The generic Floorplan integration with Claude Code and Codex retains its original project-aware workflow. The IFS integration reuses the viewer's Ask bar and shared CLI discovery; each CLI question starts separately with indexed evidence in an isolated directory. Centrally managed Claude Code policies still apply, including administrator-enforced hooks. [Floorplan privacy](privacy-and-security.md) · [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
 Below a generated answer, select a cited location such as `[E2]` to inspect the indexed line. For an incoming dependency, this opens the caller. The workbench ranks facts from the selected artifact for each question. Evidence IDs stay tied to their source locations within that index generation. When the answer lacks recognized citations, refers to unknown IDs or includes an unsupported numerical value, the workbench displays the supplied facts for inspection. Questions that explicitly request a current runtime measurement can be answered immediately with the scope of the index. These checks validate references and basic numerical support. Read the linked line to judge whether the model's interpretation is sound.
 
 ## Local change history
 
-From **Workspace**, open **Find Cust change comments** to search indexed customization headers by ticket or author. A match takes you to its original line. From an artifact, **Tools → File history and change comments** also shows up to 25 commits on the current local HEAD for that path, when the source root contains a Git repository. The lookup reads local history without following renames. A manually entered author or date describes the comment. Git reports its own commit metadata separately. The comment scan checks files up to 2 MiB and reports skipped files.
+Open **Explore sources → Contributors** for the selected release. Select a layer and component. The view opens on Cust when available. Choose Core or All layers to include the standard sources. Switch between **Comment authors**, **Git commits** and **Find a comment**. The **View contributors** link in a component opens the same view filtered to that component.
+
+- **Source comment authors** groups names as written in recognized Core and Cust change comments, with their layers, components, distinct files and comment counts. A Cust file can retain an author entry from its Core history. Browse 25 names per page or use **Find a listed author**. Select a name to open an original line, or search by ticket or author. **Scan remaining files** reads the rest of the filtered sources in bounded batches. Pause and resume from the current position. Coverage shows files checked, changed or unavailable files, files over 2 MiB and comments without a recognized author. Changing scope starts a fresh scan.
+- **Git authors and commits** lists names from the latest 100 commits reachable from local HEAD per self-contained repository at a configured root. Choose an author to read the commit subjects, dates and hashes. Expand **Changed paths** to see components and up to 25 files per commit. Indexed paths open file history or current source. The component filter uses paths in the current index. Deleted, renamed or unindexed paths are visible under All components. Commits whose paths exceed the read limit report their coverage. Merge commits can lack a path list. Other branches, older commits and uncommitted changes may involve additional contributors.
+- **File history** lets you browse an artifact, including one inside a nested repository. **Tools → File history and change comments** opens the same file view. It shows recognized comments and up to 25 commits for the current path. The lookup stops at the configured root and does not follow renames or linked Git worktrees. Git operations read local metadata only.
 
 ## Installed IFS engine diagnostics
 

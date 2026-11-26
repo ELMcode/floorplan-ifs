@@ -6,9 +6,11 @@ Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenario
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
 
-See the setup guide for release arguments, local caching, the CLI and local inference. Existing Dependency Map JSON files open under **Workspace → Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+See the setup guide for release arguments, local caching, the CLI and AI provider selection. Existing Dependency Map JSON files open under **Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
 For Windows, the guided workspace picker supports one release, a three-folder pre-upgrade assessment, and post-delivery replay. The MSI installs the workbench for the current user. A standalone query executable can answer local CLI and assistant requests without installing the workbench. [Windows packages and rebuild instructions](docs/ifs-windows-distribution.md)
+
+**Contributors** traces source comment authors and local Git commits to components, files and lines in the selected release. Filter by Core or Cust to review the relevant history. [Contributors guide](docs/ifs-workbench.md#local-change-history)
 
 **Upgrade evidence** brings official API changes, Build Place impact findings, Studio readiness checks and existing Configuration Analyzer results into the same review. Open a reported source alongside local findings, or find the appropriate IFS tool from the workspace picker. [Use official upgrade reports](docs/ifs-upgrade-evidence.md)
 

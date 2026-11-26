@@ -12,7 +12,8 @@ import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
-import { artifactEvidence, askArtifact, availableModels } from './ask.mjs';
+import { artifactEvidence, askArtifact } from './ask.mjs';
+import { createAskSession } from './ask-providers.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
@@ -36,7 +37,7 @@ import { continuousFileGraph } from './component-file-map.mjs';
 import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 import { findReportedSources } from './evidence-source.mjs';
-import { changePage, localFileHistory } from './change-history.mjs';
+import { changePage, contributorPage, localFileHistory, localReleaseHistory } from './change-history.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -48,6 +49,7 @@ const assets = new Map([
   ['/graph-exchange.js', ['graph-exchange.js', 'text/javascript; charset=utf-8']],
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
+  ['/ai-destination.js', ['ai-destination.js', 'text/javascript; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/engine-dialog.js', ['engine-dialog.js', 'text/javascript; charset=utf-8']],
   ['/engine-dialog.css', ['engine-dialog.css', 'text/css; charset=utf-8']],
@@ -131,7 +133,7 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
+export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, aiLocalOnly = false, discoverAskClis, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
   discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
   openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory(), installStudio = installStudioBuild } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
@@ -146,8 +148,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let running;
   let scanController;
   let asking = false;
-  let checkingModels = false;
-  let modelRevision = 0;
+  const ai = createAskSession({ initial: localAi, localOnly: aiLocalOnly || config.some(entry => entry.aiLocalOnly === true),
+    discover: discoverAskClis });
   let validating = false;
   let installing;
   let studioEngines = [], studioDesktop, discoveringStudio;
@@ -294,32 +296,32 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
-    if (req.method === 'POST' && route === '/api/local-model') {
-      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before configuring a model.' });
-      const action = url.searchParams.get('action');
-      if (action === 'disconnect') {
-        modelRevision++;
-        localAi = undefined;
-        return json(res, 200, { localModel: null });
-      }
-      const port = integer(url.searchParams.get('port'));
-      if (!['list', 'connect'].includes(action) || !port || port > 65535 || port === server.address().port) {
-        return json(res, 400, { error: 'Enter the port of your local inference server (1–65535).' });
-      }
-      if (checkingModels) return json(res, 429, { error: 'A model lookup is already in progress.' });
-      checkingModels = true;
-      const revision = modelRevision;
+    if ((req.method === 'GET' && route === '/api/ai-providers') ||
+        (req.method === 'POST' && (route === '/api/ai-provider' || route === '/api/local-model'))) {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before configuring a provider.' });
       try {
-        const models = await availableModels(port, AbortSignal.timeout(4000));
-        if (action === 'list') return json(res, 200, { models });
-        const model = url.searchParams.get('model');
-        if (revision !== modelRevision || !models.includes(model)) return json(res, 409, { error: 'Refresh the available models and select a model again.' });
-        localAi = { port, model };
-        modelRevision++;
-        return json(res, 200, { localModel: localAi });
-      } catch {
-        return json(res, 502, { error: 'Could not read /v1/models from the local service. Check its port and that it is running.' });
-      } finally { checkingModels = false; }
+        if (req.method === 'GET') return json(res, 200, await ai.clis());
+        const legacy = route === '/api/local-model';
+        let body;
+        if (legacy) {
+          if (ai.selected && ai.selected.kind !== 'local') return json(res, 409, { error: 'Review the current provider in Ask & AI.' });
+          body = { ...Object.fromEntries(url.searchParams), kind: 'local', revision: ai.revision };
+        } else {
+          if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(res, 415, { error: 'Use a JSON provider configuration.' });
+          const length = integer(req.headers['content-length']);
+          if (!length || length > 16384) return json(res, 413, { error: 'The provider configuration exceeds the local request limit.' });
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* Invalid configuration. */ }
+          if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Enter a valid provider configuration.' });
+        }
+        const result = await ai.configure(body, server.address().port);
+        if (legacy && !result.models) {
+          const localModel = result.aiProvider ? { port: result.aiProvider.port, model: result.aiProvider.model } : null;
+          return json(res, 200, { localModel });
+        }
+        return json(res, 200, result);
+      } catch (error) { return json(res, error.status ?? 502, { error: error.message }); }
     }
     if (req.method === 'POST' && route === '/api/api-diff-report') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before importing a report.' });
@@ -517,8 +519,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route === '/favicon.ico') return send(res, 204, 'image/png', '');
     if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
-      return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
-        localModel: localAi ? { port: localAi.port, model: localAi.model } : null,
+      return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), workbenchVersion: '1.5.0', ...ai.state(),
+        localAi: ai.selected?.kind === 'local', localModel: ai.selected?.kind === 'local' ? { port: ai.selected.port, model: ai.selected.model } : null,
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         upgradeStage: upgradeStage(config, indexes), generatorInstall: installing,
         canBrowseFolders: process.platform === 'win32',
@@ -571,27 +573,40 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
-    if (route === '/api/change-annotations' || route === '/api/file-history') {
-      const current = () => integer(options.generation) === generation && index === indexes[release];
+    if (['/api/change-annotations', '/api/file-history', '/api/contributors', '/api/release-history'].includes(route)) {
+      const current = () => !res.destroyed && integer(options.generation) === generation && index === indexes[release];
       if (!current()) return json(res, 409, { error: 'Reopen change history in the current index.' });
-      const git = route === '/api/file-history';
-      const allowed = git ? ['release', 'generation', 'id'] : ['release', 'generation', 'id', 'q', 'cursor', 'line'];
+      const fileGit = route === '/api/file-history', releaseGit = route === '/api/release-history', authors = route === '/api/contributors';
+      const allowed = ['release', 'generation', ...(fileGit ? [] : ['layer', 'component']), ...(releaseGit ? [] : fileGit ? ['id'] : authors ? ['cursor', 'line'] :
+        ['id', 'q', 'author', 'cursor', 'line'])];
       if (integer(options.release) === undefined || Object.keys(options).some(key => !allowed.includes(key)) ||
-          ((git || options.id !== undefined) && !index.files[id]) ||
+          ((fileGit || options.id !== undefined) && !index.files[id]) ||
           (options.cursor !== undefined && integer(options.cursor) === undefined) ||
           (options.line !== undefined && !integer(options.line)) ||
-          (options.q ?? '').length > 80 || (!git && id === undefined && (options.q ?? '').trim().length < 2)) {
+          (options.layer !== undefined && !['all', 'Core', 'Cust'].includes(options.layer)) ||
+          (options.component !== undefined && !index.components.has(options.component)) ||
+          (options.q ?? '').length > 80 || (options.author ?? '').length > 512 ||
+          (route === '/api/change-annotations' && id === undefined && !options.author && (options.q ?? '').trim().length < 2)) {
         return json(res, 400, { error: 'Select an indexed artifact or enter a ticket or author of 2–80 characters.' });
       }
       if (historyRequests >= 3) return json(res, 429, { error: 'Another history request is running. Try again shortly.' });
+      const controller = new AbortController(), abort = () => controller.abort();
+      res.once('close', abort);
       historyRequests++;
       try {
-        if (git && await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
-        const result = git ? await localFileHistory(index, id) :
-          await changePage(index, { id, query: options.q?.trim(), cursor: integer(options.cursor), line: integer(options.line) }, indexedSource, current);
-        if (!current() || (!git && id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
+        const scope = { layer: options.layer, component: options.component };
+        const cursor = { ...scope, cursor: integer(options.cursor), line: integer(options.line) };
+        let result;
+        if (fileGit) {
+          if (await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
+          result = await localFileHistory(index, id, controller.signal);
+        } else if (releaseGit) result = await localReleaseHistory(index, scope, controller.signal);
+        else if (authors) result = await contributorPage(index, { ...cursor, layer: options.layer ?? 'all' }, indexedSource, current);
+        else result = await changePage(index, { ...cursor, id, query: options.q?.trim(), author: options.author }, indexedSource, current);
+        if (res.destroyed) return;
+        if (!current() || (id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
         return json(res, 200, result);
-      } finally { historyRequests--; }
+      } finally { res.off('close', abort); historyRequests--; }
     }
     if (studioOpen && indexed()) {
       const target = reviewTarget(release);
@@ -704,31 +719,41 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
     }
     if (route === '/api/artifact-evidence' && indexed()) return json(res, 200, { evidence: artifactEvidence(index, id) });
-    if (ask && !localAi) return json(res, 409, { error: 'Choose a local model in Ask & AI before sending a question.' });
-    if (ask && localAi && indexed()) {
+    if (ask && !ai.selected) return json(res, 409, { error: 'Choose an AI provider in Ask & AI before sending a question.' });
+    if (ask && ai.selected && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
-      if (asking) return json(res, 429, { error: 'The local model is answering another question.' });
+      if (asking) return json(res, 429, { error: 'The AI provider is answering another question.' });
       const length = integer(req.headers['content-length']);
       if (!length || length > 8192) return json(res, 413, { error: 'The question exceeds the local request limit.' });
-      const revision = modelRevision;
-      const settings = localAi;
+      const revision = ai.revision;
+      const settings = ai.selected;
+      const abandoned = new AbortController();
+      const cancel = () => abandoned.abort();
+      res.once('close', cancel);
       asking = true;
       try {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
-        let question;
-        try { question = JSON.parse(Buffer.concat(chunks).toString()).question; } catch { /* Invalid request body. */ }
+        let question, providerRevision;
+        try { ({ question, providerRevision } = JSON.parse(Buffer.concat(chunks).toString())); } catch { /* Invalid request body. */ }
         if (typeof question !== 'string' || !question.trim() || question.length > 1200) {
           return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
         }
-        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
-        const result = await askArtifact(settings, index, id, question.trim(), AbortSignal.timeout(45000));
-        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
+        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
+        ai.check(revision);
+        if (providerRevision !== undefined || settings.kind !== 'local') ai.check(providerRevision);
+        const signal = AbortSignal.any([ai.signal, abandoned.signal, AbortSignal.timeout(settings.kind === 'local' ? 45000 : 120000)]);
+        const result = await askArtifact(settings, index, id, question.trim(), signal);
+        ai.check(revision);
         if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
         return json(res, 200, result);
-      } catch {
-        return json(res, 502, { error: 'The local model could not answer. Check that the configured inference server is running.' });
-      } finally { asking = false; }
+      } catch (error) {
+        if (revision !== ai.revision) return json(res, 409, { error: 'The AI provider changed. Review the selected destination and ask again.' });
+        return json(res, error.status ?? 502, { error: error.message });
+      } finally {
+        res.off('close', cancel);
+        asking = false;
+      }
     }
     if (route === '/api/components') payload = componentSummary(index);
     if (route === '/api/component-directory') {
@@ -850,7 +875,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route === '/map' && (options.trail === undefined || (indexed() && options.ref === undefined && options.target === undefined)) &&
         (options.id === undefined || indexed()) &&
         (options.ref === undefined || integer(options.generation) === generation)) {
-      const html = renderIfsMap(index, release, generation, { ...options, id, target, localAi: Boolean(localAi) });
+      const html = renderIfsMap(index, release, generation, { ...options, id, target, ...ai.state(), localAi: ai.selected?.kind === 'local' });
       if (html) {
         res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
         if (options.export === '1') res.setHeader('Content-Disposition', 'attachment; filename="ifs-floorplan.html"');
