@@ -20,3 +20,18 @@ test('valid null tests, assignments, conditional compilation and literals do not
     'IF x_ = NULLABLE THEN NULL; END IF;'].join('\n');
   assert.deepEqual(scan(source), []);
 });
+
+test('distinguishes parenthesized literal operands from expressions and nullable arguments', () => {
+  const branches = [
+    'IF value_ = (NULL) THEN NULL; END IF;', 'IF ((NULL)) <> value_ THEN NULL; END IF;',
+    'IF CASE WHEN flag_ THEN a_ ELSE b_ END = NULL THEN NULL; END IF;',
+    'CASE WHEN value_ = NULL THEN NULL; END CASE;',
+    'CONTINUE WHEN NULL <> value_;', 'EXIT WHEN value_ = NULL;',
+    'IF NVL(value_, NULL) = other_ THEN NULL; END IF;',
+    'IF (one_arg(NULL)) = other_ THEN NULL; END IF;',
+    'IF value_ = CASE WHEN flag_ THEN NULL ELSE other_ END THEN NULL; END IF;',
+    "IF value_ = NULL || 'suffix' THEN NULL; END IF;",
+    "IF 'prefix' || NULL = other_ THEN NULL; END IF;",
+  ];
+  assert.deepEqual(scan(branches.join('\n')), [1,2,3,4,5,6]);
+});

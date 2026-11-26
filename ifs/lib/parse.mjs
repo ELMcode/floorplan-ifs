@@ -22,17 +22,48 @@ const owned = (value) => value?.length > 12 ? Buffer.from(value).toString() : va
 export const dbName = (name) => name.replace(/(?<=[A-Za-z0-9])([A-Z])/g, '_$1').toUpperCase();
 export const folded = (name) => name.replaceAll('_', '').toUpperCase();
 
-// Restrict equality checks to PL/SQL conditions. In UPDATE SET, "= NULL" is an assignment.
+const nullCandidate = /[=>]\s*(?:\(\s*)*NULL\b|\bNULL\s*(?:\)\s*)*[!^=<>~]/i;
+const leftBoundary = new Set(['IF', 'ELSIF', 'WHILE', 'WHEN', 'AND', 'OR', 'NOT', '(']);
+const rightBoundary = new Set(['THEN', 'LOOP', 'AND', 'OR', ')', 'IS', undefined]);
+const equality = new Set(['=', '<>', '!=', '^=', '~=']);
+
+function literalNullOperand(tokens, operator, step) {
+  let i = operator + step;
+  const opening = step > 0 ? '(' : ')';
+  const closing = step > 0 ? ')' : '(';
+  let wrapped = 0;
+  while (tokens[i]?.word === opening) { wrapped++; i += step; }
+  if (tokens[i]?.word !== 'NULL') return false;
+  i += step;
+  while (wrapped > 0) {
+    if (tokens[i]?.word !== closing) return false;
+    wrapped--;
+    i += step;
+  }
+  // In f(NULL) and NULL || 'suffix', the operand is an expression, not the literal.
+  return (step > 0 ? rightBoundary : leftBoundary).has(tokens[i]?.word);
+}
+
+// A semicolon ends a predicate. UPDATE SET assignments in the branch body are separate.
 function nullComparisons(code, lineAt) {
-  if (!/[=^!>]\s*NULL\b|\bNULL\s*[!^=<>~]/i.test(code)) return [];
+  if (!nullCandidate.test(code)) return [];
   const lines = new Set();
-  let condition = false;
-  const tokens = /(?<![\w$#])(?:IF|ELSIF|WHILE|THEN|LOOP)(?![\w$#])|;|(?<![:<>=!^~])(?:<>|[!^~]=|=)\s*NULL(?![\w$#])|(?<![\w$#])NULL\s*(?:<>|[!^~]=|=(?!>))/gi;
-  for (const token of code.matchAll(tokens)) {
-    const word = token[0].toUpperCase();
-    if (word === 'IF' || word === 'ELSIF' || word === 'WHILE') condition = true;
-    else if (word === ';' || word === 'THEN' || word === 'LOOP') condition = false;
-    else if (condition) lines.add(lineAt(token.index));
+  for (const statement of code.matchAll(/[^;]+/g)) {
+    if (!nullCandidate.test(statement[0])) continue;
+    const tokens = Array.from(statement[0].matchAll(/[\w$#]+|:=|=>|<=|>=|<>|[!^~]=|\|\||\S/g),
+      match => ({ word: match[0].toUpperCase(), offset: statement.index + match.index }));
+    let condition = false;
+    const cases = [];
+    for (const [i, token] of tokens.entries()) {
+      const word = token.word;
+      if (word === 'CASE' && tokens[i - 1]?.word !== 'END') cases.push(condition);
+      else if (word === 'END' && !['IF','LOOP'].includes(tokens[i + 1]?.word)) condition = cases.pop() ?? false;
+      else if (['IF','ELSIF','WHILE','WHEN'].includes(word) && tokens[i - 1]?.word !== 'END') condition = true;
+      else if (['THEN','LOOP','ELSE'].includes(word)) condition = false;
+      else if (condition && equality.has(word) && (literalNullOperand(tokens, i, 1) || literalNullOperand(tokens, i, -1))) {
+        lines.add(lineAt(token.offset));
+      }
+    }
   }
   return [...lines];
 }
