@@ -34,7 +34,7 @@ function directory({ family, readiness }) {
       ['Release Update Studio', 'Request the official impact assessment for your branch in Build Place. Download the customization JSON to review its findings here.', 'Build Place instructions',
         'https://docs.ifs.com/techdocs/ale/en/020_build_studio/080_release_update_studio/010_impact_anlaysis/'],
       ['API Diff Reports', 'Choose the release transitions you are assessing. Import the workbooks here to find relevant changes in the indexed Cust.', 'Get IFS workbooks', portal + 'stories/api_diff'],
-      ...(readiness ? [['Readiness Tool for Delivery Continuity', 'For the framework introduced in 25R2, use the Developer Studio readiness test and export its CSV to review EBR findings by file and line.', 'Studio test and CSV guide', portal + 'assets/docs/Readiness-and-Preparation-Tools.pdf']] : []),
+      ...(readiness ? [['Delivery Continuity readiness', 'Run the readiness test in Developer Studio and export its CSV to review EBR findings by file and line.', 'Studio test and CSV guide', portal + 'assets/docs/Readiness-and-Preparation-Tools.pdf']] : []),
       ['Update Analyzer', 'For older upgrade workflows requiring the standalone Windows tool, check the instructions for your release.', 'Download options', portal + 'tools/updanalyzer']
     ]],
     ['Validate the implementation', [

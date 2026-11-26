@@ -91,7 +91,7 @@ function readinessRows(text) {
   const records = csvRecords(text);
   const columns = records.next().value;
   if (columns?.length !== readinessColumns.length || !readinessColumns.every((name, i) => columns[i] === name)) {
-    throw new Error('Unrecognized 25R2 Readiness CSV. Expected File Path, Line, Severity, Test and Remediation.');
+    throw new Error('Unrecognized readiness CSV. Expected File Path, Line, Severity, Test and Remediation.');
   }
   const rows = [];
   for (const fields of records) {
@@ -103,7 +103,7 @@ function readinessRows(text) {
     if (line !== null && (!/^[1-9]\d*$/.test(rawLine) || !Number.isSafeInteger(line))) {
       throw new Error(`Expected a positive line number or an empty field in ${record}.`);
     }
-    if (!readinessSeverities.has(severity)) throw new Error(`Unrecognized 25R2 Readiness severity in ${record}.`);
+    if (!readinessSeverities.has(severity)) throw new Error(`Unrecognized readiness severity in ${record}.`);
     const component = /^([^/]+)\/source\/\1\//i.exec(file)?.[1] || '';
     rows.push({ file, component, line, severity, title, detail, identifier: '', declaredType: '', externalId: '' });
   }

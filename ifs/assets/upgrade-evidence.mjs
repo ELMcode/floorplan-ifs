@@ -4,7 +4,7 @@ import { guideRelease, toolsGuide } from './ifs-tools.mjs';
 
 const types = {
   'build-place': ['Build Place impact', '.json', 'Choose the customization impact JSON exported by Release Update Studio.'],
-  readiness: ['Studio readiness for Delivery Continuity', '.csv', 'Choose the CSV exported by the Developer Studio readiness test for the framework introduced in 25R2.'],
+  readiness: ['Delivery Continuity readiness', '.csv', 'Choose the readiness CSV exported by Developer Studio for the target release.'],
   api: ['API changes', '.xlsm,.xlsx', 'Choose an API Diff workbook from the IFS Developer Portal.']
 };
 let session;
