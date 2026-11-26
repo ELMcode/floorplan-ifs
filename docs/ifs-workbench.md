@@ -59,6 +59,8 @@ The CLI returns structured JSON through the running workbench with `--port`, or 
 
 In **PL/SQL trace**, open a routine and choose **Pin for comparison**. Open a second routine and choose **Compare with pinned**. You can switch indexed releases between selections. Each side shows its release, layer, source path and declaration line, and keeps its own branch and effect selections. When a Cust routine has an exact executable Core base, **Compare with Core base** opens the pair directly. A resolved `super` step offers the same comparison. Use **Close comparison** to return to a single trace, or browser Back and Forward to revisit a comparison while its tabs remain open. Reindexing clears trace selections.
 
+Choose **Arrange in columns** from a single trace or a comparison. At a call site, **Open in column** places the callee beside its caller. **Called by** opens the caller's source at that line. Search **Add a routine column** to include another routine, or select an open trace tab to bring its column into view. Drag a column header horizontally or vertically. You can also select its header for move buttons or use the arrow keys while the header has focus. **Align columns** straightens the layout in its current order. **Return to comparison** restores the original pair with its branch selections. On a narrow screen, scroll horizontally within the trace workspace.
+
 ```powershell
 node ifs/query.mjs --port 47917 find CustomerOrder.ReleaseOrderCommand
 node ifs/query.mjs --port 47917 callees CustomerOrder.ReleaseOrderCommand --depth 4

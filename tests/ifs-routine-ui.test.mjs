@@ -10,8 +10,56 @@ function fixture(request, globals = {}) {
   const context = vm.createContext({ state, request, url: (route, options, release) => ({ route, options, release }),
     setView: view => { state.view = view; }, renderResults() {}, ...globals });
   vm.runInContext(script, context);
-  return { state, ...vm.runInContext('({ openRoutine, activateRoutine, closeRoutine, readRoutine, openInlineRoutine, closeInlineRoutine, pruneInlineRoutines, renderRoutine, compareRoutines, restoreRoutineHistory, resetRoutineReview })', context) };
+  return { state, ...vm.runInContext('({ openRoutine, activateRoutine, closeRoutine, readRoutine, openInlineRoutine, closeInlineRoutine, pruneInlineRoutines, renderRoutine, compareRoutines, restoreRoutineHistory, resetRoutineReview, showRoutineColumns, openRoutineColumn, removeRoutineColumn, moveRoutineColumn, leaveRoutineColumns })', context) };
 }
+
+test('column movement preserves call sites, independent selections, and the original comparison', () => {
+  const ui = fixture();
+  ui.openRoutine({id: 1, line: 3, name: 'Apply', layer: 'Cust'});
+  ui.openRoutine({id: 2, line: 4, name: 'Apply', layer: 'Core'});
+  const [cust, core] = ui.state.routineStack;
+  ui.state.routinePinned = core.key;
+  ui.compareRoutines(cust, core, 'core');
+  ui.showRoutineColumns([cust, core]);
+  const origin = {key: cust.key, id: cust.id, name: cust.name, line: 8};
+  const child = {id: 3, line: 3, name: 'Post'};
+  ui.openRoutineColumn(child, 1, origin);
+  const columns = ui.state.routineColumns;
+  const childKey = columns[1].key;
+  assert.deepEqual(Array.from(columns, c => c.key), [cust.key, childKey, core.key]);
+  assert.equal(columns[1].origin, origin);
+  ui.openRoutineColumn(child, 1, origin);
+  assert.equal(columns.length, 3);
+  cust.selections['branch:1'] = 1;
+  core.selections['branch:1'] = 0;
+  ui.moveRoutineColumn(columns, columns[1], 2);
+  assert.deepEqual(Array.from(columns, c => c.key), [cust.key, core.key, childKey]);
+  ui.leaveRoutineColumns();
+  assert.equal(ui.state.routineColumnsOpen, false);
+  assert.equal(ui.state.routineComparison.left, cust.key);
+  assert.equal(ui.state.routinePinned, core.key);
+  assert.equal(cust.selections['branch:1'], 1);
+  assert.equal(core.selections['branch:1'], 0);
+  ui.closeRoutine(cust.key);
+  assert.deepEqual(Array.from(ui.state.routineColumns, c => c.key), [core.key, childKey]);
+});
+
+test('a full column workspace keeps visible routines and accepts another after a column is removed', () => {
+  const status = {};
+  const ui = fixture(undefined, {$: () => status});
+  ui.openRoutine({id: 1, line: 1, name: 'Start'});
+  ui.showRoutineColumns(ui.state.routineStack);
+  for (let id = 2; id <= 12; id++) ui.openRoutineColumn({id, line: 1, name: 'Step ' + id}, 1);
+  const extra = {id: 13, line: 1, name: 'Extra'};
+  ui.openRoutineColumn(extra, 1);
+  assert.equal(ui.state.routineColumns.length, 12);
+  assert.match(status.textContent, /12 traces/);
+  assert.equal(ui.state.routineStack.at(-1).id, 12);
+  ui.removeRoutineColumn(ui.state.routineColumns[1].key);
+  ui.openRoutineColumn(extra, 1);
+  assert.equal(ui.state.routineColumns.length, 12);
+  assert.equal(ui.state.routineStack.at(-1).id, 13);
+});
 
 test('routine tabs retain independent scenarios and closing the active tab preserves its neighbors', () => {
   const ui = fixture();

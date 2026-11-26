@@ -216,15 +216,21 @@ function addRoutine(item, release, origin) {
   if (existing) return existing;
   const entry = { ...routineEntry(item, release), origin, inlinePath: '', inline: new Map() };
   const protectedKeys = [state.routinePinned, state.routineComparison?.left, state.routineComparison?.right, key];
+  if (state.routineColumnsOpen) protectedKeys.push(state.routineActive, ...state.routineColumns.map(column => column.key));
   const stack = [...entries, entry];
-  if (stack.length > 12) stack.splice(stack.findIndex(candidate => !protectedKeys.includes(candidate.key)), 1);
+  if (stack.length > 12) {
+    const index = stack.findIndex(candidate => !protectedKeys.includes(candidate.key));
+    if (index < 0) return null;
+    const [removed] = stack.splice(index, 1);
+    removeRoutineColumn(removed.key);
+  }
   state.routineStack = stack;
   return entry;
 }
 
 function routineFrame() {
   return { generation: state.generation, active: state.routineActive, pinned: state.routinePinned,
-    comparison: state.routineComparison };
+    comparison: state.routineComparison, columns: Boolean(state.routineColumnsOpen) };
 }
 
 function rememberRoutineFrame(previous) {
@@ -241,6 +247,7 @@ function restoreRoutineHistory(frame) {
   state.routinePinned = open.has(frame.pinned) ? frame.pinned : undefined;
   const comparison = frame.comparison;
   state.routineComparison = comparison && open.has(comparison.left) && open.has(comparison.right) ? comparison : undefined;
+  state.routineColumnsOpen = Boolean(frame.columns && state.routineColumns?.length);
   setView('routine');
   return true;
 }
@@ -249,12 +256,17 @@ function resetRoutineReview() {
   if (state.routineGeneration === state.generation) return;
   state.routineGeneration = state.generation;
   state.routineStack = [];
+  state.routineColumns = [];
+  state.routineColumnsOpen = false;
+  state.routineColumnFocus = undefined;
+  state.routineColumnScroll = 0;
   state.routineActive = state.routinePinned = state.routineComparison = undefined;
   state.focusRoutineComparison = false;
 }
 
 function singleRoutine(key) {
-  const previous = state.routineComparison && routineFrame();
+  const previous = (state.routineComparison || state.routineColumnsOpen) && routineFrame();
+  state.routineColumnsOpen = false;
   state.routineComparison = undefined;
   state.routineActive = key;
   if (previous) rememberRoutineFrame(previous);
@@ -263,6 +275,7 @@ function singleRoutine(key) {
 function compareRoutines(left, right, type = 'pinned') {
   if (!left || !right || left.key === right.key) return;
   const previous = routineFrame();
+  state.routineColumnsOpen = false;
   state.routineActive = left.key;
   state.routineComparison = { left: left.key, right: right.key, type };
   state.focusRoutineComparison = true;
@@ -280,6 +293,11 @@ function compareCoreRoutine(entry, target) {
 }
 
 function openRoutine(item, release = state.release, origin) {
+  if (state.view === 'routine' && state.routineColumnsOpen) {
+    openRoutineColumn(item, release, origin);
+    return;
+  }
+  state.routineColumnsOpen = false;
   singleRoutine(addRoutine(item, release, origin).key);
   setView('routine');
 }
@@ -293,6 +311,7 @@ function closeRoutine(key) {
   const entries = state.routineStack;
   const index = entries.findIndex(entry => entry.key === key);
   if (index < 0) return;
+  removeRoutineColumn(key);
   state.routineStack = entries.filter(entry => entry.key !== key);
   if (state.routinePinned === key) state.routinePinned = undefined;
   const comparison = state.routineComparison;
@@ -302,6 +321,241 @@ function closeRoutine(key) {
   }
   if (state.routineActive === key) state.routineActive = (entries[index - 1] ?? entries[index + 1])?.key;
   renderResults();
+}
+
+function removeRoutineColumn(key) {
+  if (!state.routineColumns) return;
+  state.routineColumns = state.routineColumns.filter(column => column.key !== key);
+  if (!state.routineColumns.length) state.routineColumnsOpen = false;
+}
+
+function includeRoutineColumn(key, origin) {
+  const columns = state.routineColumns ??= [];
+  const existing = columns.find(column => column.key === key);
+  if (existing) return existing;
+  const parent = columns.findIndex(column => column.key === origin?.key);
+  const column = { key, origin, x: 0, y: 0 };
+  columns.splice(parent < 0 ? columns.length : parent + 1, 0, column);
+  return column;
+}
+
+function showRoutineColumns(entries) {
+  const previous = routineFrame();
+  for (const entry of entries) includeRoutineColumn(entry.key, entry.origin);
+  state.routineColumnsOpen = true;
+  state.routineColumnFocus = entries[0].key;
+  rememberRoutineFrame(previous);
+  renderResults();
+}
+
+function openRoutineColumn(item, release, origin) {
+  const entry = addRoutine(item, release, origin);
+  if (!entry) {
+    $('routine-column-status').textContent = 'All 12 traces are in use. Remove a column to open another routine.';
+    return;
+  }
+  includeRoutineColumn(entry.key, origin);
+  state.routineColumnFocus = entry.key;
+  renderResults();
+}
+
+function leaveRoutineColumns() {
+  const previous = routineFrame();
+  state.routineColumnsOpen = false;
+  rememberRoutineFrame(previous);
+  renderResults();
+}
+
+function moveRoutineColumn(columns, column, targetIndex) {
+  const index = columns.indexOf(column);
+  if (index === targetIndex) return;
+  columns.splice(index, 1);
+  columns.splice(targetIndex, 0, column);
+}
+
+function positionRoutineColumn(card, x, y) {
+  card.style.left = x + 'px';
+  card.style.marginTop = y + 'px';
+}
+
+function bindRoutineColumnHandle(handle, card, viewport, column, adjust, move, controls) {
+  let drag, scrollFrame, suppressClick;
+  const columns = state.routineColumns;
+  const pitch = () => card.getBoundingClientRect().width + parseFloat(getComputedStyle(card.parentElement).columnGap);
+  const position = () => {
+    const dx = drag.clientX - drag.startX + viewport.scrollLeft - drag.scrollLeft;
+    const dy = drag.clientY - drag.startY + viewport.scrollTop - drag.scrollTop;
+    const minimum = -drag.index * drag.pitch;
+    drag.x = Math.max(minimum, Math.min((columns.length - drag.index) * drag.pitch, column.x + dx));
+    drag.y = Math.max(0, column.y + dy);
+    positionRoutineColumn(card, drag.x, drag.y);
+  };
+  const scrollAtEdge = () => {
+    const bounds = viewport.getBoundingClientRect();
+    const direction = drag.clientX < bounds.left + 32 ? -1 : drag.clientX > bounds.right - 32 ? 1 : 0;
+    const before = viewport.scrollLeft;
+    viewport.scrollLeft += direction * 12;
+    position();
+    if (before !== viewport.scrollLeft) scrollFrame = requestAnimationFrame(scrollAtEdge);
+  };
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    handle.setPointerCapture(event.pointerId);
+    suppressClick = false;
+    handle.focus({ preventScroll: true });
+    drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, index: columns.indexOf(column),
+      pitch: pitch(), scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, x: column.x, y: column.y };
+    card.classList.add('moving');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    if (!suppressClick && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+    suppressClick = true;
+    drag.clientX = event.clientX;
+    drag.clientY = event.clientY;
+    cancelAnimationFrame(scrollFrame);
+    scrollAtEdge();
+  });
+  const finish = event => {
+    if (drag?.id !== event.pointerId) return;
+    cancelAnimationFrame(scrollFrame);
+    card.classList.remove('moving');
+    if (event.type === 'pointerup' && suppressClick) {
+      const index = Math.max(0, Math.min(columns.length - 1, drag.index + Math.round(drag.x / drag.pitch)));
+      column.x = Math.round(drag.x - (index - drag.index) * drag.pitch);
+      column.y = Math.round(drag.y);
+      move(index);
+    }
+    positionRoutineColumn(card, column.x, column.y);
+    drag = undefined;
+  };
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+  handle.addEventListener('lostpointercapture', finish);
+  handle.addEventListener('click', event => {
+    if (!event.detail || !suppressClick) {
+      controls.hidden = !controls.hidden;
+      handle.setAttribute('aria-expanded', String(!controls.hidden));
+    }
+    suppressClick = false;
+  });
+  handle.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    adjust(event.key.slice('Arrow'.length));
+  });
+}
+
+function renderRoutineColumns(box, entries, current) {
+  const columns = state.routineColumns;
+  const heading = el('div', undefined, 'routine-review-heading');
+  const title = el('h3', 'Trace columns');
+  const actions = el('div', undefined, 'row-actions');
+  const viewport = el('div', undefined, 'routine-column-viewport');
+  viewport.setAttribute('role', 'region');
+  viewport.setAttribute('aria-label', 'Routine columns');
+  const track = el('div', undefined, 'routine-column-track');
+  const status = el('p', '', 'routine-column-status');
+  status.id = 'routine-column-status';
+  status.setAttribute('role', 'status');
+  const hint = el('p', 'Drag a header to move its column. Select the header for move controls, or use its arrow keys.', 'routine-column-hint');
+  hint.id = 'routine-column-hint';
+  const cards = new Map();
+  actions.append(button('Align columns', () => {
+    for (const column of columns) {
+      column.x = column.y = 0;
+      positionRoutineColumn(cards.get(column.key), 0, 0);
+    }
+    status.textContent = 'Columns aligned.';
+  }), button(state.routineComparison ? 'Return to comparison' : 'Return to single trace', leaveRoutineColumns));
+  heading.append(title, actions);
+  viewport.append(track);
+  box.append(heading, hint, status, viewport);
+  const panels = [];
+  for (const column of columns) {
+    const entry = entries.find(candidate => candidate.key === column.key);
+    const card = el('section', undefined, 'routine-column routine-comparison-panel');
+    card.setAttribute('aria-label', 'Trace column ' + entry.name);
+    cards.set(column.key, card);
+    const header = el('div', undefined, 'routine-column-heading');
+    const name = [entry.name, entry.layer].filter(Boolean).join(' · ');
+    const handle = el('button', '⠿ ' + name, 'routine-column-handle');
+    handle.type = 'button';
+    handle.setAttribute('aria-label', 'Move column ' + name);
+    handle.setAttribute('aria-describedby', hint.id);
+    const announce = () => {
+      status.textContent = entry.name + ', column ' + (columns.indexOf(column) + 1) + ' of ' + columns.length +
+        ', vertical offset ' + column.y + ' pixels.';
+    };
+    const move = targetIndex => {
+      const index = columns.indexOf(column);
+      if (targetIndex !== index) {
+        const neighbor = cards.get(columns[targetIndex].key);
+        moveRoutineColumn(columns, column, targetIndex);
+        track.insertBefore(card, index < targetIndex ? neighbor.nextSibling : neighbor);
+        const first = columns[0];
+        if (first.x < 0) {
+          first.x = 0;
+          positionRoutineColumn(cards.get(first.key), first.x, first.y);
+        }
+        handle.focus({ preventScroll: true });
+      }
+      announce();
+    };
+    const adjust = direction => {
+      const index = columns.indexOf(column);
+      if (direction === 'Left' || direction === 'Right') {
+        column.x = 0;
+        move(Math.max(0, Math.min(columns.length - 1, index + (direction === 'Left' ? -1 : 1))));
+      } else {
+        column.y = Math.max(0, column.y + (direction === 'Up' ? -32 : 32));
+        announce();
+      }
+      positionRoutineColumn(card, column.x, column.y);
+      handle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    const controls = el('div', undefined, 'row-actions routine-column-moves');
+    controls.hidden = true;
+    controls.id = 'routine-move-' + column.key;
+    handle.setAttribute('aria-controls', controls.id);
+    handle.setAttribute('aria-expanded', 'false');
+    for (const direction of ['Left', 'Right', 'Up', 'Down']) {
+      controls.append(button('Move ' + direction.toLowerCase(), () => adjust(direction)));
+    }
+    bindRoutineColumnHandle(handle, card, viewport, column, adjust, move, controls);
+    const close = button('×', () => {
+      const index = columns.indexOf(column);
+      removeRoutineColumn(column.key);
+      state.routineColumnFocus = (state.routineColumns[index] ?? state.routineColumns.at(-1))?.key;
+      renderResults();
+    }, 'link');
+    close.setAttribute('aria-label', 'Remove column ' + name);
+    header.append(handle, close);
+    card.append(header, controls);
+    if (column.origin) {
+      const origin = column.origin;
+      card.append(button('Called by ' + origin.name + ' · L' + origin.line,
+        () => showSource(origin.id, origin.line, entry.release), 'link'));
+    }
+    const panel = el('div', undefined, 'routine-panel');
+    card.append(panel);
+    track.append(card);
+    if (column === columns[0]) column.x = Math.max(0, column.x);
+    positionRoutineColumn(card, column.x, column.y);
+    panels.push(renderRoutinePanel(panel, entry, current, entry, [entry.key]));
+  }
+  viewport.scrollLeft = state.routineColumnScroll ?? 0;
+  viewport.addEventListener('scroll', () => {
+    if (viewport.isConnected) state.routineColumnScroll = viewport.scrollLeft;
+  });
+  const focused = cards.get(state.routineColumnFocus);
+  if (focused) {
+    const handle = focused.querySelector('.routine-column-handle');
+    handle.focus({ preventScroll: true });
+    handle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    state.routineColumnFocus = undefined;
+  }
+  return Promise.all(panels);
 }
 
 function openInlineRoutine(root, path, target, release, callerPath = '') {
@@ -343,7 +597,7 @@ async function readRoutine(entry) {
 }
 
 function routinePicker(box) {
-  const label = el('label', 'Find a PL/SQL routine ');
+  const label = el('label', state.routineColumnsOpen ? 'Add a routine column ' : 'Find a PL/SQL routine ');
   const input = el('input');
   input.type = 'search';
   input.placeholder = 'Package_API.Method';
@@ -395,14 +649,17 @@ function renderRoutine(current) {
     const tab = el('span', undefined, 'routine-tab');
     const caption = [(multipleReleases ? routineReleaseLabel(entry) : ''),
       (entry.artifact ? entry.artifact + '.' : '') + entry.name, entry.layer, 'L' + entry.line].filter(Boolean).join(' · ');
-    const select = button(caption, () => activateRoutine(entry.key), entry === active ? 'primary' : undefined);
-    select.setAttribute('aria-pressed', String(entry === active));
+    const inView = state.routineColumnsOpen ? state.routineColumns.some(column => column.key === entry.key) : entry === active;
+    const select = button(caption, () => state.routineColumnsOpen ? openRoutineColumn(entry, entry.release) : activateRoutine(entry.key),
+      inView ? 'primary' : undefined);
+    select.setAttribute('aria-pressed', String(inView));
     const close = button('×', () => closeRoutine(entry.key), 'link');
     close.setAttribute('aria-label', 'Close trace ' + caption);
     tab.append(select, close);
     tabs.append(tab);
   }
   box.append(tabs);
+  if (state.routineColumnsOpen) return renderRoutineColumns(box, entries, current);
   const selection = state.routineComparison;
   const left = entries.find(entry => entry.key === selection?.left);
   const right = entries.find(entry => entry.key === selection?.right);
@@ -410,7 +667,7 @@ function renderRoutine(current) {
     const heading = el('div', undefined, 'routine-review-heading');
     const title = el('h3', selection.type === 'core' ? 'Cust and Core base traces' : 'Trace comparison');
     title.setAttribute('tabindex', '-1');
-    heading.append(title,
+    heading.append(title, button('Arrange in columns', () => showRoutineColumns([left, right])),
       button('Close comparison', () => activateRoutine(state.routineActive)));
     const columns = el('div', undefined, 'routine-comparison');
     const panels = [[left, 'First trace'], [right, 'Second trace']].map(([entry, label]) => {
@@ -435,6 +692,7 @@ function renderRoutine(current) {
     state.routinePinned = pinned === active ? undefined : active.key;
     renderResults();
   }));
+  compare.append(button('Arrange in columns', () => showRoutineColumns([active])));
   if (pinned) {
     const label = routineDisplayIdentity(pinned);
     compare.append(el('span', 'Pinned · ' + label, 'routine-identity'));
@@ -524,13 +782,13 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
       line.append(content);
       for (const target of row.targets ?? []) {
         const source = target.action === 'source';
-        const caption = (source ? 'Source ' : 'Open trace ') + target.name + ' · ' + target.layer + ' · L' + target.line +
+        const caption = (source ? 'Source ' : state.routineColumnsOpen ? 'Open in column · ' : 'Open trace ') + target.name + ' · ' + target.layer + ' · L' + target.line +
           (target.inferred ? ' · inferred' : '');
         content.append(button(caption, () => {
           if (source) showSource(target.id, target.line, entry.release);
           else openRoutine(target, entry.release, { key: root.key, id: entry.id, name: entry.name, line: row.line });
         }, 'link'));
-        if (!state.routineComparison && row.base && data.coreBase?.id === target.id && data.coreBase.line === target.line) {
+        if (!state.routineColumnsOpen && !state.routineComparison && row.base && data.coreBase?.id === target.id && data.coreBase.line === target.line) {
           content.append(button('Compare super with Core', () => compareCoreRoutine(entry, data.coreBase), 'link'));
         }
         if (!source) {
@@ -555,7 +813,7 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
       title.textContent = result.routine.label;
       source.textContent = routineDisplayIdentity({ ...entry, ...result.source });
       coreActions.replaceChildren();
-      if (!state.routineComparison && result.coreBase) {
+      if (!state.routineColumnsOpen && !state.routineComparison && result.coreBase) {
         coreActions.append(button('Compare with Core base', () => compareCoreRoutine(entry, result.coreBase)));
       }
       status.textContent = result.truncated ? 'This trace is bounded. Open the declaration for the surrounding code.' :
