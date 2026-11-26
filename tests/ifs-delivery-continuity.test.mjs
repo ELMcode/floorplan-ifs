@@ -95,12 +95,12 @@ test('separates exact operation occurrences, changed literals and prior target l
   assert.equal(operations.classification, 'some-captured');
   assert.equal(operations.total, 4);
   assert.equal(operations.exact, 2);
-  const [dml, different, ddl] = operations.evidence;
+  const [dml, ddl, different] = operations.evidence;
   assert.equal(dml.line, 1);
   assert.deepEqual(dml.matches.map(match => [match.layer, match.kind, match.line, match.timing, match.contextDependent]), [
-    ['Core', 'upg', 2, 'present-at-same-path', false], ['Cust', 'dmlsource', 2, 'new-at-path', true],
+    ['Cust', 'dmlsource', 2, 'new-at-path', true], ['Core', 'upg', 2, 'present-at-same-path', false],
   ]);
-  assert.equal(dml.matches[0].previous.line, 1);
+  assert.equal(dml.matches[1].previous.line, 1);
   assert.equal(different.line, 3);
   assert.equal(different.matches.length, 0);
   assert.ok(different.candidates.some(match => match.path.endsWith('Changed.dml')));
@@ -139,4 +139,39 @@ test('binds Database_SYS descriptors to their own table and records typed declar
     ['ddlsource', 'same-key-name-and-columns', 'new-at-path'], ['entity', 'same-model-key-columns', 'present-at-same-path'],
   ]);
   assert.ok(after.files.some(file => file.kind === 'clnsource'));
+});
+
+test('prioritizes late new locations and reports both operation and earlier-location sampling', async t => {
+  const plan = names => `DECLARE\n table_name_ VARCHAR2(60) := 'SAMPLE_TAB';\n columns_ Database_SYS.ColumnTabType;\nBEGIN\n` +
+    names.map(name => ` Database_SYS.Set_Table_Column(columns_, '${name}', 'NUMBER', 'N');`).join('\n') +
+    `\n Database_SYS.Create_Or_Replace_Table(table_name_, columns_, '&TABLESPACE');\nEND;\n/\n`;
+  const model = names => '<ENTITY><NAME>Sample</NAME><COMPONENT>SAMPLE</COMPONENT>' +
+    names.map(name => `<ATTRIBUTE><NAME>${name}</NAME><DATATYPE>NUMBER</DATATYPE></ATTRIBUTE>`).join('\n') + '</ENTITY>';
+  const exact = "UPDATE sample_tab SET state = 'Approved' WHERE id = 1;";
+  const similar = "UPDATE sample_tab SET description = 'Earlier' WHERE id = 2;";
+  const [beforeCore, afterCore, oldCust, newCust] = await Promise.all([
+    fixture(t, { 'sample/Sample.entity': model(['A', 'B']), 'sample/first/Sample.entity': model(['Z']),
+      'sample/second/Sample.entity': model(['Z']), 'sample/third/Sample.entity': model(['Z']) }),
+    fixture(t, { 'sample/Sample.entity': model(['A', 'B', 'Z']), 'sample/Data.dmlsource': exact + '\n' + similar.replace('Earlier', 'Later') }),
+    fixture(t, { 'sample/Priority.cdb': plan(['A', 'B', 'Z']) + exact,
+      'sample/Mixed.cdb': plan(['A']) + exact + '\n' + similar, 'sample/Earlier.cdb': plan(['Z']) }),
+    fixture(t, {}),
+  ]);
+  const release = { label: '25.2.6', core: afterCore, cust: newCust };
+  const [baseline, delivered] = await Promise.all([indexRelease({ label: '23.2.7', core: beforeCore, cust: oldCust }), indexRelease(release)]);
+  const report = await inspectDeliveryContinuity(baseline, delivered, release, { maxEvidence: 2 });
+  const rows = new Map(report.rows.map(row => [row.name, row.operations]));
+  const priority = rows.get('Priority');
+  assert.equal(priority.evidence[0].matches[0].timing, 'new-at-path');
+  assert.equal(priority.evidence[1].schema[0].timing, 'new-at-path');
+  assert.ok(priority.evidence[0].line > priority.evidence[1].line);
+  const mixed = rows.get('Mixed');
+  assert.deepEqual([mixed.exact, mixed.schemaLocations, mixed.candidateLocations], [1, 1, 1]);
+  assert.equal(mixed.evidence.length, 2);
+  assert.equal(mixed.evidenceLimited, true);
+  const earlier = rows.get('Earlier');
+  assert.equal(earlier.evidence.length, 1);
+  assert.equal(earlier.evidence[0].schema[0].earlierElsewhereCount, 4);
+  assert.equal(earlier.evidence[0].schema[0].earlierElsewhere.length, 2);
+  assert.equal(earlier.evidenceLimited, true);
 });

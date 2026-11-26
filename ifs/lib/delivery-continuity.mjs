@@ -148,9 +148,13 @@ function schemaWitnesses(key, baseline, delivered, compare, before, file, maximu
   });
 }
 
+const newLocation = item => item.timing === 'new-at-path';
+const prioritizedLocations = (items, maximum) => items.sort((left, right) => Number(newLocation(right)) - Number(newLocation(left))).slice(0, maximum);
+
 function summarizeOperations(file, parsed, before, after, maximum) {
   let exact = 0, newLocations = 0, priorLocations = 0, candidateLocations = 0, schemaLocations = 0, newSchemaLocations = 0;
-  const evidence = [];
+  let evidenceGroups = 0, locationLimit = false;
+  const samples = [[], [], []];
   for (const operation of parsed.operations) {
     const baseline = before.exact.get(operation.signature) ?? [];
     const matches = (after.exact.get(operation.signature) ?? []).map(match => {
@@ -164,27 +168,35 @@ function summarizeOperations(file, parsed, before, after, maximum) {
     const schema = column ? schemaWitnesses(columnKey(column), before.columns, after.columns, item => typeMatch(column.datatype, item.datatype),
       before, file, maximum) : key ? schemaWitnesses(keyShape(key), before.keys, after.keys, item => item.name === key.name ? 'same-key-name-and-columns' :
       item.form === 'entity model' ? 'same-model-key-columns' : 'same-key-columns', before, file, maximum) : [];
+    const newStatement = matches.some(newLocation);
+    const newSchema = schema.some(newLocation);
     if (matches.length) exact++;
-    if (matches.some(match => match.timing === 'new-at-path')) newLocations++;
+    if (newStatement) newLocations++;
     if (matches.some(match => match.timing === 'present-at-same-path')) priorLocations++;
     if (candidates.length) candidateLocations++;
     if (schema.length) schemaLocations++;
-    if (schema.some(item => item.timing === 'new-at-path')) newSchemaLocations++;
-    if ((matches.length || candidates.length || schema.length) && evidence.length < maximum) evidence.push({
+    if (newSchema) newSchemaLocations++;
+    if (!(matches.length || candidates.length || schema.length)) continue;
+    evidenceGroups++;
+    const bucket = samples[newStatement ? 0 : newSchema ? 1 : 2];
+    if (bucket.length >= maximum) continue;
+    const baselineElsewhere = baseline.filter(item => item.id !== file.id && !matches.some(target => samePath(item, target)));
+    locationLimit ||= matches.length > maximum || candidates.length > maximum || schema.length > maximum ||
+      baselineElsewhere.length > maximum || schema.some(item => item.earlierElsewhereCount > maximum);
+    bucket.push({
       kind: operation.kind, line: operation.line, endLine: operation.endLine, form: operation.sourceForm,
-      contextDependent: operation.contextDependent, matches: matches.slice(0, maximum), matchCount: matches.length,
-      baselineElsewhere: baseline.filter(item => item.id !== file.id && !matches.some(target => samePath(item, target))).slice(0, maximum),
+      contextDependent: operation.contextDependent, matches: prioritizedLocations(matches, maximum), matchCount: matches.length,
+      baselineElsewhere: baselineElsewhere.slice(0, maximum),
       candidates: candidates.slice(0, maximum).map(({ signature, ...candidate }) => candidate), candidateCount: candidates.length,
-      ...(schema.length ? { schema: schema.slice(0, maximum), schemaCount: schema.length } : {}),
+      ...(schema.length ? { schema: prioritizedLocations(schema, maximum), schemaCount: schema.length } : {}),
     });
   }
   const total = parsed.operations.length;
+  const evidence = samples.flat().slice(0, maximum);
   const classification = !total ? 'manual' : exact === total && !parsed.unresolved && !parsed.truncated ? 'all-captured' : exact ? 'some-captured' :
     schemaLocations ? 'schema-evidence' : candidateLocations ? 'related-sql' : after.unreadable || after.truncated ? 'target-incomplete' : 'no-match';
   return { classification, total, exact, newLocations, priorLocations, candidateLocations, schemaLocations, newSchemaLocations, unresolved: parsed.unresolved,
-    setupCalls: parsed.setupCalls, truncated: parsed.truncated, evidence, evidenceLimited: evidence.length < exact ||
-      evidence.length < candidateLocations || evidence.length < schemaLocations ||
-      evidence.some(item => item.matchCount > maximum || item.candidateCount > maximum || item.schemaCount > maximum) };
+    setupCalls: parsed.setupCalls, truncated: parsed.truncated, evidence, evidenceLimited: evidenceGroups > maximum || locationLimit };
 }
 
 export async function inspectDeliveryContinuity(baseline, delivered, release, { baselineIds, maxEvidence = 8,
