@@ -2,6 +2,61 @@
   const map = window.Floorplan;
   const cfg = map.graph.ifs;
   map.addHeaderButton({ label: 'IFS workbench', title: 'Return to the IFS workbench', onClick: () => location.assign(cfg.home) });
+  if (cfg.fileScope) {
+    const scope = cfg.fileScope;
+    const current = new URL(location.href);
+    const visit = (url, page) => {
+      url.searchParams.set('page', String(page));
+      url.hash = '';
+      location.assign(url);
+    };
+    map.addHeaderButton({ label: 'File filters', icon: 'search', onClick() {
+      const panel = map.modal({ title: scope.component + ' file map', html: '<form class="ifs-map-filters"></form>',
+        actions: [{ label: 'Apply filters', primary: true, onClick: () => form.requestSubmit() }] });
+      const form = panel.el.querySelector('form');
+      const field = (title, control) => {
+        const label = document.createElement('label');
+        label.append(title, control);
+        form.append(label);
+        return control;
+      };
+      const query = field('File name or path', document.createElement('input'));
+      query.type = 'search';
+      query.value = current.searchParams.get('q') || '';
+      const select = (title, key, choices, multi = false) => {
+        const el = field(title, document.createElement('select'));
+        el.multiple = multi;
+        if (multi) el.size = Math.min(6, Math.max(2, choices.length));
+        const values = (current.searchParams.get(key) || '').split(',');
+        for (const [value, label] of choices) el.add(new Option(label, value, false, values.includes(value)));
+        return el;
+      };
+      const layer = select('Source scope', 'layer', [['', 'All code'], ['touched', 'Touched by Cust'], ['Cust', 'Cust only'], ['Core', 'Core only']]);
+      const any = values => [['', 'All'], ...values.map(value => [value, value])];
+      const kinds = select('File types', 'kinds', any(scope.kinds), true);
+      const relations = select('Relationships on this page', 'relations', any(scope.relationKinds), true);
+      const neighbors = field('Include direct external neighbors', document.createElement('input'));
+      neighbors.type = 'checkbox';
+      neighbors.checked = current.searchParams.get('neighbors') !== '0';
+      form.onsubmit = event => {
+        event.preventDefault();
+        const url = new URL(current);
+        const values = el => [...el.selectedOptions].map(option => option.value).filter(Boolean).join(',');
+        for (const [key, value] of Object.entries({ q: query.value.trim(), layer: layer.value, kinds: values(kinds),
+          relations: values(relations), neighbors: neighbors.checked ? '' : '0' })) {
+          if (value) url.searchParams.set(key, value);
+          else url.searchParams.delete(key);
+        }
+        visit(url, 0);
+      };
+      query.focus();
+    } });
+    const css = document.createElement('style');
+    css.textContent = '.ifs-map-filters{display:grid;gap:12px}.ifs-map-filters label{display:grid;gap:4px}.ifs-map-filters :is(input,select){font:inherit;color:var(--text);background:var(--surface);padding:6px;border:1px solid var(--hair-2);border-radius:5px}.ifs-map-filters label:last-child{display:flex;align-items:center;gap:8px}';
+    document.head.append(css);
+    if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', onClick: () => visit(new URL(current), scope.page - 1) });
+    if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', onClick: () => visit(new URL(current), scope.page + 1) });
+  }
   map.addHeaderButton({ label: 'Export', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
     location.assign(local);
