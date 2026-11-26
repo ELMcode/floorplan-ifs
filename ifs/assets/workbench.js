@@ -933,6 +933,11 @@ async function setRelease(release) {
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
   initial.delete('view');
+  if (requestedView === 'components' && initial.has('inspectComponent')) {
+    const component = components.find(item => item.name === initial.get('inspectComponent'));
+    if (component) selectComponent(component.name);
+    initial.delete('inspectComponent');
+  }
   if (initial.has('object') && Number(initial.get('generation')) === state.generation) {
     const ref = initial.get('object');
     const generation = state.generation;

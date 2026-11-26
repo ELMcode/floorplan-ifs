@@ -34,6 +34,7 @@ export function renderIfsMap(index, release, generation, options) {
   const items = {};
   const filesByNode = {};
   const home = '/?release=' + release;
+  const componentHome = name => home + '&view=components&inspectComponent=' + encodeURIComponent(name);
   let nodes, links, summary, fileScope, flows = [], loc = 0, fileCount = 0;
   if (options.ref !== undefined) {
     const graph = objectImpact(index, options.ref, options);
@@ -115,7 +116,7 @@ export function renderIfsMap(index, release, generation, options) {
     }
     const identify = id => 'n:component-' + index.files[id].component;
     nodes = available.filter(c => componentNames.has(c.name)).map(c => {
-      items['n:component-' + c.name] = home + '&component=' + encodeURIComponent(c.name);
+      items['n:component-' + c.name] = componentHome(c.name);
       fileCount += c.core + c.cust;
       return node('component-' + c.name, c.name, c.cust ? 'feature' : 'backend',
         c.core + ' Core · ' + c.cust + ' Cust', c.core + c.cust);
@@ -138,7 +139,8 @@ export function renderIfsMap(index, release, generation, options) {
           ...(fileScope ? ['files', fileScope.page, options.layer, options.q, options.kinds, options.relations, options.neighbors] : [])].join('|') }) },
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
-    ...(offline ? {} : { ifs: { home, items, filesByNode, release, generation, localAi: options.localAi, fileScope } })
+    ...(offline ? {} : { ifs: { home: options.component ? componentHome(options.component) : home,
+      items, filesByNode, release, generation, localAi: options.localAi, fileScope } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [extension])] });
