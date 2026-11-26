@@ -429,10 +429,15 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         studioSelections.set(release, copy.id);
         return json(res, 200, studioMetadata(release));
       } catch (error) {
-        const reason = { STUDIO_SIGNATURE: 'The Kit signature check failed.', STUDIO_TARGET: 'The generator reported a different release.',
+        if (error.name === 'TimeoutError' || error.cause?.name === 'TimeoutError') {
+          return json(res, 504, { error: 'The 15-minute installation timed out. Check the connection to IFS and retry.' });
+        }
+        const recovery = [404, 410].includes(error.status) ? 'Update the Development Kit catalogue and retry.' :
+          [401, 403].includes(error.status) ? 'Check your access to the IFS download.' : 'Retry when the IFS download service is available.';
+        const reason = { STUDIO_SIGNATURE: 'The IFS signature check failed. The generator was not selected.', STUDIO_TARGET: 'The generator reported a different release.',
           STUDIO_INSTALL_BUILD: 'The generator build differs from the saved catalogue. Update the catalogue in the Development Kit.',
           STUDIO_DOWNLOAD: 'The generator download was empty, incomplete, or exceeded the permitted size.',
-          STUDIO_DOWNLOAD_HTTP: 'IFS returned HTTP ' + error.status + ' while downloading the generator. Refresh the Development Kit catalogue and retry.',
+          STUDIO_DOWNLOAD_HTTP: 'IFS returned HTTP ' + error.status + ' while downloading the generator. ' + recovery,
           CACHE_OVERLAP: 'The engine cache overlaps a configured source directory.' }[error.code];
         return json(res, 502, { error: reason ?? 'Installation failed. Check access to the official IFS download and the installed Kit verifier, then retry.' });
       } finally { installing = undefined; }
