@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="https://example.invalid/vocabulary.xml">
+    <edmx:Include Namespace="Example.Vocabulary" Alias="Example"/>
+  </edmx:Reference>
+  <edmx:DataServices xmlns="http://docs.oasis-open.org/odata/ns/edm">
+    <Schema Namespace="Shared.Example" Alias="Shared">
+      <EntityType Name="ExternalItem"><Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.String" Nullable="false"/></EntityType>
+    </Schema>
+    <Schema Namespace="IfsApp.AuditHandling" Alias="Self">
+      <EntityType Name="Audit"><Key><PropertyRef Name="Id"/></Key><Property Name="Id" Type="Edm.String" Nullable="false"/></EntityType>
+      <EntityContainer Name="Service">
+        <EntitySet Name="Audits" EntityType="Self.Audit"/>
+        <EntitySet Name="Archives" EntityType="IfsApp.AuditHandling.Audit"/>
+        <EntitySet Name="Cases" EntityType="Self.Audit"/>
+        <EntitySet Name="ExternalItems" EntityType="Shared.ExternalItem"/>
+        <Singleton Name="OpenItems" Type="Self.Audit"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

@@ -10,26 +10,34 @@ import { studioDiagnostics } from './studio.mjs';
 const maxBytes = 256 * 1024 * 1024;
 const fail = code => Object.assign(new Error(code), { code });
 
-async function download(url, jar, signal, fetchDownload) {
+async function download(url, jar, signal, fetchDownload, onProgress) {
   const response = await fetchDownload(url, { method: 'GET', redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', signal });
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(fail('STUDIO_DOWNLOAD_HTTP'), { status: response.status });
+  }
+  const length = Number(response.headers.get('content-length'));
+  if (!response.body || length > maxBytes) {
     await response.body?.cancel();
     throw fail('STUDIO_DOWNLOAD');
   }
+  const total = !response.headers.get('content-encoding') && Number.isSafeInteger(length) && length > 0 ? length : undefined;
+  onProgress({ phase: 'download', received: 0, total });
   async function* bounded() {
     let bytes = 0;
     for await (const chunk of response.body) {
       bytes += chunk.length;
       if (bytes > maxBytes) throw fail('STUDIO_DOWNLOAD');
+      onProgress({ phase: 'download', received: bytes, total });
       yield chunk;
     }
-    if (!bytes) throw fail('STUDIO_DOWNLOAD');
+    if (!bytes || (total && bytes !== total)) throw fail('STUDIO_DOWNLOAD');
   }
   await pipeline(bounded(), createWriteStream(jar, { flags: 'wx', mode: 0o600 }), { signal });
 }
 
 /** Registers one licensed generator on the local machine after a user-selected catalogue action. */
-export async function installStudioBuild({ offer, discovery, roots, signal }, {
+export async function installStudioBuild({ offer, discovery, roots, signal, onProgress = () => {} }, {
   directory = studioEngineDirectory(), fetchDownload = fetch, probe = studioDiagnostics,
 } = {}) {
   const { target, build } = offer ?? {};
@@ -44,6 +52,7 @@ export async function installStudioBuild({ offer, discovery, roots, signal }, {
   const destination = path.join(root, 'build-' + key);
   const name = 'ifs-dev-buildtasks.jar';
   async function verify(jar) {
+    onProgress({ phase: 'verify' });
     if (await fs.realpath(jar) !== jar) throw fail('STUDIO_INSTALL_BUILD');
     if (await generatorBuild(jar) !== build) throw fail('STUDIO_INSTALL_BUILD');
     const result = await probe({ java, jar, verifier, expectedTarget: target, signal },
@@ -60,7 +69,7 @@ export async function installStudioBuild({ offer, discovery, roots, signal }, {
   const staging = await fs.mkdtemp(path.join(root, '.incoming-'));
   try {
     const jar = path.join(staging, name);
-    await download(offer.download, jar, signal, fetchDownload);
+    await download(offer.download, jar, signal, fetchDownload, onProgress);
     await verify(jar);
     await fs.writeFile(path.join(staging, 'metadata.json'), JSON.stringify({ target, buildVersion: build }), { flag: 'wx', mode: 0o600 });
     try { await fs.rename(staging, destination); }

@@ -22,6 +22,52 @@ const owned = (value) => value?.length > 12 ? Buffer.from(value).toString() : va
 export const dbName = (name) => name.replace(/(?<=[A-Za-z0-9])([A-Z])/g, '_$1').toUpperCase();
 export const folded = (name) => name.replaceAll('_', '').toUpperCase();
 
+const nullCandidate = /[=>]\s*(?:\(\s*)*NULL\b|\bNULL\s*(?:\)\s*)*[!^=<>~]/i;
+const leftBoundary = new Set(['IF', 'ELSIF', 'WHILE', 'WHEN', 'AND', 'OR', 'NOT', '(']);
+const rightBoundary = new Set(['THEN', 'LOOP', 'AND', 'OR', ')', 'IS', undefined]);
+const equality = new Set(['=', '<>', '!=', '^=', '~=']);
+
+function literalNullOperand(tokens, operator, step) {
+  let i = operator + step;
+  const opening = step > 0 ? '(' : ')';
+  const closing = step > 0 ? ')' : '(';
+  let wrapped = 0;
+  while (tokens[i]?.word === opening) { wrapped++; i += step; }
+  if (tokens[i]?.word !== 'NULL') return false;
+  i += step;
+  while (wrapped > 0) {
+    if (tokens[i]?.word !== closing) return false;
+    wrapped--;
+    i += step;
+  }
+  // In f(NULL) and NULL || 'suffix', the operand is an expression, not the literal.
+  return (step > 0 ? rightBoundary : leftBoundary).has(tokens[i]?.word);
+}
+
+// A semicolon ends a predicate. UPDATE SET assignments in the branch body are separate.
+function nullComparisons(code, lineAt) {
+  if (!nullCandidate.test(code)) return [];
+  const lines = new Set();
+  for (const statement of code.matchAll(/[^;]+/g)) {
+    if (!nullCandidate.test(statement[0])) continue;
+    const tokens = Array.from(statement[0].matchAll(/[\w$#]+|:=|=>|<=|>=|<>|[!^~]=|\|\||\S/g),
+      match => ({ word: match[0].toUpperCase(), offset: statement.index + match.index }));
+    let condition = false;
+    const cases = [];
+    for (const [i, token] of tokens.entries()) {
+      const word = token.word;
+      if (word === 'CASE' && tokens[i - 1]?.word !== 'END') cases.push(condition);
+      else if (word === 'END' && !['IF','LOOP'].includes(tokens[i + 1]?.word)) condition = cases.pop() ?? false;
+      else if (['IF','ELSIF','WHILE','WHEN'].includes(word) && tokens[i - 1]?.word !== 'END') condition = true;
+      else if (['THEN','LOOP','ELSE'].includes(word)) condition = false;
+      else if (condition && equality.has(word) && (literalNullOperand(tokens, i, 1) || literalNullOperand(tokens, i, -1))) {
+        lines.add(lineAt(token.offset));
+      }
+    }
+  }
+  return [...lines];
+}
+
 export function kindOf(file) {
   const name = path.basename(file).toLowerCase();
   if (name === 'deploy.ini') return 'component';
@@ -290,6 +336,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
   let declaredLayer;
   let name;
   let packages = [];
+  let nullLines;
   let relations = [];
   let sourceGuards;
   let declaration = 1;
@@ -326,6 +373,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
     component = /^\s*component\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     declaredLayer = /^\s*layer\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     if (sql) {
+      if (['plsql', 'plsvc', 'apy', 'pltst'].includes(kind)) nullLines = nullComparisons(code, loc.at);
       sourceGuards = guardsFor(code, raw);
       packages = readSql(code, add, members, raw, sourceGuards);
     } else {
@@ -352,6 +400,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
     declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
     lines: loc.lines, hash: digest(bytes), members, packages: packages.map(owned), relations: relations.map(owned) };
   const model = extractOracleModel(raw, record);
+  if (nullLines?.length) record.nullComparisons = nullLines;
   if (model) {
     for (const source of model.relationRefs ?? []) add('read', source.name, source.offset, undefined, sourceGuards?.(source.offset));
     delete model.relationRefs;

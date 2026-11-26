@@ -4,6 +4,10 @@ The comparison targets IFS Dependency Map **v0.5.1** (`af7436b88ae3842891b6f46d0
 
 ## Analysis and navigation
 
+On entry to an indexed exploration or delivery workspace, the Workbench groups findings by severity. Each applicable finding offers source, impact map and paired evidence directly. Preparation starts on predicted upgrade risks and links to source findings. On the public SHPORD example, opening the affected source, map or paired evidence took one click each from the indexed landing page.
+
+The fork also flags literal NULL equality and inequality in PL/SQL conditions. A separately labelled set of 50 lines included 24 defective sites, all of which the fork flagged. No other line drew this rule. In a second 28-line set labelled before running the frozen parser, the fork flagged all 15 defective lines and none of the 13 controls. The published Dependency Map 0.5.1 query executable reported zero findings on both synthetic corpora. These results measure this rule; the original fixture coverage and relationship differences are detailed below. Both files from the second set are retained under `tests/fixtures/ifs-null`.
+
 | Reference workflow | Workbench coverage and differences |
 | --- | --- |
 | Source selection and progress | The launcher accepts Core, Cust or both by configuration or flags. Browser setup offers separate exploration, pre-upgrade and delivery workflows with native Windows folder selection. The browser reports indexing and refresh progress and can cancel an active scan. The reference selects folders inside its desktop window. |

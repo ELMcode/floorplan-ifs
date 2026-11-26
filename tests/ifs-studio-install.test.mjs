@@ -55,6 +55,31 @@ test('acquisition enforces the saved vendor URL, build, signature and target bef
   assert.equal(checks, 2);
 });
 
+test('shows transfer progress and keeps incomplete or rejected downloads out of the cache', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-transfer-test-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const updates = [];
+  const input = { discovery, offer, roots: [], signal: AbortSignal.timeout(30000), onProgress: update => updates.push(update) };
+  const bytes = manifestFixture(build);
+  let verified = 0;
+  const install = response => installStudioBuild(input, { directory, fetchDownload: async () => response,
+    probe: async () => { verified++; return { verified: true, target }; } });
+  await assert.rejects(install(new Response(null, { status: 404 })), { code: 'STUDIO_DOWNLOAD_HTTP', status: 404 });
+  await assert.rejects(install(new Response(bytes, { headers: { 'content-length': String(bytes.length + 1) } })), { code: 'STUDIO_DOWNLOAD' });
+  assert.deepEqual(await fs.readdir(directory), []);
+  assert.equal(verified, 0);
+  updates.length = 0;
+  const stream = new ReadableStream({ start(controller) {
+    controller.enqueue(bytes.subarray(0, 16)); controller.enqueue(bytes.subarray(16)); controller.close();
+  } });
+  await install(new Response(stream, { headers: { 'content-length': String(bytes.length) } }));
+  assert.deepEqual(updates, [
+    { phase: 'download', received: 0, total: bytes.length }, { phase: 'download', received: 16, total: bytes.length },
+    { phase: 'download', received: bytes.length, total: bytes.length }, { phase: 'verify' },
+  ]);
+  assert.equal(verified, 1);
+});
+
 test('reads completed native English Studio output and links only the selected file', () => {
   const file = 'Example-Cust.plsql';
   const report = 'Validating ' + file + '\r\n' + file + ' has 1 error(s), 0 warning(s) and 0 info(s)\r\n' +

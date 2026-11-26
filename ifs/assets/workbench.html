@@ -12,6 +12,7 @@
   <script defer src="/advanced.js"></script>
   <script defer src="/component-details.js"></script>
   <script defer src="/source-comparison.js"></script>
+  <script defer src="/oracle-panel.js"></script>
   <script defer src="/finding-context.js"></script>
   <script defer src="/finding-guidance.js"></script>
   <script defer src="/workbench.js"></script>
@@ -69,14 +70,14 @@
       <nav id="views" aria-label="Analysis views">
         <div class="nav-group" role="group" aria-label="Sources">
           <div class="nav-label" aria-hidden="true">Explore sources</div>
-          <button class="btn" type="button" data-view="explore" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-files"></use></svg>Explore</button>
+          <button class="btn" type="button" data-view="explore" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-files"></use></svg>Explore</button>
           <button class="btn" type="button" data-view="components" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Components</button>
           <button class="btn" type="button" data-view="objects" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-objects"></use></svg>Objects</button>
           <button class="btn" type="button" data-view="screens" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-screen"></use></svg>Screens &amp; API</button>
         </div>
         <div class="nav-group" role="group" aria-label="Analysis">
           <div class="nav-label" aria-hidden="true">Investigate</div>
-          <button class="btn" type="button" data-view="issues" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-find"></use></svg>Findings</button>
+          <button class="btn" type="button" data-view="issues" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-find"></use></svg>Findings</button>
           <button class="btn" type="button" data-view="trace" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-path"></use></svg>Dependency paths</button>
           <button class="btn" type="button" data-view="routine" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-trace"></use></svg>PL/SQL trace</button>
         </div>
@@ -88,7 +89,8 @@
         </div>
       </nav>
       <div class="analysis-panel">
-        <div class="analysis-heading"><h2 id="view-title">Artifacts</h2><output id="view-count" for="search" hidden></output></div>
+        <div class="analysis-heading"><h2 id="view-title">Findings</h2><output id="view-count" for="search" hidden></output></div>
+        <div id="triage" role="group" aria-label="Findings by severity" hidden></div>
         <div id="upgrade-guide" class="workflow-note" hidden>
           <p id="upgrade-stage-description"></p>
           <details id="attach-delivery" hidden><summary>Add delivered Cust…</summary>
@@ -104,7 +106,6 @@
         <label id="compare-control" hidden><span class="sr-only">Comparison view</span><select id="compare"><option value="risks">Upgrade risks</option><option value="changes">File changes</option><option value="recent">Recent Cust work</option></select></label>
         <details id="more-filters" class="more-filters"><summary class="btn soft">Filters<span id="filter-count"></span></summary><div class="filter-fields">
         <label id="component-control"><span>Component</span><select id="component"><option value="">All components</option></select></label>
-        <label id="severity-control" hidden><span>Finding severity</span><select id="severity-filter"><option value="">All severities</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Info</option></select></label>
         <label id="kind-control"><span>Artifact type</span><select id="kind"><option value="">All types</option></select></label>
         <label id="symbols-control" class="check"><input type="checkbox" id="symbols"> Symbols</label>
         <label id="dismissed-control" class="check" hidden><input type="checkbox" id="dismissed"> Include dismissed</label>
