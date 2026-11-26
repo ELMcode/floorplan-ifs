@@ -1,0 +1,22 @@
+.ifs-source-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(800px, 94vw); max-height: 88dvh; box-sizing: border-box;
+  padding: 18px; border: 1px solid var(--hair-2); border-radius: var(--r-card, 12px);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-deep);
+}
+.ifs-source-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.ifs-source-dialog::backdrop { background: var(--scrim); }
+.ifs-source-dialog .ifs-source-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.ifs-source-dialog h2 { margin: 0; font-size: 18px; }
+.ifs-source-dialog p { margin: 0; overflow-wrap: anywhere; color: var(--text-2); font-size: 12px; }
+.ifs-source-dialog [data-path] { font: 12px/1.5 var(--mono); padding-top: 4px; }
+.ifs-source-dialog [data-code] { min-height: 0; max-height: 55dvh; overflow: auto; margin: 0; padding: 6px 0; background: var(--bg); }
+.ifs-source-dialog [data-code]:empty { display: none; }
+.ifs-source-dialog [data-code] > span { display: block; min-width: 100%; width: max-content; padding-inline: 8px; font: 12px/1.6 var(--mono); }
+.ifs-source-dialog [aria-current] { background: var(--raise); box-shadow: inset 3px 0 var(--accent); }
+.ifs-line-number { display: inline-block; color: var(--text-3); min-width: 4ch; text-align: end; margin-inline-end: 12px; user-select: none; }
+.ifs-source-dialog form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ifs-source-dialog form[hidden] { display: none; }
+.ifs-source-dialog form label { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.ifs-source-dialog input { width: 8ch; color: var(--text); background: var(--bg); border: 1px solid var(--hair-2); border-radius: 4px; padding: 5px; }
+[data-ifs-source-status]:empty { display: none; }
+[data-ifs-source-status] { overflow-wrap: anywhere; font-size: 12px; color: var(--text-2); }

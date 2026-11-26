@@ -108,7 +108,8 @@ function createGraphQuery(G) {
       const fl = G.files.filter((f) => owners('f:' + f.p).includes(n.id)).sort((a, z) => z.loc - a.loc);
       res.files = fl.slice(0, 12).map((f) => ({ id: 'f:' + f.p, name: f.name, description: f.d || '' }));
       if (fl.length > 12) res.moreFiles = fl.length - 12;
-      res.endpoints = routes.filter((r) => owners('f:' + r.f).includes(n.id)).length;
+      if (G.meta?.ifsMapLevel) res.size.projectionFiles = n.stats.projectionFiles;
+      else res.endpoints = routes.filter((r) => owners('f:' + r.f).includes(n.id)).length;
       Object.assign(res, connections(id));
     } else if (id.startsWith('f:')) {
       const f = files.get(id.slice(2));
@@ -168,7 +169,9 @@ function createGraphQuery(G) {
       project: G.project.name, summary: G.project.summary || '',
       systems: G.nodes.filter((n) => !n.parent).map((n) => ({ id: 'n:' + n.id, name: n.label, kind: n.kind, description: n.summary || '', modules: (kidsOf.get(n.id) || []).map((k) => `n:${k} ${nodes.get(k).label}`) })),
       flows: (G.flows || []).map((f) => ({ title: f.title, steps: f.steps.map((s) => `${s.ref} ${s.note}`) })),
-      counts: { files: G.files.length, endpoints: routes.length },
+      counts: G.meta?.ifsMapLevel
+        ? { files: G.meta.counts.files, loc: G.meta.counts.loc, projectionFiles: G.meta.counts.projectionFiles }
+        : { files: G.files.length, endpoints: routes.length },
       ...(G.recent ? { recentWork: (G.recent.tasks || []).map((t, ti) => ({ title: t.title, request: t.request, summary: t.summary, changed: G.recent.items.filter((x) => x.task === ti).map((x) => `${x.id} ${x.note}`) })) } : {}),
     };
   }

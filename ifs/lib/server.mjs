@@ -8,7 +8,7 @@ import { checkIndexedInputs, indexRelease, prepareCache, readSource, resolveRele
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
-import { fileNeighbors } from './file-trail.mjs';
+import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
@@ -59,6 +59,8 @@ const assets = new Map([
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
   ['/continuous-map.css', ['continuous-map.css', 'text/css; charset=utf-8']],
   ['/continuous-map.js', ['continuous-map.js', 'text/javascript; charset=utf-8']],
+  ['/ifs-map-source.css', ['ifs-map-source.css', 'text/css; charset=utf-8']],
+  ['/ifs-map-source.js', ['ifs-map-source.js', 'text/javascript; charset=utf-8']],
   ['/continuous-layout.mjs', ['continuous-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
   ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
@@ -682,6 +684,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);
+    if (route === '/api/component-neighbors' && integer(options.generation) === generation) payload = componentNeighbors(index, options);
     if (route === '/api/symbols') payload = searchSymbols(index, options);
     if (route === '/api/object' && integer(options.generation) === generation) payload = inspectObject(index, options.ref, options);
     if (route === '/api/object-impact' && integer(options.generation) === generation) payload = objectImpact(index, options.ref, options);
@@ -750,7 +753,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       const lines = source.split(/\r?\n/);
       const line = Math.min(integer(options.line) || 1, lines.length);
       const start = Math.max(0, line - 13);
-      return json(res, 200, { path: file.path, line, start: start + 1,
+      return json(res, 200, { path: file.path, line, start: start + 1, totalLines: lines.length,
         lines: lines.slice(start, line + 12).map(value => value.length > 1600 ? value.slice(0, 1600) + '…' : value),
         editor: fileUrl(path.join(index.roots[file.layer], file.path)) + ':' + line });
     }

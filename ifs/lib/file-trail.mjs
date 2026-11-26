@@ -49,3 +49,23 @@ export function fileNeighbors(index, id, options) {
   return { total: filtered.length, offset, pageSize, items: filtered.slice(offset, offset + pageSize)
     .map(row => ({ ...row, relations: [...row.relations].sort() })) };
 }
+
+// Count every resolved cross-component reference before paging; map filters and drawing limits do not apply.
+export function componentNeighbors(index, options) {
+  const component = (options.component ?? '').toUpperCase();
+  const files = index.components.get(component);
+  if (!files || !['incoming', 'outgoing'].includes(options.direction)) return null;
+  const incoming = options.direction === 'incoming';
+  const groups = new Map();
+  for (const id of files) for (const edge of incoming ? index.incoming[id] : index.out[id]) {
+    const name = index.files[incoming ? edge.source : edge.target].component;
+    if (name === component) continue;
+    const group = groups.get(name) || { component: name, count: 0, relations: Object.create(null) };
+    group.count++;
+    group.relations[edge.kind] = (group.relations[edge.kind] ?? 0) + 1;
+    groups.set(name, group);
+  }
+  const peers = [...groups.values()].sort((a, b) => b.count - a.count || compare(a.component, b.component));
+  const offset = Math.max(0, Math.min(Number.parseInt(options.offset, 10) || 0, peers.length));
+  return { total: peers.length, offset, pageSize, items: peers.slice(offset, offset + pageSize) };
+}

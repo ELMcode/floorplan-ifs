@@ -9,12 +9,14 @@
   <link rel="stylesheet" href="/floorplan/design.css">
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/continuous-map.css">
+  <link rel="stylesheet" href="/ifs-map-source.css">
+  <script src="/ifs-map-source.js"></script>
   <script type="module" src="/continuous-map.js"></script>
 </head>
 <body>
   <header class="masthead">
     <a class="brand" id="home" href="/"><img class="mark" src="/floorplan/logo.png" width="22" height="22" alt="">Floorplan <span class="brand-separator">/</span> <span class="brand-context">IFS Cloud</span></a>
-    <nav aria-label="Map navigation"><a class="btn soft" id="paged" href="/">Paged map</a><button class="btn" id="theme">Theme</button></nav>
+    <nav aria-label="Map navigation"><a class="btn soft" id="parent-map" hidden></a><a class="btn soft" id="paged" href="/">Paged map</a><button class="btn" id="theme">Theme</button></nav>
   </header>
   <main>
     <div class="map-heading"><div><p id="release"></p><h1 id="title">Component file map</h1></div><p id="totals" role="status">Loading file dependencies…</p></div>
@@ -35,7 +37,9 @@
         <p id="hint">Select a file to inspect its objects and follow its links.</p>
         <div id="selection" hidden>
           <p id="file-kind"></p><h3 id="filename"></h3><p id="path"></p>
-          <div class="file-actions"><a id="artifact" class="btn primary">Inspect file</a><a id="objects" class="btn soft">Object map</a></div>
+          <div class="file-actions"><a id="impact" class="btn primary">Open file impact map</a><button class="btn soft" data-ifs-source>View source</button>
+            <button class="btn soft" data-ifs-editor>Open in VS Code</button><a id="objects" class="btn soft">Object map</a><a id="artifact" class="btn soft">Inspect file</a></div>
+          <p role="status" data-ifs-source-status></p>
           <a id="owner-map" class="btn soft" hidden>Open declaring file’s objects</a>
           <details id="declarations"><summary>Indexed objects</summary><div id="declaration-list"></div></details>
           <button class="btn soft" id="focus-links">Focus linked files</button>

@@ -2,6 +2,7 @@
 body { height: 100dvh; display: flex; flex-direction: column; }
 .masthead { padding-inline: clamp(16px, 2.5vw, 42px); flex: none; }
 .masthead nav, .map-toolbar, #find-form, .file-actions, .dialog-actions { display: flex; align-items: center; gap: 8px; }
+.masthead nav { flex-wrap: wrap; }
 main { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .map-heading { display: flex; align-items: end; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 18px clamp(16px, 2.5vw, 42px) 10px; }
 #release, #file-kind, .band-label, .card-meta { font: 11px/1.4 var(--mono); }

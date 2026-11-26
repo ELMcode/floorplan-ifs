@@ -165,7 +165,9 @@
     if (auto) return;
     auto = true;
     if (SC.store.persistent === false || SC.store.get(SEEN, false) || location.hash.length > 1) return;
-    setTimeout(() => { if (!active() && !SC.state.flow && SC.state.container === 'root') start(); }, 700);
+    setTimeout(() => {
+      if (!active() && !SC.state.flow && !SC.state.selected && location.hash.length <= 1 && SC.state.container === 'root') start();
+    }, 700);
   };
   SC.on('ready', maybeAuto);
   if (SC.state.layout) maybeAuto();

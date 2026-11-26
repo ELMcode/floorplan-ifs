@@ -3,6 +3,7 @@ import { adjacency, canvasLayout, cardHeight, fileContext, rowHeight, windowFile
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), stage = $('stage'), cards = $('cards'), wires = $('wires');
 const address = new URL(location.href);
+const nav = window.ifsMapNavigation;
 const fmt = value => value.toLocaleString();
 const basename = file => file.label ?? file.path.split('/').at(-1);
 const objectMode = address.searchParams.get('level') === 'objects';
@@ -79,6 +80,13 @@ function updateNavigation() {
     $('paged').textContent = 'Component files';
   }
   $('paged').href = paged;
+  if (graph) {
+    const parent = nav.parent(graph) || (objectMode ? paged : nav.mapUrl(graph, { component: graph.scope.component }, { s: 'n:component-' + graph.scope.component }));
+    $('parent-map').href = parent;
+    $('parent-map').textContent = nav.parentLabel(parent);
+    $('parent-map').hidden = false;
+    $('paged').hidden = objectMode && parent.href === paged.href;
+  }
   $('home').href = '/?' + new URLSearchParams({ release: address.searchParams.get('release') || '0',
     view: 'components', inspectComponent: address.searchParams.get('component') });
 }
@@ -262,7 +270,7 @@ async function loadDeclarations(offset = 0) {
       const role = member.reference || member.usageOnly ? 'usage' : member.inferred ? 'inferred' : '';
       const link = element('a', [member.name, member.kind, role, 'L' + member.line].filter(Boolean).join(' · '));
       const ref = file + '/' + [member.line, member.kind, member.name.toUpperCase()].join(':');
-      link.href = '/?' + new URLSearchParams({ ...local, view: 'objects', object: ref, execution: 'source' });
+      link.href = nav.child(local, { ref, execution: 'source' }, { s: 'n:object-0' });
       list.append(link);
     }
     if (!data.members.total) list.textContent = 'No indexed objects in this file.';
@@ -286,26 +294,21 @@ function renderDetails() {
   $('file-kind').textContent = [file.kind, file.layer, file.component, file.role].filter(Boolean).join(' · ');
   $('path').textContent = file.path + (file.line ? ' · L' + file.line : '');
   const local = { release: graph.release, generation: graph.generation };
+  const artifact = objectMode ? file.artifactId : selected;
+  $('impact').href = nav.child(local, { id: artifact, direction: 'both' }, { s: 'n:artifact-' + artifact });
+  nav.bindSource($('selection'), local, artifact, file.line || 1);
   if (objectMode) {
     $('artifact').href = '/?' + new URLSearchParams({ ...local, view: 'objects', object: file.ref, execution: 'source' });
-    $('objects').href = '/map?' + new URLSearchParams({ ...local, ref: file.ref, execution: 'source' });
+    $('objects').href = nav.child(local, { ref: file.ref, execution: 'source' }, { s: 'n:object-0' });
     $('artifact').textContent = 'Inspect object';
     $('objects').textContent = 'Impact preview';
     $('owner-map').hidden = !file.external;
     if (file.external) {
-      const owner = new URL(address);
-      owner.searchParams.set('id', file.artifactId);
-      owner.searchParams.set('component', file.component);
-      owner.hash = '';
-      $('owner-map').href = owner;
+      $('owner-map').href = nav.child(local, { id: file.artifactId, component: file.component, level: 'objects', mode: 'continuous' });
     }
   } else {
     $('artifact').href = '/?' + new URLSearchParams({ ...local, id: selected });
-    const objects = new URL(address);
-    objects.searchParams.set('level', 'objects');
-    objects.searchParams.set('id', selected);
-    objects.hash = '';
-    $('objects').href = objects;
+    $('objects').href = nav.child(local, { component: file.component, level: 'objects', mode: 'continuous', id: selected });
   }
   $('focus-links').textContent = ($('behavior').value === 'filter' ? 'Show all ' : 'Focus linked ') + unit;
   $('scope-status').textContent = fmt(context.files.size - 1) + ' related ' + unit + ' · ' + fmt(context.links.size) + ' typed links';
