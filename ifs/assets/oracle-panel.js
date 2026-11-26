@@ -64,4 +64,3 @@ function oracleEvidencePanel(targets) {
   panel.append(prompt, select.label, ownerLabel, query, copy, inputLabel, inspect, result);
   return panel;
 }
-

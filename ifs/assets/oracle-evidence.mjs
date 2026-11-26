@@ -50,4 +50,3 @@ export function readDictionaryEvidence(text, target) {
     dependencies: value.dependencies.slice(0, maxDependencies), moreDiagnostics: value.diagnostics.length > maxDiagnostics,
     moreDependencies: value.dependencies.length > maxDependencies };
 }
-
