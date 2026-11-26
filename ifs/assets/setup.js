@@ -1,4 +1,11 @@
 'use strict';
+
+const toolDirectory = document.getElementById('setup-tools');
+toolDirectory.addEventListener('toggle', async () => {
+  if (!toolDirectory.open || toolDirectory.children.length > 1) return;
+  const { toolsGuide } = await import('/ifs-tools.mjs');
+  if (toolDirectory.children.length === 1) toolDirectory.append(toolsGuide());
+});
 const form = document.getElementById('setup-form');
 const status = document.getElementById('setup-status');
 const submit = document.getElementById('setup-submit');

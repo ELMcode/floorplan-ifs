@@ -53,7 +53,7 @@ export function createWorkspaceSetup(options = {}, browse = process.platform ===
     if (req.method === 'GET') {
       const route = new URL(req.url, 'http://' + host).pathname;
       if (route === '/api/setup') return reply(res, 200, { token, canBrowse: Boolean(browse) });
-      if ((route === '/' || route === '/setup.js' || route === '/workbench.css' || route.startsWith('/floorplan/')) &&
+      if ((route === '/' || route === '/setup.js' || route === '/ifs-tools.mjs' || route === '/workbench.css' || route.startsWith('/floorplan/')) &&
           serveWorkbenchAsset(route === '/' ? '/setup' : route, res)) return;
       return reply(res, 404, { error: 'Open the workspace setup.' });
     }

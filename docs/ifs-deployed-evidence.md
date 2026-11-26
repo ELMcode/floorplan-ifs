@@ -14,7 +14,7 @@ This check complements static links. It describes a deployment at one time, and 
 | Consultant question | Evidence to use |
 | --- | --- |
 | Which local customizations should I review before updating Core? | Use the three-folder Workbench preparation, inspect source occurrences and compare with the official Update Analyzer layer impacts. |
-| What did IFS identify for my specific Build Place release update? | In Release Update Studio, download the Customization Impact Analysis Report (JSON, PDF or Excel). IFS documents the JSON handoff to Developer Studio for its hosted report and source diff. Compare the identified artifacts with the Workbench findings. |
+| What did IFS identify for my specific Build Place release update? | Download the Customization Impact JSON in Release Update Studio. Open **Upgrade evidence** to inspect its reported artifacts against the indexed files and their local findings. [Review official reports](ifs-upgrade-evidence.md) |
 | Does the target deployment accept my build, page configurations, lobby changes or permission changes? | Use the matching native generator and IFS environment validation. Configuration Analyzer, Lobby Analyzer and Page Rebase Designer address deployed configurations outside the Core/Cust source tree. |
 | Which projection does a web page actually invoke? | Inspect Developer Tools or API Explorer in the signed-in IFS browser and match the projection name to **Screens & API**. Use **Tools → Compare projection with OData metadata** to check directly declared entity sets and types against a saved service contract. [Projection metadata guide](ifs-projection-metadata.md) |
 
