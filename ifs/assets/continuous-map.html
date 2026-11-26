@@ -36,7 +36,8 @@
         <div id="selection" hidden>
           <p id="file-kind"></p><h3 id="filename"></h3><p id="path"></p>
           <div class="file-actions"><a id="artifact" class="btn primary">Inspect file</a><a id="objects" class="btn soft">Object map</a></div>
-          <details id="declarations"><summary>Declared objects</summary><div id="declaration-list"></div></details>
+          <a id="owner-map" class="btn soft" hidden>Open declaring file’s objects</a>
+          <details id="declarations"><summary>Indexed objects</summary><div id="declaration-list"></div></details>
           <button class="btn soft" id="focus-links">Focus linked files</button>
           <p id="scope-status" role="status"></p>
           <label id="follow-label" for="peers">Direct relationships</label>
@@ -58,7 +59,8 @@
     <label>Link direction<select id="direction"><option value="both">Both directions</option><option value="incoming">Incoming / used by</option><option value="outgoing">Outgoing / uses</option></select></label>
     <label>Depth<select id="depth"><option value="direct">Direct links</option><option value="full">Full chain</option></select></label>
     <label>Selection color<input id="color" type="color" value="#f5a524"></label>
-    <label>Highlight strength <output id="strength-value" for="strength">60%</output><input id="strength" type="range" min="10" max="100" step="5" value="60"></label>
+    <label for="strength">Highlight strength</label><div class="range-field"><input id="strength" type="range" min="10" max="100" step="5" value="60"><output id="strength-value" for="strength">60%</output></div>
+    <label for="stroke">Highlighted link width</label><div class="range-field"><input id="stroke" type="range" min="1" max="6" step="0.5" value="2.5"><output id="stroke-value" for="stroke">2.5 px</output></div>
     <label>Band width<select id="width"><option value="1">Fit canvas</option><option value="1.5">Wide</option><option value="2">Wider</option><option value="3">Widest</option></select></label>
     <div class="dialog-actions"><button type="button" class="btn primary" data-close>Done</button></div>
   </dialog>

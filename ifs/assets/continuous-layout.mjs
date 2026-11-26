@@ -42,9 +42,10 @@ export function canvasLayout(files, component, viewportWidth, widthFactor, origi
   const pitch = (width - inset * 2 + gap) / columns;
   const bands = new Map(), positions = new Map();
   for (const file of files) {
-    const external = file.component !== component;
+    const external = file.external ?? (file.component !== component);
     const selected = file.id === origin;
-    const key = selected ? 'Selected file' : (external ? 'External neighbors' : component) + ' / ' + file.kind;
+    const key = selected ? (file.ref ? 'Selected object' : 'Selected file') :
+      file.band ? file.band + ' · ' + file.layer + ' / ' + file.kind : (external ? 'External neighbors' : component) + ' / ' + file.kind;
     if (!bands.has(key)) bands.set(key, { key, external, selected, files: [] });
     bands.get(key).files.push(file);
   }

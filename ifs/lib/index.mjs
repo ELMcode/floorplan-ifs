@@ -134,6 +134,7 @@ function wire(files) {
   }
   const knownSymbols = [];
   const declarations = [];
+  const largeOverloadSets = new Map();
   function routineMatches(id, name, arity) {
     const list = objects(id, name, routineKinds);
     if (arity === undefined) return list;
@@ -205,9 +206,16 @@ function wire(files) {
       const name = ref.kind === 'call' ? ref.name.split('.').at(-1) : ref.name;
       const found = membersFor ? membersFor(id) : kinds === routineKinds ? routineMatches(id, name, ref.arity) :
         kinds ? objects(id, name, kinds) : [];
-      const members = found.map(keyForMember);
+      let members = found.map(keyForMember);
+      // Many calls can resolve to the same overload family. Retain every
+      // alternative while sharing unusually large lists across call sites.
+      if (members.length > 20) {
+        const signature = members.join('\0');
+        if (largeOverloadSets.has(signature)) members = largeOverloadSets.get(signature);
+        else largeOverloadSets.set(signature, members);
+      }
       attach(file, id, { ...ref, ...(members.length === 1 ? { targetMember: members[0] } :
-        members.length > 1 ? { targetMembers: members.slice(0, 20) } : {}) });
+        members.length > 1 ? { targetMembers: members } : {}) });
     }
     else if (matches.length > 1) diagnostic(file, 'AMBIGUOUS', ref, matches.slice(0, 20));
     else if (missing) diagnostic(file, 'UNRESOLVED', ref);

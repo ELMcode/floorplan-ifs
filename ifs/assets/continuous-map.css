@@ -25,10 +25,10 @@ input[type="search"] { border: 1px solid var(--hair-2); border-radius: var(--r-c
 #wires, #cards { position: absolute; inset: 0 auto auto 0; }
 #wires { pointer-events: none; overflow: visible; }
 #wires .wire { fill: none; stroke: var(--text-3); stroke-width: 1.4; opacity: .65; }
-#wires .wire.related { stroke: var(--select-color); stroke-width: 2.4; opacity: 1; }
+#wires .wire.related { stroke: var(--select-color); stroke-width: var(--select-stroke, 2.5px); opacity: 1; }
 #wires .wire.dim { opacity: .17; }
 #wires .wire.stub { stroke-dasharray: 2 2; }
-.band-label { position: absolute; left: 24px; color: var(--text-2); white-space: nowrap; margin: 0; font-weight: 600; }
+.band-label { position: absolute; left: 24px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; font-weight: 600; }
 .file-card { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: stretch; height: 64px; gap: 4px; padding: 7px 12px; text-align: left; border: 1px solid var(--hair-2); border-inline-start: 3px solid var(--n-service); border-radius: 10px; color: var(--text); background: var(--surface); cursor: pointer; }
 .file-card.external { border-inline-start-color: var(--n-external); }
 .file-card:hover { background: var(--surface-hover); border-color: var(--text-3); }
@@ -64,6 +64,8 @@ dialog label { display: grid; gap: 4px; margin-top: 12px; font-size: 13px; color
 dialog .check { display: flex; align-items: center; }
 dialog [type="color"] { width: 100%; height: 36px; }
 dialog output { display: inline; }
+.range-field { display: grid; grid-template-columns: 1fr 4em; gap: 10px; align-items: center; }
+.range-field output { font: 12px var(--mono); }
 .dialog-actions { justify-content: flex-end; margin-top: 18px; }
 @media(max-width: 740px) {
   body { min-height: 100dvh; height: auto; }

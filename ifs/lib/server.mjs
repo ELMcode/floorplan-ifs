@@ -27,6 +27,7 @@ import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs
 import { componentDirectory } from './components.mjs';
 import { componentDetail } from './component-detail.mjs';
 import { continuousFileGraph } from './component-file-map.mjs';
+import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
@@ -364,6 +365,16 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return json(res, 409, { error: 'The index was rebuilt. Reopen this result from the workbench.' });
     }
     const id = integer(options.id);
+    if (options.mode === 'continuous' && options.level === 'objects' && !options.export &&
+        (route === '/map' || route === '/api/file-object-graph')) {
+      if (integer(options.generation) !== generation || !index.files[id]) {
+        return route === '/map' ? mapNotice(res, 404, 'File unavailable', 'Reopen the file from its component map.') :
+          json(res, 404, { error: 'Reopen the file from its component map.' });
+      }
+      if (route === '/api/file-object-graph') return json(res, 200, { release, generation, label: index.label, ...fileObjectMap(index, id) });
+      res.setHeader('Content-Security-Policy', policy);
+      return send(res, 200, 'text/html; charset=utf-8', readFileSync(new URL('../assets/continuous-map.html', import.meta.url)));
+    }
     if (options.level === 'files' && options.mode === 'continuous' && options.id === undefined &&
         options.ref === undefined && !options.export && (route === '/map' || route === '/api/component-file-graph')) {
       if (!index.components.has((options.component ?? '').toUpperCase())) {

@@ -4,8 +4,10 @@ const $ = id => document.getElementById(id);
 const viewport = $('viewport'), stage = $('stage'), cards = $('cards'), wires = $('wires');
 const address = new URL(location.href);
 const fmt = value => value.toLocaleString();
-const basename = file => file.path.split('/').at(-1);
-const settings = ['behavior', 'direction', 'depth', 'color', 'strength', 'width'];
+const basename = file => file.label ?? file.path.split('/').at(-1);
+const objectMode = address.searchParams.get('level') === 'objects';
+const unit = objectMode ? 'objects' : 'files';
+const settings = ['behavior', 'direction', 'depth', 'color', 'strength', 'stroke', 'width'];
 const mounted = new Map(), headings = new Map();
 let graph, files, byId, neighbors, layout, selected, context, ordered, ordinal;
 let peerRows = [], drawing = false, previousWindow = '', keyboardId;
@@ -28,7 +30,7 @@ function restoreSettings() {
     if (control.tagName === 'SELECT') {
       if ([...control.options].some(option => option.value === value)) control.value = value;
     } else if (key === 'color' && /^#[a-f\d]{6}$/i.test(value)) control.value = value;
-    else if (key === 'strength' && Number.isFinite(+value) && +value >= 10 && +value <= 100) control.value = value;
+    else if (control.type === 'range' && Number.isFinite(+value) && +value >= +control.min && +value <= +control.max) control.value = value;
   }
   if (['both', 'incoming', 'outgoing'].includes(address.searchParams.get('highlightDirection'))) $('direction').value = address.searchParams.get('highlightDirection');
   if (['full', 'direct'].includes(address.searchParams.get('highlight'))) $('depth').value = address.searchParams.get('highlight');
@@ -40,6 +42,10 @@ function paintSettings() {
   root.style.setProperty('--select-color', $('color').value);
   root.style.setProperty('--select-strength', $('strength').value + '%');
   $('strength-value').textContent = $('strength').value + '%';
+  $('strength').setAttribute('aria-valuetext', $('strength-value').textContent);
+  root.style.setProperty('--select-stroke', $('stroke').value + 'px');
+  $('stroke-value').textContent = $('stroke').value + ' px';
+  $('stroke').setAttribute('aria-valuetext', $('stroke').value + ' pixels');
 }
 
 function changeSettings(event) {
@@ -51,7 +57,7 @@ function changeSettings(event) {
     history.replaceState(null, '', address);
     updateNavigation();
   }
-  if (!graph || key === 'color' || key === 'strength') return;
+  if (!graph || ['color', 'strength', 'stroke'].includes(key)) return;
   refreshContext();
   rebuild();
   if (selected !== undefined && ($('behavior').value === 'filter' || key === 'width')) reveal(selected);
@@ -64,6 +70,14 @@ function updateNavigation() {
   paged.searchParams.delete('mode');
   paged.searchParams.delete('page');
   paged.hash = '';
+  if (objectMode) {
+    paged.searchParams.set('level', 'files');
+    paged.searchParams.set('mode', 'continuous');
+    paged.searchParams.set('component', address.searchParams.get('component') || graph?.scope.component || '');
+    paged.searchParams.delete('id');
+    paged.hash = 'file=' + address.searchParams.get('id');
+    $('paged').textContent = 'Component files';
+  }
   $('paged').href = paged;
   $('home').href = '/?' + new URLSearchParams({ release: address.searchParams.get('release') || '0',
     view: 'components', inspectComponent: address.searchParams.get('component') });
@@ -93,10 +107,10 @@ function createCard(file) {
   button.dataset.file = file.id;
   const uses = neighbors.outgoing.get(file.id)?.length ?? 0, usedBy = neighbors.incoming.get(file.id)?.length ?? 0;
   const counts = uses + ' outgoing and ' + usedBy + ' incoming typed links';
-  button.title = file.path + '\n' + counts;
+  button.title = file.path + (file.line ? ' · L' + file.line : '') + '\n' + counts;
   button.setAttribute('aria-label', [basename(file), file.component, file.layer, counts].join(', '));
   const meta = element('span', undefined, 'card-meta');
-  meta.append(element('span', file.layer + ' · ' + file.component));
+  meta.append(element('span', [file.layer, file.component, file.role].filter(Boolean).join(' · ')));
   if (uses || usedBy) meta.append(element('span', [uses ? '→ ' + uses : '', usedBy ? '← ' + usedBy : ''].filter(Boolean).join('  '), 'card-counts'));
   button.append(element('span', basename(file), 'card-title'), meta);
   return button;
@@ -170,6 +184,8 @@ function renderWindow() {
   headings.clear();
   for (const band of window.headings) {
     const heading = element('h2', band.key + ' · ' + fmt(band.files.length), 'band-label');
+    heading.style.maxWidth = Math.max(160, layout.width - 48) + 'px';
+    heading.title = heading.textContent;
     heading.style.top = (band.top + 17) + 'px';
     headings.set(band.key, heading);
     cards.append(heading);
@@ -186,7 +202,7 @@ function renderWindow() {
     button.style.left = position.x + 'px';
     button.style.top = position.y + 'px';
     button.tabIndex = file.id === keyboardId ? 0 : -1;
-    button.classList.toggle('external', file.component !== graph.scope.component);
+    button.classList.toggle('external', file.external ?? (file.component !== graph.scope.component));
     button.classList.toggle('related', Boolean(context?.files.has(file.id)));
     button.classList.toggle('dim', Boolean(context && !context.files.has(file.id)));
     button.setAttribute('aria-pressed', String(selected === file.id));
@@ -226,7 +242,7 @@ function select(id, focus = false) {
     reveal(id);
     if (focus) mounted.get(id)?.focus({ preventScroll: true });
   } else if ($('behavior').value === 'filter' && returnPosition) viewport.scrollTo(...returnPosition);
-  address.hash = id === undefined ? '' : 'file=' + id;
+  address.hash = id === undefined ? '' : (objectMode ? 'object=' : 'file=') + id;
   history.replaceState(null, '', address);
   renderDetails();
 }
@@ -241,8 +257,10 @@ async function loadDeclarations(offset = 0) {
     if (request !== declarationRequest) return;
     if (!response.ok) throw new Error(data.error || 'Could not load file objects.');
     list.replaceChildren();
+    if (data.members.total) list.append(element('p', 'Objects ' + fmt(offset + 1) + '–' + fmt(offset + data.members.items.length) + ' of ' + fmt(data.members.total)));
     for (const member of data.members.items) {
-      const link = element('a', member.name + ' · ' + member.kind + ' · L' + member.line);
+      const role = member.reference || member.usageOnly ? 'usage' : member.inferred ? 'inferred' : '';
+      const link = element('a', [member.name, member.kind, role, 'L' + member.line].filter(Boolean).join(' · '));
       const ref = file + '/' + [member.line, member.kind, member.name.toUpperCase()].join(':');
       link.href = '/?' + new URLSearchParams({ ...local, view: 'objects', object: ref, execution: 'source' });
       list.append(link);
@@ -265,19 +283,38 @@ function renderDetails() {
   $('selection').hidden = !file;
   if (!file) return;
   $('filename').textContent = basename(file);
-  $('file-kind').textContent = [file.kind, file.layer, file.component].join(' · ');
-  $('path').textContent = file.path;
+  $('file-kind').textContent = [file.kind, file.layer, file.component, file.role].filter(Boolean).join(' · ');
+  $('path').textContent = file.path + (file.line ? ' · L' + file.line : '');
   const local = { release: graph.release, generation: graph.generation };
-  $('artifact').href = '/?' + new URLSearchParams({ ...local, id: selected });
-  $('objects').href = '/map?' + new URLSearchParams({ ...local, ref: selected + '/', execution: 'source' });
-  $('focus-links').textContent = $('behavior').value === 'filter' ? 'Show all files' : 'Focus linked files';
-  $('scope-status').textContent = fmt(context.files.size - 1) + ' related files · ' + fmt(context.links.size) + ' typed links';
+  if (objectMode) {
+    $('artifact').href = '/?' + new URLSearchParams({ ...local, view: 'objects', object: file.ref, execution: 'source' });
+    $('objects').href = '/map?' + new URLSearchParams({ ...local, ref: file.ref, execution: 'source' });
+    $('artifact').textContent = 'Inspect object';
+    $('objects').textContent = 'Impact preview';
+    $('owner-map').hidden = !file.external;
+    if (file.external) {
+      const owner = new URL(address);
+      owner.searchParams.set('id', file.artifactId);
+      owner.searchParams.set('component', file.component);
+      owner.hash = '';
+      $('owner-map').href = owner;
+    }
+  } else {
+    $('artifact').href = '/?' + new URLSearchParams({ ...local, id: selected });
+    const objects = new URL(address);
+    objects.searchParams.set('level', 'objects');
+    objects.searchParams.set('id', selected);
+    objects.hash = '';
+    $('objects').href = objects;
+  }
+  $('focus-links').textContent = ($('behavior').value === 'filter' ? 'Show all ' : 'Focus linked ') + unit;
+  $('scope-status').textContent = fmt(context.files.size - 1) + ' related ' + unit + ' · ' + fmt(context.links.size) + ' typed links';
   peerRows = [];
   for (const side of ['outgoing', 'incoming']) {
     if ($('direction').value !== 'both' && $('direction').value !== side) continue;
-    for (const [from, to, kind, count] of neighbors[side].get(selected) ?? []) {
+    for (const [from, to, kind, count, note] of neighbors[side].get(selected) ?? []) {
       const peer = byId.get(side === 'outgoing' ? to : from);
-      peerRows.push({ peer, label: (side === 'outgoing' ? 'Uses' : 'Used by') + ' · ' + kind + ' ×' + count });
+      peerRows.push({ peer, label: (side === 'outgoing' ? 'Uses' : 'Used by') + ' · ' + kind + ' ×' + count + (note ? ' · ' + note : '') });
     }
   }
   $('peer-list').style.height = (peerRows.length * 48) + 'px';
@@ -286,6 +323,7 @@ function renderDetails() {
 }
 
 function renderPeers() {
+  const focusedRow = document.activeElement?.dataset.row;
   const first = Math.max(0, Math.floor($('peers').scrollTop / 48) - 1);
   const last = Math.min(peerRows.length, first + Math.ceil($('peers').clientHeight / 48) + 3);
   const nodes = [];
@@ -294,11 +332,24 @@ function renderPeers() {
     const button = element('button', undefined, 'peer');
     button.style.top = i * 48 + 'px';
     button.dataset.peer = peer.id;
+    button.dataset.row = i;
     button.title = peer.path;
     button.append(element('span', basename(peer), 'peer-name'), element('small', label));
     nodes.push(button);
   }
   $('peer-list').replaceChildren(...nodes);
+  if (focusedRow !== undefined) nodes.find(node => node.dataset.row === focusedRow)?.focus({ preventScroll: true });
+}
+
+function navigatePeer(event) {
+  if (!peerRows.length || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const parent = $('peers'), current = Number(event.target.dataset.row ?? Math.floor(parent.scrollTop / 48));
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? peerRows.length - 1 :
+    Math.max(0, Math.min(peerRows.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1)));
+  if (next * 48 < parent.scrollTop || (next + 1) * 48 > parent.scrollTop + parent.clientHeight) parent.scrollTop = next * 48;
+  renderPeers();
+  $('peer-list').querySelector('[data-row="' + next + '"]')?.focus({ preventScroll: true });
 }
 
 function configureFilters() {
@@ -351,9 +402,9 @@ function find(event) {
   if (text !== searchText) {
     searchText = text;
     searchIndex = -1;
-    searchMatches = files.filter(file => file.path.toLowerCase().includes(text) || file.component.toLowerCase().includes(text));
+    searchMatches = files.filter(file => file.path.toLowerCase().includes(text) || file.component.toLowerCase().includes(text) || file.label?.toLowerCase().includes(text));
   }
-  if (!searchMatches.length) { $('find-status').textContent = 'No matching files'; return; }
+  if (!searchMatches.length) { $('find-status').textContent = 'No matching ' + unit; return; }
   searchIndex = (searchIndex + 1) % searchMatches.length;
   select(searchMatches[searchIndex].id);
   $('find-status').textContent = fmt(searchIndex + 1) + ' of ' + fmt(searchMatches.length);
@@ -373,7 +424,7 @@ function changeZoom(next) {
 async function start() {
   restoreSettings();
   updateNavigation();
-  const response = await fetch('/api/component-file-graph?' + address.searchParams);
+  const response = await fetch((objectMode ? '/api/file-object-graph?' : '/api/component-file-graph?') + address.searchParams);
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || 'Unable to load this component.');
   graph = payload;
@@ -384,13 +435,23 @@ async function start() {
   address.searchParams.set('release', graph.release);
   history.replaceState(null, '', address);
   updateNavigation();
-  $('title').textContent = graph.scope.component + ' file map';
+  $('title').textContent = objectMode ? graph.source.path.split('/').at(-1) + ' object map' : graph.scope.component + ' file map';
   document.title = $('title').textContent + ' · Floorplan';
-  $('release').textContent = graph.label + ' / Continuous canvas';
-  $('totals').textContent = fmt(graph.scope.total) + ' component files · ' + fmt(graph.scope.neighbors) + ' external neighbors · ' + fmt(graph.links.length) + ' typed links';
-  configureFilters();
+  $('release').textContent = graph.label + ' / ' + (objectMode ? graph.source.component + ' / ' + graph.source.layer + ' source' : 'Continuous canvas');
+  $('totals').textContent = fmt(graph.scope.total) + (objectMode ? ' file objects' : ' component files') + ' · ' + fmt(graph.scope.neighbors) + ' external neighbors · ' + fmt(graph.links.length) + ' typed links';
+  if (objectMode) {
+    $('filters-open').hidden = true;
+    $('declarations').hidden = true;
+    $('empty').textContent = 'No indexed objects or object links in this file.';
+    $('hint').textContent = 'Select an object to inspect its source-layer relationships.';
+    document.querySelector('.detail-head h2').textContent = 'Object details';
+    document.querySelector('aside').setAttribute('aria-label', 'Selected object');
+    viewport.setAttribute('aria-label', 'Continuous object canvas. Arrow keys navigate objects. Enter selects an object.');
+    $('find').placeholder = 'Find an object on the canvas';
+    $('find').setAttribute('aria-label', $('find').placeholder);
+  } else configureFilters();
   rebuild();
-  const match = /^#file=(\d+)$/.exec(address.hash);
+  const match = (objectMode ? /^#object=(\d+)$/ : /^#file=(\d+)$/).exec(address.hash);
   if (match && byId.has(Number(match[1]))) select(Number(match[1]));
   cards.addEventListener('click', event => {
     const card = event.target.closest('[data-file]');
@@ -403,6 +464,7 @@ async function start() {
   viewport.addEventListener('keydown', keyboard);
   viewport.addEventListener('scroll', schedule, { passive: true });
   $('peers').addEventListener('scroll', renderPeers, { passive: true });
+  $('peers').addEventListener('keydown', navigatePeer);
   $('find-form').addEventListener('submit', find);
   $('clear').onclick = () => { select(undefined); viewport.focus(); };
   $('declarations').ontoggle = () => { if ($('declarations').open) loadDeclarations(); };
@@ -416,7 +478,7 @@ async function start() {
     if (band) { viewport.scrollTo(0, band.top * zoom); renderWindow(); }
     $('band').value = '';
   };
-  for (const key of settings) $(key).addEventListener(['color', 'strength'].includes(key) ? 'input' : 'change', changeSettings);
+  for (const key of settings) $(key).addEventListener(['color', 'strength', 'stroke'].includes(key) ? 'input' : 'change', changeSettings);
   $('zoom-out').onclick = () => changeZoom(zoom - .2);
   $('zoom-in').onclick = () => changeZoom(zoom + .2);
   $('zoom-reset').onclick = () => changeZoom(1);
