@@ -589,24 +589,29 @@ function studioPanel(file, release, target) {
 
 function studioReviewPanel(file, release, target) {
   const panel = el('section');
-  const installed = state.info.releases[release].studioDesktop?.launchAvailable;
-  const instructions = el('p', installed ? 'Prepare a local copy and open Studio with its setup guide. Choose ' + target +
-    ' in your offline project, then run Static Code Analysis in the IDE.' : 'Extract the review ZIP locally and select ' +
-    target + ' in your offline Studio project. Run Static Code Analysis in the IDE.');
-  if (file.layer === 'Cust') instructions.append(' The Cust project requires a separate full Core checkout of the matching release.');
+  const desktop = state.info.releases[release].studioDesktop;
+  const installed = desktop?.launchAvailable;
+  const instructions = el('p', 'The review project targets ' + target + '. Open its folder in offline Developer Studio and run Static Code Analysis on the selected file.');
+  if (file.layer === 'Cust') instructions.append(' Cross-component checks may need a complete matching Core copy.');
   const status = el('p');
   status.setAttribute('role', 'status');
   const location = el('div', undefined, 'studio-location');
   const controls = el('div', undefined, 'controls');
   if (installed) {
-    const open = button('Prepare copy and open Studio', async () => {
+    const offline = el('input');
+    offline.type = 'checkbox';
+    offline.checked = Boolean(desktop.offlineProject);
+    const consent = el('label');
+    consent.append(offline, ' Studio is isolated from the network. Open the project and file directly.');
+    const open = button(desktop.offlineProject ? 'Open review project in offline Studio' : 'Prepare copy and open Studio', async () => {
       open.disabled = true;
       status.textContent = 'Preparing a local review folder…';
       try {
-        const data = await request(url('/api/studio/open', { id: file.id }, release), {
+        const data = await request(url('/api/studio/open', { id: file.id, offlineProject: offline.checked ? '1' : undefined }, release), {
           method: 'POST', headers: { 'x-ifs-token': state.info.token },
         });
         status.textContent = ({ opened: 'The Studio guide is open.', 'already-open': 'Studio is already open.',
+          'project-opened': 'Studio launched with the review project and selected file.',
           'not-opened': 'Your copy is ready. Open Developer Studio manually.' })[data.launchStatus] +
           ' Use the review folder for ' + data.target + '.' + (data.limited ? ' See README.txt for context requirements.' : '');
         const folder = el('input');
@@ -621,6 +626,8 @@ function studioReviewPanel(file, release, target) {
       } catch (error) { status.textContent = error.message; }
       finally { open.disabled = false; }
     }, 'primary');
+    offline.addEventListener('change', () => { open.textContent = offline.checked ? 'Open review project in offline Studio' : 'Prepare copy and open Studio'; });
+    if (!desktop.offlineProject) controls.append(consent);
     controls.append(open);
   }
   const download = button('Download Studio review copy', async () => {
@@ -642,7 +649,35 @@ function studioReviewPanel(file, release, target) {
     finally { download.disabled = false; }
   });
   controls.append(download);
-  panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location);
+  const report = el('details');
+  const choose = el('input');
+  choose.type = 'file';
+  choose.accept = '.txt,text/plain';
+  const label = el('label', 'Saved Studio output ');
+  label.append(choose);
+  const feedback = el('p');
+  feedback.setAttribute('role', 'status');
+  const findings = el('ul');
+  choose.addEventListener('change', async () => {
+    const saved = choose.files[0];
+    findings.replaceChildren();
+    feedback.textContent = '';
+    if (!saved) return;
+    try {
+      if (saved.size > 256 * 1024) throw new Error('Choose a Studio text report up to 256 KiB.');
+      const { readStudioOutput } = await import('/studio-output.mjs');
+      const result = readStudioOutput(await saved.text(), file.path.split('/').at(-1));
+      if (choose.files[0] !== saved) return;
+      const counts = result.counts;
+      feedback.textContent = counts ? 'Imported Studio output · ' + counts.errors + ' errors · ' + counts.warnings +
+        ' warnings · ' + counts.info + ' info · ' + result.diagnostics.length + ' linked lines.' :
+        'Studio included this file without an explicit diagnostic count.';
+      for (const diag of result.diagnostics) findings.append(detailRow(el('span', diag.message), 'Priority ' + diag.priority +
+        ' · ' + diag.name, button('L' + diag.line, () => showSource(file.id, diag.line, release), 'link')));
+    } catch (error) { if (choose.files[0] === saved) feedback.textContent = error.message; }
+  });
+  report.append(el('summary', 'Import Studio output'), el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location, report);
   return panel;
 }
 
@@ -1018,11 +1053,12 @@ function enginePicker(selection, index, update) {
   return section;
 }
 
-function engineCatalog(selections) {
+function engineCatalog(releases, update) {
   const catalog = el('details');
   catalog.append(el('summary', 'Installed engines and IFS download catalogue'));
   const installed = new Map(), offers = new Map();
-  for (const selection of selections) {
+  for (const { studioSelection: selection } of releases) {
+    if (!selection) continue;
     for (const copy of selection.installed) installed.set(copy.id, copy);
     for (const offer of selection.offers) offers.set(offer.target + '/' + offer.build, offer);
   }
@@ -1044,8 +1080,27 @@ function engineCatalog(selections) {
       link.setAttribute('aria-label', 'Download ' + offer.target + ' from IFS');
       row.append(' · ', link);
     }
+    const eligible = releases.map((release, index) => ({ ...release, index }))
+      .filter(release => offer.download && offer.build && release.studioSelection?.targets.includes(offer.target));
+    for (const release of eligible) {
+      const exists = release.studioSelection.installed.some(copy => copy.location === 'Workbench cache' && copy.target === offer.target && copy.build === offer.build);
+      if (exists) { row.append(' · Installed in workbench'); continue; }
+      const install = button('Install and use for ' + release.label, () => update(install,
+        url('/api/studio/install', { target: offer.target, build: offer.build }, release.index), 'Downloading and verifying the IFS generator…'));
+      install.id = 'install-' + release.index + '-' + offer.target + '-' + offer.build;
+      install.disabled = !release.studioSelection.canInstall;
+      if (install.disabled) install.title = 'Install Java 11+ and the official Development Kit signature verifier first.';
+      row.append(' ', install);
+    }
     return row;
   }), 'Open the IFS Cloud Development Kit to check available targets.');
+  if (offers.size) {
+    const license = anchor('IFS Development Tools License Agreement', 'https://developer.ifs.com/assets/pages/development_license_agreement.pdf', 'link');
+    license.target = '_blank'; license.rel = 'noopener noreferrer';
+    const note = el('p', 'Installing downloads a generator from IFS into your private workbench cache under the ');
+    note.append(license, '.');
+    catalog.append(note);
+  }
   return catalog;
 }
 
@@ -1062,9 +1117,9 @@ function renderEngines() {
     if (release.studioReviewTarget) {
       const ide = release.studioDesktop;
       const installed = ide ? 'Developer Studio ' + ide.edition + (ide.build ? ' · build ' + ide.build : '') + ' detected' : 'Developer Studio manual review';
-      const action = ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
+      const action = ide?.offlineProject ? 'Open review project in offline Studio' : ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
       item.append(el('dd', installed + ' · Open an artifact, select Tools, then choose “' + action + '”. Confirm ' +
-        release.studioReviewTarget + ' in the IDE project wizard.'));
+        release.studioReviewTarget + ' in Project Properties.'));
     }
     list.append(item);
   }
@@ -1079,25 +1134,29 @@ function renderEngines() {
   official.rel = 'noopener noreferrer';
   const status = el('p');
   status.setAttribute('role', 'status');
-  async function update(control, route) {
+  async function update(control, route, progress = 'Checking installed engines…') {
     control.disabled = true;
-    status.textContent = 'Checking installed engines…';
+    status.textContent = progress;
     try {
-      await request(route, { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+      const result = await request(route, { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
       state.info = await request('/api/state');
       updateEngineIndicator();
       renderEngines();
-      $(control.id)?.focus();
+      if (route.startsWith('/api/studio/install?')) {
+        $('engine-action-status').textContent = 'Installed, verified and selected · ' + engineBuildLabel(result.studioSelection.selected);
+        $('engine-choice-' + new URL(route, location.href).searchParams.get('release'))?.focus();
+      } else $(control.id)?.focus();
       if (state.focus?.kind === 'finding') await loadFindingContext(state.focus);
       else if (state.focus?.kind === 'component') loadComponentDetails(state.focus);
       else if (state.focus && state.focus.kind !== 'object') await loadDetail();
     } catch (error) { status.textContent = error.message; control.disabled = false; }
   }
   const refresh = button('Refresh local engines', () => update(refresh, '/api/studio/refresh'));
+  status.id = 'engine-action-status';
   refresh.id = 'refresh-local-engines';
   refresh.disabled = !state.info;
   controls.append(refresh, official);
-  body.append(engineCatalog(items.map(item => item.studioSelection).filter(Boolean)), help, controls, status);
+  body.append(engineCatalog(items, update), help, controls, status);
 }
 
 function engineDescription(release, engine) {

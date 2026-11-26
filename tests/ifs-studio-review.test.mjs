@@ -44,12 +44,17 @@ test('exports a deterministic bounded Studio snapshot with separate Core and Cus
   assert.equal(manifest.target, '23R2-GA');
   assert.equal(manifest.requiresCoreFiles, true);
   assert.equal(manifest.files.find(file => file.path === result.entry).sha256, createHash('sha256').update(source).digest('hex'));
-  assert.match(files.get('README.txt'), /Existing/);
+  assert.match(files.get('README.txt'), /File > Open Project/);
   assert.match(files.get('README.txt'), /Static Code Analysis/);
   assert.match(files.get('README.txt'), /23R2-GA/);
   assert.match(files.get('README.txt'), /Core Files to a separate, complete local copy/);
-  assert.match(files.get('README.txt'), /core\/ directory contains a bounded subset/);
-  assert.deepEqual([...files.keys()].sort(), ['README.txt', `core/${coreEntry}`, 'floorplan-snapshot.json', `workspace/${entry}`].sort());
+  assert.match(files.get('README.txt'), /core\/ directory preserves the bounded Core inputs/);
+  assert.match(files.get('nbproject/project.xml'), /ifs\.dev\.nb\.project\.custom/);
+  assert.match(files.get('nbproject/project.properties'), /^applications.version=23R2-GA$/m);
+  assert.doesNotMatch(files.get('nbproject/project.properties'), /jdbc|password|connections/i);
+  assert.match(files.get('workspace/layers.ini'), /^Cust=/m);
+  assert.deepEqual([...files.keys()].sort(), ['README.txt', `core/${coreEntry}`, 'floorplan-snapshot.json', `workspace/${entry}`,
+    'nbproject/project.xml', 'nbproject/project.properties', 'workspace/layers.ini'].sort());
 });
 
 test('marks a Cust snapshot with missing Core context and excludes Cust code from a Core project', () => {

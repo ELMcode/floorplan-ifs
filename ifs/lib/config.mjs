@@ -17,7 +17,8 @@ export async function loadReleases(filename) {
       const evidence = await studioReleaseEvidence({ ...result, studio: { expectedTarget: entry.studio?.target } });
       const target = evidence.targets.at(-1);
       if (!entry.studio || typeof entry.studio !== 'object' || Array.isArray(entry.studio) || !target ||
-          (!jar && entry.studio.jar !== undefined) || (!java && entry.studio.java !== undefined)) {
+          (!jar && entry.studio.jar !== undefined) || (!java && entry.studio.java !== undefined) ||
+          (entry.studio.offlineDesktop !== undefined && typeof entry.studio.offlineDesktop !== 'boolean')) {
         throw new Error('Local IFS validation needs an engine target matching the release and valid paths for any overrides.');
       }
       const builds = entry.studio.builds;
@@ -27,6 +28,7 @@ export async function loadReleases(filename) {
         throw new Error('Each Studio archive needs a compatible target, build version and local JAR path.');
       }
       result.studio = { ...(java && { java }), ...(jar && { jar }),
+        ...(entry.studio.offlineDesktop === true && { offlineDesktop: true }),
         ...((entry.studio.target !== undefined || jar) && { expectedTarget: target }),
         ...(builds && { builds: builds.map(({ target, build, jar }) => ({ target, build, jar: root(jar) })) }) };
     }

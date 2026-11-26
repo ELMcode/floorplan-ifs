@@ -232,11 +232,16 @@ test('stages an authenticated current review and launches only a separate source
   assert.equal(calls.length, 1);
 
   runningGuide.emit('exit', 0);
+  const project = await fetch(url + '&offlineProject=1', post).then(response => response.json());
+  assert.equal(project.launchStatus, 'project-opened');
+  assert.deepEqual(calls[1].args.slice(-3), ['--open', project.folder, path.join(project.folder, project.entry)]);
+  assert.match(await readFile(path.join(project.folder, 'nbproject/project.xml'), 'utf8'), /ifs\.dev\.nb\.project\.basic/);
+  runningGuide.emit('exit', 0);
   await writeFile(executable, Buffer.concat([pe, Buffer.from('changed')]));
   const changedLauncher = await fetch(url, post).then(response => response.json());
   assert.equal(changedLauncher.launchStatus, 'not-opened');
   assert.equal(await readFile(path.join(changedLauncher.folder, first.entry), 'utf8'), await readFile(file, 'utf8'));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 
   await writeFile(file, 'client Changed;\n');
   assert.equal((await fetch(url, post)).status, 409);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { constants, inflateRawSync } from 'node:zlib';
 
 const extensionId = 'ifs.ifsclouddevelopmentkit';
 const targetPattern = /^\d{2}R[12]-(?:GA|EA|SU[1-9]\d*)$/i;
@@ -207,9 +208,35 @@ function releaseEvidence(release, metadata) {
   return { basis, value: displayName ?? base, targets };
 }
 
-function catalogDownload(target, url) {
+export function catalogDownload(target, url) {
+  if (typeof target !== 'string' || !targetPattern.test(target)) return;
   const official = 'https://ifsdevtools.blob.core.windows.net/ifs-dev-tools/IFSCodeGenerator/' + target + '/ifs-dev-buildtasks.jar';
   return url === official ? official : undefined;
+}
+
+// IFS's signed Kit JARs start with META-INF/MANIFEST.MF. Read only its main attributes,
+// before the per-entry signatures (several MiB). Reject unsupported layouts.
+export async function generatorBuild(jar) {
+  const handle = await fs.open(jar, 'r');
+  try {
+    const bytes = Buffer.alloc(32768);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (bytesRead < 64 || bytes.readUInt32LE(0) !== 0x04034b50 || bytes.readUInt16LE(6) & 1) return;
+    const endName = 30 + bytes.readUInt16LE(26);
+    if (bytes.toString('utf8', 30, endName) !== 'META-INF/MANIFEST.MF') return;
+    const payload = bytes.subarray(endName + bytes.readUInt16LE(28), bytesRead);
+    const method = bytes.readUInt16LE(8);
+    const prefix = method === 0 ? payload : method === 8 ? inflateRawSync(payload.subarray(0, 8192),
+      { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: 512 * 1024 }) : undefined;
+    const main = prefix?.toString('utf8').split(/\r?\n\r?\n/, 1)[0].replace(/\r?\n /g, '');
+    return /^Codegen-Version: ([a-z0-9][a-z0-9._+-]{0,79})\r?$/im.exec(main ?? '')?.[1];
+  } finally { await handle.close(); }
+}
+
+export function studioEngineDirectory({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+  const base = platform === 'win32' ? env.LOCALAPPDATA || path.join(home, 'AppData', 'Local') :
+    platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+  return path.join(base, 'floorplan-ifs', 'engines');
 }
 
 export async function studioReleaseEvidence(release) {
@@ -242,14 +269,16 @@ export function selectStudioEngine(discovery, selection = 'auto') {
   const status = { status: value, ...(target && { target, source, catalog }), ...(copy?.build && { build: copy.build }) };
   const publicCopy = ({ id, target, build, location }) => ({ id, target, build, location });
   const selectionInfo = { mode: selection, basis: evidence.basis, value: evidence.value, targets: evidence.targets,
+    canInstall: Boolean(java && verifier),
     selected: copy && publicCopy(copy), automatic: preferred && publicCopy(preferred),
     installed: copies.map(publicCopy), offers };
   return { inventory, status, selectionInfo, ...(value === 'ready' && {
-    engine: { expectedTarget: target, java, jar: copy.jar, fileIdentity: copy.fileIdentity, verifier } }) };
+    engine: { expectedTarget: target, java, jar: copy.jar, fileIdentity: copy.fileIdentity, expectedBuild: copy.build, verifier } }) };
 }
 
 /** Reads installed Kit metadata and its saved catalogue. Discovery never starts a generator or downloads an engine. */
-export async function discoverStudioEngine(release, { env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+export async function discoverStudioEngine(release, { env = process.env, home = os.homedir(), platform = process.platform,
+  engineDirectory = studioEngineDirectory({ env, home, platform }) } = {}) {
   const evidence = await studioReleaseEvidence(release);
   const { storageRoots, extensionRoots } = locations({ env, home, platform });
   const explicit = release.studio;
@@ -259,6 +288,14 @@ export async function discoverStudioEngine(release, { env = process.env, home = 
   if (explicit?.jar && evidence.targets.length) candidates.push({ jar: explicit.jar, target: evidence.targets.at(-1),
     location: 'Workspace override', source: 'configured' });
   for (const build of explicit?.builds ?? []) candidates.push({ ...build, location: 'Workspace archive', source: 'configured' });
+  for (const folder of await subfolders(engineDirectory, /^build-[a-f0-9]{32}$/)) {
+    const metadata = await smallJson(path.join(folder, 'metadata.json'), 4096);
+    if (typeof metadata?.target === 'string' && targetPattern.test(metadata.target) &&
+        typeof metadata.buildVersion === 'string' && buildPattern.test(metadata.buildVersion)) {
+      candidates.push({ target: metadata.target, build: metadata.buildVersion, location: 'Workbench cache',
+        source: 'workbench-cache', jar: path.join(folder, 'ifs-dev-buildtasks.jar') });
+    }
+  }
   const stores = await Promise.all(storageRoots.map(async root => ({
     catalog: await smallJson(path.join(root, 'versions-cache.json'), 256 * 1024),
     folders: await subfolders(root, targetPattern) })));
@@ -281,8 +318,9 @@ export async function discoverStudioEngine(release, { env = process.env, home = 
   const preferred = explicit?.jar ? matches.find(copy => copy.location === 'Workspace override') :
     matches.sort((a, b) => evidence.targets.indexOf(a.target) - evidence.targets.indexOf(b.target) ||
       (b.build ?? '').localeCompare(a.build ?? '', 'en', { numeric: true }) || a.location.localeCompare(b.location))[0];
-  const [java, verifier] = matches.length ? await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]) : [];
   const catalogEntries = [...offers.values()];
+  const installable = catalogEntries.some(offer => offer.download && offer.build && evidence.targets.includes(offer.target));
+  const [java, verifier] = matches.length || installable ? await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]) : [];
   const fallback = evidence.targets.find(target => catalogEntries.some(offer => offer.target === target)) ?? evidence.targets.at(-1);
   return selectStudioEngine({ inventory: { copies, java, verifier, offers: catalogEntries, evidence, hasCatalog,
     preferred, fallback, source: explicit?.jar ? 'configured' : 'development-kit' } });

@@ -71,8 +71,25 @@ function archive(entries) {
   return Buffer.concat([...chunks, ...directory, end], offset + directorySize + end.length);
 }
 
-function instructions(target, selected, entryLayer, coreContext, { limited, missingCompanion, missingDeployment, staged }) {
-  const project = entryLayer === 'Cust' ? 'IFS Customization Project' : 'IFS R&D Core Project';
+function projectMetadata(target, layer) {
+  const kind = layer === 'Cust' ? 'custom' : 'basic';
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<project xmlns="http://www.netbeans.org/ns/project/1">',
+    `  <type>ifs.dev.nb.project.${kind}</type>`,
+    `  <configuration><data xmlns="http://www.ifsworld.com/ns/developerstudio-${kind}/1">`,
+    `    <name>Floorplan ${layer} review ${target}</name>`,
+    '  </data></configuration>', '</project>', '',
+  ].join('\n');
+  const properties = [`applications.version=${target}`, 'technology.database=true', 'project.build.home.target.version=false',
+    ...(layer === 'Cust' ? ['customer.information.required=false'] : []), ''].join('\n');
+  const layers = ['[Layers]', ...(layer === 'Cust' ? ['Cust=Customization'] : []), 'Core=IFS Applications Core', 'Base=Generated from models', ''];
+  return [{ path: 'nbproject/project.xml', bytes: Buffer.from(xml) },
+    { path: 'nbproject/project.properties', bytes: Buffer.from(properties) },
+    { path: 'workspace/layers.ini', bytes: Buffer.from(layers.join('\n')) }];
+}
+
+function instructions(target, selected, entryLayer, coreContext, { limited, missingCompanion, missingLayerCompanion, missingDeployment, staged }) {
   return [
     'Floorplan for IFS Cloud',
     'Developer Studio review of an indexed snapshot',
@@ -82,19 +99,18 @@ function instructions(target, selected, entryLayer, coreContext, { limited, miss
     '',
     staged ? '1. This folder contains the local review copy outside your IFS repositories.' :
       '1. Extract this ZIP to a new local folder outside your IFS repositories.',
-    `2. Use a separate, disconnected ${project} for ${target}. In New Project, choose Existing and point Project Folder to the review folder containing workspace/.`,
-    `3. Confirm ${target} as Target Version and keep the project locations within the review copy.`,
+    '2. In an offline Developer Studio session choose File > Open Project and select the folder containing nbproject/.',
+    `3. The project targets ${target}. Confirm the Target Version in Project Properties. Keep the database disconnected.`,
     ...(entryLayer === 'Cust' ? [
-      '   Set Core Files to a separate, complete local copy of the matching IFS release checkout. Keep that copy outside the original IFS repositories.',
-      ...(coreContext ? ['   The included core/ directory contains a bounded subset for source reference. The project wizard expects the complete checkout.'] : []),
+      '   For rules that need the full release, set Core Files to a separate, complete local copy of the matching IFS release checkout.',
+      ...(coreContext ? ['   The included core/ directory preserves the bounded Core inputs.'] : []),
     ] : []),
-    '   If the wizard requires a database definition, use a separate offline project for this release and put the copied workspace there. Keep its database disconnected.',
-    '   File > Open File can display editor hints without a project. Project Settings provides the selected target, and project association enables the Static Code Analysis command.',
-    `4. Open ${selected} in the new project. Use Static Code Analysis in the editor context menu.`,
-    '5. Read the findings in Developer Studio’s Output pane. Review file and line evidence against the copied sources.',
+    `4. Open ${selected} in the project. Choose Static Code Analysis in the editor context menu.`,
+    '5. Read the findings in Output. To link them to this artifact in Floorplan, right-click Output, choose Save As, and import the saved text in Tools.',
     '',
     ...(limited ? ['The copied context is bounded or incomplete. Missing files can affect the findings.', ''] : []),
     ...(missingCompanion ? ['Floorplan could not identify a unique companion model for at least one implementation file. Static Code Analysis can require that model.'] : []),
+    ...(missingLayerCompanion ? ['Only a Core companion was found for a Cust implementation. Studio can require an authored Cust model to complete its file analysis.'] : []),
     ...(missingDeployment ? ['Floorplan could not find deploy.ini for at least one component. Static Code Analysis can require this file.'] : []),
     'floorplan-snapshot.json records the copied file paths and SHA-256 checksums.',
     'Close the temporary Developer Studio project when finished, then delete the review copy and any ZIP you saved.',
@@ -104,7 +120,7 @@ function instructions(target, selected, entryLayer, coreContext, { limited, miss
 
 /** Validates and arranges a shared layer-specific snapshot for download or local staging. */
 export function studioReviewSnapshot({ target, entry, entryLayer, documents, limited = false,
-  missingCompanion = false, missingDeployment = false, staged = false }) {
+  missingCompanion = false, missingLayerCompanion = false, missingDeployment = false, staged = false }) {
   const expectedTarget = studioTarget({ studio: { expectedTarget: target } });
   if (!expectedTarget || !studioPathParts(entry) || !['Core', 'Cust'].includes(entryLayer) ||
     !Array.isArray(documents) || !documents.length || documents.length > studioContextLimits.files) throw reviewInputError();
@@ -130,14 +146,24 @@ export function studioReviewSnapshot({ target, entry, entryLayer, documents, lim
   if (!available || [...names].some(name => name.split('/').slice(0, -1).some((_, index) =>
     names.has(name.split('/').slice(0, index + 1).join('/'))))) throw reviewInputError();
   const requiresCoreFiles = entryLayer === 'Cust';
-  limited = Boolean(limited || missingCompanion || missingDeployment || requiresCoreFiles);
+  limited = Boolean(limited || missingCompanion || missingLayerCompanion || missingDeployment || requiresCoreFiles);
+  const metadata = projectMetadata(expectedTarget, entryLayer);
+  if ([...names].some(name => name.startsWith('workspace/layers.ini/'))) throw reviewInputError();
+  // Studio expects an available deployment profile under the project's component. Keep the original Core evidence too.
+  const localProfiles = copied.filter(file => file.path.startsWith('core/') && file.path.toLowerCase().endsWith('/deploy.ini'))
+    .map(file => ({ ...file, path: file.path.replace(/^core\//, 'workspace/') }))
+    .filter(file => {
+      const key = file.path.toLowerCase();
+      return !names.has(key) && ![...names].some(name => name.startsWith(key + '/') || key.startsWith(name + '/'));
+    });
   const manifest = { version: 1, target: expectedTarget, entry: selected, layer: entryLayer, limited, requiresCoreFiles,
+    ...(localProfiles.length && { inheritedProfiles: localProfiles.map(file => file.path) }),
     files: copied.map(({ path, layer, bytes }) => ({ path, layer, sha256: createHash('sha256').update(bytes).digest('hex') })) };
   const entries = [
     { path: 'README.txt', bytes: Buffer.from(instructions(expectedTarget, selected, entryLayer, coreContext,
-      { limited, missingCompanion, missingDeployment, staged })) },
+      { limited, missingCompanion, missingLayerCompanion, missingDeployment, staged })) },
     { path: 'floorplan-snapshot.json', bytes: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') },
-    ...copied,
+    ...metadata, ...copied, ...localProfiles,
   ];
   return { entries, target: expectedTarget, entry: selected, files: copied.length, limited, requiresCoreFiles };
 }

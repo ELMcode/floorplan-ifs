@@ -27,6 +27,7 @@ export async function studioSources(index, entry, load, { separateLayers = false
   let bytes = 0;
   let limited = false;
   let missingCompanion = false;
+  let missingLayerCompanion = false;
   let missingDeployment = false;
   const { bytes: maxBytes, fileBytes: maxFileBytes, files: maxFiles } = studioContextLimits;
   function enqueue(id) {
@@ -71,6 +72,7 @@ export async function studioSources(index, entry, load, { separateLayers = false
         matches.filter(candidate => index.files[candidate].layer === 'Core');
       if (companions.length === 1) enqueue(companions[0]);
       else missingCompanion = true;
+      if (file.layer === 'Cust' && !layerMatches.length && companions.length) missingLayerCompanion = true;
       if (!related.some(candidate => {
         const context = index.files[candidate];
         return context.kind === 'component' && (context.layer === file.layer || context.layer === 'Core');
@@ -98,6 +100,6 @@ export async function studioSources(index, entry, load, { separateLayers = false
   }
   const documents = [...byUri.values()].map(({ path, text, layer }) => ({ path, text, ...(separateLayers && { layer }) }));
   return { documents, entry: documents[0].path,
-    ...(separateLayers && { entryLayer: documents[0].layer, missingCompanion, missingDeployment }),
-    byUri, limited: limited || missingCompanion || missingDeployment };
+    ...(separateLayers && { entryLayer: documents[0].layer, missingCompanion, missingLayerCompanion, missingDeployment }),
+    byUri, limited: limited || missingCompanion || missingLayerCompanion || missingDeployment };
 }

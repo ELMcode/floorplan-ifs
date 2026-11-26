@@ -22,6 +22,7 @@ import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
 import { discoverStudioEngine, selectStudioEngine, studioTarget } from './studio-engine.mjs';
+import { installStudioBuild } from './studio-install.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
 import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
@@ -42,6 +43,7 @@ const assets = new Map([
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
+  ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
   ['/continuous-map.css', ['continuous-map.css', 'text/css; charset=utf-8']],
@@ -109,7 +111,7 @@ function serviceError(error) {
 
 export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
   discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
-  openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory() } = {}) {
+  openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory(), installStudio = installStudioBuild } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -123,6 +125,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let scanController;
   let asking = false;
   let validating = false;
+  let installing = false;
   let studioEngines = [], studioDesktop, discoveringStudio;
   const studioSelections = new Map();
   let activeStudioReview;
@@ -153,7 +156,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const backend = selectedStudio(release);
     return { studio: backend?.engine?.expectedTarget, studioEngine: backend?.status, studioSelection: backend?.selectionInfo,
       studioReviewTarget: reviewTarget(release, backend),
-      studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher) } : null };
+      studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher),
+        ...(config[release].studio?.offlineDesktop && { offlineProject: true }) } : null };
   }
 
   async function indexedSource(index, id) {
@@ -348,6 +352,40 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       studioSelections.set(release, selection);
       return json(res, 200, studioMetadata(release));
     }
+    if (req.method === 'POST' && route === '/api/studio/install') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS installation token.' });
+      const release = integer(url.searchParams.get('release'));
+      const target = url.searchParams.get('target'), build = url.searchParams.get('build');
+      const discovery = studioEngines[release];
+      if (!indexes[release] || integer(url.searchParams.get('generation')) !== generation) {
+        return json(res, 409, { error: 'The index changed. Reopen the engine catalogue.' });
+      }
+      const offer = discovery?.selectionInfo?.offers.find(item => item.target === target && item.build === build && item.download);
+      if (!offer || !discovery.selectionInfo.canInstall || !discovery.selectionInfo.targets.includes(target)) {
+        return json(res, 400, { error: 'Choose a compatible catalogue build with an installed Kit verifier and Java.' });
+      }
+      if (installing) return json(res, 409, { error: 'Another generator is being installed.' });
+      const startedGeneration = generation, priorChoice = studioSelections.get(release);
+      installing = true;
+      try {
+        await installStudio({ offer, discovery, roots: indexes.flatMap(index => Object.values(index.roots)), signal: AbortSignal.timeout(180000) });
+        if (discoveringStudio) await discoveringStudio;
+        await refreshStudio();
+        const copy = studioEngines[release]?.selectionInfo?.installed.find(copy => copy.location === 'Workbench cache' &&
+          copy.target === target && copy.build === build);
+        if (!copy || generation !== startedGeneration || studioSelections.get(release) !== priorChoice ||
+            !studioEngines[release].selectionInfo.targets.includes(target)) {
+          return json(res, 409, { error: 'The generator was installed. Refresh and check the current release before choosing it.' });
+        }
+        studioSelections.set(release, copy.id);
+        return json(res, 200, studioMetadata(release));
+      } catch (error) {
+        const reason = { STUDIO_SIGNATURE: 'The Kit signature check failed.', STUDIO_TARGET: 'The generator reported a different release.',
+          STUDIO_INSTALL_BUILD: 'The generator build differs from the saved catalogue. Update the catalogue in the Development Kit.',
+          CACHE_OVERLAP: 'The engine cache overlaps a configured source directory.' }[error.code];
+        return json(res, 502, { error: reason ?? 'Installation failed. Check access to the official IFS download and the installed Kit verifier, then retry.' });
+      } finally { installing = false; }
+    }
     if (req.method === 'POST' && route === '/api/studio/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
       await refreshStudio();
@@ -439,7 +477,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       const launcher = studioDesktop?.launcher;
       if (!launcher) return json(res, 409, { code: 'STUDIO_DESKTOP_UNAVAILABLE', error: 'The installed Developer Studio launcher is unavailable.' });
       const expectedGeneration = generation;
-      const key = `${expectedGeneration}:${release}:${id}`;
+      const openProject = config[release].studio?.offlineDesktop === true || options.offlineProject === '1';
+      const key = `${expectedGeneration}:${release}:${id}:${target}:${openProject}`;
       let handoff = activeStudioReview?.key === key ? activeStudioReview.handoff : undefined;
       if (!handoff) {
         if (activeStudioReview) return json(res, 429, { error: 'Another Studio review copy is being prepared.' });
@@ -448,7 +487,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         handoff = (async () => {
           const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
           if (!copy || !isCurrent()) throw Object.assign(new Error(), { code: 'STUDIO_REVIEW_STALE' });
-          return openStudioReview({ context: { ...copy, target }, launcher, directory: studioReviewDir, roots, isCurrent });
+          return openStudioReview({ context: { ...copy, target }, launcher, directory: studioReviewDir, roots, isCurrent,
+            openProject });
         })().finally(() => { activeStudioReview = undefined; });
         activeStudioReview = { key, handoff };
       }

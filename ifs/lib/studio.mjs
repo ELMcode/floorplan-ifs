@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { generatorBuild } from './studio-engine.mjs';
 import { studioPathParts } from './studio-sources.mjs';
 
 const maxDocuments = 512;
@@ -162,11 +163,11 @@ async function verifyJar({ java, jar, verifier, fileIdentity, profile, signal },
 }
 
 function exchange({ java, jar, profile, workspace, selected, languageId, expectedTarget, signal }, { spawnProcess, timeoutMs }) {
-  const file = path.join(workspace, ...selected.parts);
-  const uri = pathToFileURL(file).href;
+  const file = selected && path.join(workspace, ...selected.parts);
+  const uri = file && pathToFileURL(file).href;
   const rootUri = pathToFileURL(workspace).href;
   const isolated = path.dirname(workspace);
-  const replacements = [[uri, selected.path], [file, selected.path], [rootUri, '<workspace>'], [workspace, '<workspace>'],
+  const replacements = selected && [[uri, selected.path], [file, selected.path], [rootUri, '<workspace>'], [workspace, '<workspace>'],
     [pathToFileURL(isolated).href, '<scratch>'], [isolated, '<scratch>']];
   let child;
   try {
@@ -201,8 +202,16 @@ function exchange({ java, jar, profile, workspace, selected, languageId, expecte
       if (body.length > maxFrameBytes) { fail('STUDIO_INPUT'); return; }
       child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
     }
+    function shutdown() {
+      state = 'shutdown';
+      clearTimeout(timer);
+      shutdownTimer = setTimeout(stop, 1500);
+      if (selected) send({ method: 'textDocument/didClose', params: { textDocument: { uri } } });
+      send({ id: 4, method: 'shutdown', params: null });
+    }
     function openIfReady() {
       if (target === undefined || version === undefined) return;
+      if (!selected) { result = { target, version }; shutdown(); return; }
       state = 'document';
       send({ method: 'textDocument/didOpen', params: { textDocument: {
         uri, languageId, version: 1, text: selected.text,
@@ -226,11 +235,7 @@ function exchange({ java, jar, profile, workspace, selected, languageId, expecte
       } else if (state === 'document' && packet.method === 'textDocument/publishDiagnostics' && packet.params?.uri === uri) {
         if (!Array.isArray(packet.params.diagnostics)) { fail('STUDIO_PROTOCOL'); return; }
         result = { target, version, ...formatDiagnostics(packet.params.diagnostics, selected.path, replacements) };
-        state = 'shutdown';
-        clearTimeout(timer);
-        shutdownTimer = setTimeout(stop, 1500);
-        send({ method: 'textDocument/didClose', params: { textDocument: { uri } } });
-        send({ id: 4, method: 'shutdown', params: null });
+        shutdown();
       } else if (state === 'shutdown' && packet.id === 4) {
         send({ method: 'exit' });
         child.stdin.end();
@@ -287,11 +292,12 @@ function exchange({ java, jar, profile, workspace, selected, languageId, expecte
 }
 
 /** Ask the configured IFS language server to validate a single source file in an isolated local snapshot. */
-export async function studioDiagnostics({ java, jar, verifier, fileIdentity, documents, entry, expectedTarget, signal }, {
-  tempRoot = os.tmpdir(), protectedRoots = [], timeoutMs = 25000, spawn: spawnProcess = spawn, verifyExec = execFile,
+export async function studioDiagnostics({ java, jar, verifier, fileIdentity, expectedBuild, documents, entry, expectedTarget, signal }, {
+  tempRoot = os.tmpdir(), protectedRoots = [], timeoutMs = 25000, spawn: spawnProcess = spawn, verifyExec = execFile, identityOnly = false,
 } = {}) {
   checkAbort(signal);
-  const { files, selected, languageId } = sourceSet(documents, entry);
+  const { files, selected, languageId } = identityOnly ? { files: [] } : sourceSet(documents, entry);
+  if (identityOnly && !verifier) throw new StudioError('STUDIO_SIGNATURE');
   if (typeof expectedTarget !== 'string' || !/^[A-Z0-9.-]{1,32}$/i.test(expectedTarget) ||
     !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new StudioError('STUDIO_INPUT');
   const [javaFile, jarFile, parent] = await Promise.all([
@@ -306,6 +312,8 @@ export async function studioDiagnostics({ java, jar, verifier, fileIdentity, doc
     const workspace = path.join(isolated, 'workspace');
     await fs.mkdir(profile, { mode: 0o700 });
     if (verifier) await verifyJar({ java: javaFile, jar: jarFile, verifier, fileIdentity, profile, signal }, { verifyExec, timeoutMs });
+    if (expectedBuild && await generatorBuild(jarFile) !== expectedBuild) throw new StudioError('STUDIO_BUILD_CHANGED');
+    if (identityOnly) await fs.mkdir(workspace, { mode: 0o700 });
     for (const file of files) {
       checkAbort(signal);
       const destination = path.join(workspace, ...file.parts);
