@@ -1,6 +1,12 @@
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
 
+let workerEntry = new URL('./parser-worker.mjs', import.meta.url);
+
+export function setParserWorkerEntry(url) {
+  workerEntry = url;
+}
+
 export function defaultWorkers() {
   return Math.min(4, Math.max(1, Math.floor((os.availableParallelism?.() ?? os.cpus().length) / 2)));
 }
@@ -30,7 +36,7 @@ export async function parseInWorkers(roots, count, next, accept) {
   const workers = [];
   try {
     for (let i = 0; i < count; i++) {
-      workers.push(new Worker(new URL('./parser-worker.mjs', import.meta.url), { workerData: roots }));
+      workers.push(new Worker(workerEntry, { workerData: roots }));
     }
     await Promise.all(workers.map(async worker => {
       for (let batch; (batch = await next());) {

@@ -3,7 +3,8 @@ import http from 'node:http';
 import { parseArgs } from 'node:util';
 import { createOfflineQuery, traceSource } from './lib/offline-query.mjs';
 
-const usage = 'Usage: node ifs/query.mjs <init|audit|find|callers|callees|impact|unit|trace|findings|status|changes|replay> [NAME]\n' +
+const invocation = process.argv[0] === process.argv[1] ? 'floorplan-ifs-query.exe' : 'node ifs/query.mjs';
+const usage = 'Usage: ' + invocation + ' <init|audit|find|callers|callees|impact|unit|trace|findings|status|changes|replay> [NAME]\n' +
   'Choose --port PORT for a running workbench or --config FILE, --core DIR [--cust DIR], or --cust DIR for offline queries.\n' +
   'Use init with offline release options and --cache-dir DIR to save an index. Use audit [--strict] with offline release options.\n' +
   'Use --previous-core DIR [--previous-cust DIR] to compare two releases.\n' +
