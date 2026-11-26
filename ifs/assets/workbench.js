@@ -842,6 +842,7 @@ async function loadDetail(sectionId) {
       for (const r of data.databaseRelations) database.append(el('p', r.name + ' · ' + r.kind + (r.generated ? ' · generated' : '') + (r.table ? ' · ' + r.table : '')));
     }
     tools.append(
+      button('File history and change comments', () => openChangeHistory(file, release)),
       ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
       ...(data.studioReviewTarget ? [studioReviewPanel(file, release, data.studioReviewTarget)] : []),
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),

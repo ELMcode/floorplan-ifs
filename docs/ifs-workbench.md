@@ -93,6 +93,10 @@ npm.cmd run ifs -- --config '..\ifs-workspace.local.json' --local-ai-port 8088
 
 The optional integration posts the question and a bounded list of indexed facts to the loopback model. Source bodies, filesystem paths and credentials stay in the workbench. The workbench uses no external inference endpoint or remote fallback. Verify that the inference service you choose runs locally. Evidence labels such as `[E2]` link back to the original line in the workbench. Floorplan's map Ask also presents indexed facts directly if no local model is configured. [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
+## Local change history
+
+From **Workspace**, open **Find Cust change comments** to search indexed customization headers by ticket or author. A match takes you to its original line. From an artifact, **Tools → File history and change comments** also shows up to 25 commits on the current local HEAD for that path, when the source root contains a Git repository. The lookup reads local history without following renames. A manually entered author or date describes the comment. Git reports its own commit metadata separately. The comment scan checks files up to 2 MiB and reports skipped files.
+
 ## Installed IFS engine diagnostics
 
 Open **IFS engines** and choose a workspace. **Workspace release** shows the release detected from its sources. **Active validation engine** identifies the target, exact build and local installation used for native checks. The IFS Cloud Development Kit is the official VS Code extension that supplies the downloadable generator catalogue and the signature verifier. After installing the extension, **Refresh local engines** rereads the installed Kit cache.

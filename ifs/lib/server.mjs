@@ -34,6 +34,7 @@ import { continuousFileGraph } from './component-file-map.mjs';
 import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 import { findReportedSources } from './evidence-source.mjs';
+import { changePage, localFileHistory } from './change-history.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -65,6 +66,7 @@ const assets = new Map([
   ['/ifs-map-source.js', ['ifs-map-source.js', 'text/javascript; charset=utf-8']],
   ['/continuous-layout.mjs', ['continuous-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
+  ['/change-history.js', ['change-history.js', 'text/javascript; charset=utf-8']],
   ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
@@ -147,6 +149,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let replay, replayRun, replayProgress, replayError;
   let attachingDelivery = false, browsingDelivery = false;
   let readingApiReport = false;
+  let historyRequests = 0;
   config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
@@ -527,6 +530,28 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (route === '/api/change-annotations' || route === '/api/file-history') {
+      const current = () => integer(options.generation) === generation && index === indexes[release];
+      if (!current()) return json(res, 409, { error: 'Reopen change history in the current index.' });
+      const git = route === '/api/file-history';
+      const allowed = git ? ['release', 'generation', 'id'] : ['release', 'generation', 'id', 'q', 'cursor', 'line'];
+      if (integer(options.release) === undefined || Object.keys(options).some(key => !allowed.includes(key)) ||
+          ((git || options.id !== undefined) && !index.files[id]) ||
+          (options.cursor !== undefined && integer(options.cursor) === undefined) ||
+          (options.line !== undefined && !integer(options.line)) ||
+          (options.q ?? '').length > 80 || (!git && id === undefined && (options.q ?? '').trim().length < 2)) {
+        return json(res, 400, { error: 'Select an indexed artifact or enter a ticket or author of 2–80 characters.' });
+      }
+      if (historyRequests >= 3) return json(res, 429, { error: 'Another history request is running. Try again shortly.' });
+      historyRequests++;
+      try {
+        if (git && await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
+        const result = git ? await localFileHistory(index, id) :
+          await changePage(index, { id, query: options.q?.trim(), cursor: integer(options.cursor), line: integer(options.line) }, indexedSource, current);
+        if (!current() || (!git && id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
+        return json(res, 200, result);
+      } finally { historyRequests--; }
+    }
     if (studioOpen && indexed()) {
       const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
