@@ -44,4 +44,7 @@ Run the package checks on a clean Windows test account. The installer check perf
 $artifacts = 'D:\Build\floorplan-1.0.0\artifacts'
 .\tools\windows-distribution\verify-install.ps1 -Msi "$artifacts\Floorplan-IFS-1.0.0-x64.msi" -QueryExecutable "$artifacts\floorplan-ifs-query.exe" -TestDirectory D:\Build\install-check
 node .\tools\windows-distribution\verify-query.mjs "$artifacts\floorplan-ifs-query.exe" D:\Build\cli-check
+.\tools\windows-distribution\verify-privacy.ps1 -StageDirectory D:\Build\floorplan-1.0.0 -NodeDistribution D:\BuildTools\node-v26.13.1-win-x64
 ```
+
+The privacy check compares the actual MSI image and embedded CLI modules and licenses with the archived inputs. It inspects MSI tables and scans both binaries for local path markers. Supply `-MarkerFile` with one additional private path or identifier per line to check release-specific exclusions.

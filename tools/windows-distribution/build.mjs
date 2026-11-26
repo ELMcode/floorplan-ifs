@@ -30,11 +30,11 @@ for (const name of await readdir(path.join(payload, 'ifs/lib'))) {
 }
 const seaConfig = path.join(stage, 'query-sea.json');
 await writeFile(seaConfig, JSON.stringify({
-  main: path.join(here, 'query-entry.mjs'), mainFormat: 'module', useVfs: true,
+  main: 'query-entry.mjs', mainFormat: 'module', useVfs: true,
   disableExperimentalSEAWarning: true, execArgvExtension: 'none', assets,
   output: path.join(artifacts, 'floorplan-ifs-query.exe'),
 }, null, 2));
-execFileSync(process.execPath, ['--build-sea', seaConfig], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--build-sea', seaConfig], { cwd: here, stdio: 'inherit' });
 
 const xml = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const id = relative => createHash('sha256').update(relative.toLowerCase()).digest('hex').slice(0, 32);
