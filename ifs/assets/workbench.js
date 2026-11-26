@@ -82,6 +82,7 @@ function option(value, title = value) {
 function choose(title, options, initialValue) {
   const label = el('label', title);
   const input = el('select');
+  input.setAttribute('aria-label', title);
   input.append(...options.map(([value, title]) => option(value, title)));
   input.value = initialValue;
   label.append(input);
@@ -115,8 +116,9 @@ function fillTable(columns, rows) {
   for (const row of rows) {
     const tr = el('tr');
     if (row.active) tr.dataset.active = 'true';
-    for (const item of row.cells) {
+    for (const [column, item] of row.cells.entries()) {
       const cell = el('td');
+      cell.dataset.label = columns[column];
       if (typeof item === 'string') cell.textContent = item;
       else cell.append(item);
       tr.append(cell);
@@ -277,16 +279,26 @@ function setView(view) {
   }
   state.view = view;
   state.offset = 0;
-  $('view-title').textContent = viewTitles[view];
+  $('view-title').textContent = view === 'changes' && state.info.upgradeStage === 'preparation' ? 'Pre-upgrade assessment' : viewTitles[view];
+  $('upgrade-guide').hidden = view !== 'changes' || !state.info.upgradeStage;
+  if (!$('upgrade-guide').hidden) {
+    $('upgrade-guide').textContent = state.info.upgradeStage === 'preparation' ?
+      'The same current Cust is indexed against both Core releases. Review risks before adapting Cust. Add a separate delivered Cust later to check the outcome in Upgrade replay.' :
+      'This comparison uses the delivered Cust. Open Upgrade replay to see what could have been predicted with the original Cust.';
+  }
+  $('compare').querySelector('[value="recent"]').hidden = state.info.upgradeStage === 'preparation';
+  if (state.info.upgradeStage === 'preparation' && $('compare').value === 'recent') $('compare').value = 'risks';
   updateViewCount();
   for (const tab of $('views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   const mobile = $('mobile-view');
   mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
     option(tab.dataset.view, tab.textContent.trim())));
   mobile.value = view;
-  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view);
+  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('more-filters').open = false;
+  $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
-  $('layer-control').hidden = view === 'components';
+  $('layer-control').hidden = view === 'components' || view === 'replay';
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
   $('dismissed-control').hidden = view !== 'issues';
@@ -297,7 +309,14 @@ function setView(view) {
   $('layer').value = view === 'issues' ? 'touched' : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
+  updateFilterCount();
   renderResults();
+}
+
+function updateFilterCount() {
+  const active = [...$('more-filters').querySelectorAll('label:not([hidden]) input, label:not([hidden]) select')]
+    .filter(input => input.type === 'checkbox' ? input.checked : input.value);
+  $('filter-count').textContent = active.length ? ' · ' + active.length : '';
 }
 
 function updateStatuses() {
@@ -910,7 +929,8 @@ async function setRelease(release) {
     initial.delete('component');
     updateMap();
   }
-  const requestedView = initial.get('view') ?? state.view;
+  const requestedView = initial.get('view') ?? (state.info.upgradeStage === 'preparation' && !state.openedWorkspace ? 'changes' : state.view);
+  state.openedWorkspace = true;
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
   initial.delete('view');
@@ -1184,7 +1204,18 @@ for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'comp
   state.offset = 0;
   if (input === 'component') updateMap();
   if (input === 'compare') updateStatuses();
+  updateFilterCount();
   renderResults();
+});
+document.addEventListener('click', event => {
+  const details = $('more-filters');
+  if (details.open && !details.contains(event.target)) details.open = false;
+});
+$('more-filters').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    $('more-filters').open = false;
+    $('more-filters').querySelector('summary').focus();
+  }
 });
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
 $('mobile-view').addEventListener('change', event => setView(event.target.value));

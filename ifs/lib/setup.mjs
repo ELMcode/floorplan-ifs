@@ -22,7 +22,7 @@ try {
   $owner.Dispose()
 }`;
 
-async function browseWindowsFolder() {
+export async function browseWindowsFolder() {
   const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await runFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Sta', '-Command', folderDialog],
     { windowsHide: true, maxBuffer: 128 * 1024 });

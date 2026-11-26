@@ -179,7 +179,9 @@ async function selectObject(item, release = state.release, options = {}) {
       state.objectExecution = layer.input.value;
       selectObject(item, release, { direction: options.direction });
     });
-    area.append(direction.label, layer.label);
+    const filters = el('div', undefined, 'controls object-filters');
+    filters.append(direction.label, layer.label);
+    area.append(filters);
     const list = el('ul', undefined, 'detail-list');
     for (const e of data.items) {
       list.append(detailRow(button(e.other.name, () => selectObject(e.other, release), 'link'),
@@ -831,6 +833,7 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
 
 async function renderReplay(current) {
   const initialState = state.info.replay;
+  $('filters').hidden = !initialState?.ready;
   const view = el('div', undefined, 'trace');
   view.append(el('h2', 'Upgrade replay'),
     el('p', 'Forecast from the baseline Cust and target Core, then check the forecast against the delivered Cust.'));

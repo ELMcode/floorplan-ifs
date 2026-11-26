@@ -5,13 +5,15 @@ import { createInterface } from 'node:readline/promises';
 import { releasesFromOptions } from './lib/config.mjs';
 import { createWorkbench } from './lib/server.mjs';
 import { promptReleases } from './lib/setup.mjs';
+import { createWorkspaceSetup } from './lib/workspace-setup.mjs';
 
 const help = 'Floorplan for IFS Cloud\n\n' +
   '  node ifs/workbench.mjs --core DIRECTORY [--cust DIRECTORY] [--label RELEASE]\n' +
   '  node ifs/workbench.mjs --cust DIRECTORY [--label RELEASE]\n' +
   '  node ifs/workbench.mjs --config FILE [--port PORT]\n\n' +
   'The config lists one or two releases in chronological order. The service listens on 127.0.0.1 only.\n' +
-  'Optional: --setup prompts for release paths. On Windows, enter ? at a directory prompt to browse.\n' +
+  'Optional: --setup --open opens the guided workspace picker. --setup alone prompts in the terminal.\n' +
+  'Optional: --setup-ui serves the guided picker without launching a browser.\n' +
   'Optional: --previous-core DIRECTORY [--previous-cust DIRECTORY] analyzes an older Core.\n' +
   'Optional: --open opens the local workbench in your browser.\n' +
   'Optional: --cache-dir DIRECTORY reuses parsed artifacts across sessions.\n' +
@@ -20,10 +22,11 @@ const help = 'Floorplan for IFS Cloud\n\n' +
 async function main() {
   const { values } = parseArgs({ options: { config: { type: 'string' }, core: { type: 'string' }, cust: { type: 'string' },
     label: { type: 'string' }, 'previous-core': { type: 'string' }, 'previous-cust': { type: 'string' },
-    'previous-label': { type: 'string' }, open: { type: 'boolean' }, setup: { type: 'boolean' }, port: { type: 'string' },
+    'previous-label': { type: 'string' }, open: { type: 'boolean' }, setup: { type: 'boolean' }, 'setup-ui': { type: 'boolean' }, port: { type: 'string' },
     'cache-dir': { type: 'string' }, 'local-ai-port': { type: 'string' },
     'local-ai-model': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) { console.log(help); return; }
+  if (values['setup-ui']) values.setup = true;
   if (!values.core && !values.cust && !values.config && !values.setup) throw new Error('Provide --core, --cust, --config or --setup. Use --help for examples.');
   if (values.setup && ['core', 'cust', 'config', 'label', 'previous-core', 'previous-cust', 'previous-label']
     .some(option => values[option] !== undefined)) throw new Error('Use --setup separately from the other source options.');
@@ -34,8 +37,8 @@ async function main() {
     throw new Error('Enter a valid inference port different from the workbench port.');
   }
   if (values['local-ai-model'] !== undefined && !localAiPort) throw new Error('--local-ai-model requires --local-ai-port.');
-  const releases = values.setup ? await interactiveSetup() : await releasesFromOptions(values);
-  const app = createWorkbench(releases, {
+  const guided = values.setup && (values.open || values['setup-ui']);
+  const options = {
     cacheDir: values['cache-dir'],
     ...(localAiPort ? { localAi: { port: localAiPort, model: values['local-ai-model'] ?? 'ifs-local' } } : {}),
     onProgress(value) {
@@ -44,7 +47,9 @@ async function main() {
         console.log(value.label + ' · ' + value.phase + (value.total === undefined ? '' : ' · ' + value.indexed + '/' + value.total));
       }
     },
-  });
+  };
+  const app = guided ? createWorkspaceSetup(options) :
+    createWorkbench(values.setup ? await interactiveSetup() : await releasesFromOptions(values), options);
   app.server.on('error', error => {
     console.error('Cannot start the local workbench (' + error.code + ').');
     process.exitCode = 1;
@@ -59,7 +64,7 @@ async function main() {
       child.on('error', () => console.error('Open ' + url + ' in your browser.'));
       child.unref();
     }
-    app.refresh();
+    if (!guided) app.refresh();
   });
 }
 

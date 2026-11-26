@@ -4,6 +4,12 @@ The IFS workbench reads a Core tree, a Cust workspace, or both. To compare relea
 
 ## Start the workbench
 
+The Windows launcher opens the guided workspace picker. **Explore sources** accepts Core, Cust or both. **Prepare an upgrade** takes the previous Core, the current Cust and the target Core. The workbench indexes the same Cust against both Core releases and opens the predicted risks immediately. **Verify a delivery** takes a fourth folder containing the adapted Cust and opens Upgrade replay. Release labels default to Core version metadata where available. All three workflows read their source folders in place.
+
+For the same assessment on the command line use `node ifs/workbench.mjs --previous-core PREVIOUS --cust CURRENT_CUST --core TARGET`. Add `--previous-cust ORIGINAL_CUST` and pass the delivered Cust to `--cust` for delivery review. In a two-Core configuration with only the previous Cust specified, the workbench projects it onto the target Core. Identical Cust paths are preparation and cannot provide independent delivery evidence. The server and offline query CLI use the same distinction.
+
+**Components → Open file map** opens the [continuous component canvas](ifs-continuous-canvas.md). The paged map remains available for native Floorplan file walks and exports.
+
 From the repository root, use an existing IFS checkout.
 
 ```powershell
@@ -31,7 +37,7 @@ Open the printed `http://127.0.0.1:<port>/` address. The release picker controls
 
 Pass `--cache-dir <directory>` to reuse parsed results and restore a saved graph across sessions. Choose a private directory outside every configured IFS input tree. The cache contains artifact names, declaration signatures, source locations, dependency references and fingerprints. It uses file size, modification time and change time for invalidation. The parser version participates in the cache key. Source evidence always checks the content fingerprint. Start without the cache option for a full independent parse.
 
-`--setup --open` prompts for paths and opens the configured workbench in your default browser. Type or paste a directory, or enter `?` at a directory prompt to open the Windows folder picker. Press Enter at the target Core prompt for a Cust-only session. The Windows portable distribution includes Node.js. It reads a local `ifs-workspace.local.json` alongside the launcher when present and uses interactive setup otherwise.
+`--setup --open` opens the workspace picker in the default browser. Use `--setup-ui` to open the printed setup address yourself. Plain `--setup` retains the terminal prompts and the Windows folder picker via `?`. The Windows portable distribution includes Node.js. It reads a local `ifs-workspace.local.json` alongside the launcher when present and opens guided setup otherwise.
 
 For a two-Core comparison with the same Cust tree on both sides, add `--previous-core DIRECTORY` to a single-release command. Add `--previous-cust DIRECTORY` when a separate baseline Cust tree is available.
 

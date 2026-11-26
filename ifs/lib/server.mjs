@@ -15,6 +15,7 @@ import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
+import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
@@ -30,6 +31,8 @@ import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
+  ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
+  ['/setup', ['setup.html', 'text/html; charset=utf-8']],
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
   ['/graph-exchange', ['graph-exchange.html', 'text/html; charset=utf-8']],
   ['/graph-exchange.css', ['graph-exchange.css', 'text/css; charset=utf-8']],
@@ -68,6 +71,15 @@ function json(res, status, payload) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
 }
 
+export function serveWorkbenchAsset(route, res) {
+  const asset = assets.get(route);
+  if (!asset) return false;
+  const [name, type] = asset;
+  res.setHeader('Content-Security-Policy', policy);
+  send(res, 200, type, readFileSync(name instanceof URL ? name : new URL('../assets/' + name, import.meta.url)));
+  return true;
+}
+
 function mapNotice(res, status, heading, message, refresh = false) {
   res.setHeader('Content-Security-Policy', policy);
   if (refresh) { res.setHeader('Refresh', '4'); res.setHeader('Retry-After', '4'); }
@@ -93,7 +105,7 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
+export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
   discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
   openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory() } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
@@ -113,7 +125,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   const studioSelections = new Map();
   let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
-  const supportsReplay = config.length === 2 && config.every(release => release.core && release.cust);
+  config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
   const plans = new Map();
@@ -303,7 +315,9 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (req.method === 'POST' && route === '/api/replay') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid replay token.' });
-      if (!comparison || !supportsReplay || running) return json(res, 409, { error: 'Index both Core and Cust releases first.' });
+      if (!comparison || upgradeStage(config, indexes) !== 'delivery' || running) {
+        return json(res, 409, { error: 'Delivery replay needs a separate delivered Cust. Open Compare for pre-upgrade risks.' });
+      }
       startReplay();
       return json(res, 202, { accepted: true });
     }
@@ -324,15 +338,12 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return send(res, 200, 'text/html; charset=utf-8', renderBlueprint(plan));
     }
     if (route === '/favicon.ico') return send(res, 204, 'image/png', '');
-    if (assets.has(route)) {
-      const [name, type] = assets.get(route);
-      res.setHeader('Content-Security-Policy', policy);
-      return send(res, 200, type, readFileSync(name instanceof URL ? name : new URL('../assets/' + name, import.meta.url)));
-    }
+    if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
-        replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
+        upgradeStage: upgradeStage(config, indexes),
+        replay: upgradeStage(config, indexes) === 'delivery' ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
         releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots), ...studioMetadata(i),
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
@@ -598,7 +609,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     return payload ? json(res, 200, payload) : json(res, 404, { error: 'This result does not exist in the current index.' });
   }
 
-  const server = http.createServer((req, res) => dispatch(req, res).catch(() => {
+  server.on('request', (req, res) => dispatch(req, res).catch(() => {
     if (!res.headersSent) json(res, 500, { error: 'Could not complete this local request.' });
     else res.destroy();
   }));
