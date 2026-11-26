@@ -605,43 +605,16 @@ async function readRoutine(entry) {
   }
 }
 
-function routinePicker(box) {
-  const label = el('label', state.routineColumnsOpen ? 'Add a routine column ' : 'Find a PL/SQL routine ');
-  const input = el('input');
-  input.type = 'search';
-  input.placeholder = 'Package_API.Method';
-  label.append(input);
-  const rows = el('div', undefined, 'row-actions');
-  box.append(label, rows);
-  let timeout, serial = 0;
-  input.addEventListener('input', () => {
-    clearTimeout(timeout);
-    const now = ++serial;
-    const q = input.value.trim();
-    if (q.length < 2) { rows.replaceChildren(); return; }
-    timeout = setTimeout(async () => {
-      try {
-        const release = state.release;
-        const data = await request(url('/api/symbols', { q, limit: 12, routines: '1' }, release));
-        if (now !== serial) return;
-        const list = data.items.filter(executable).slice(0, 12);
-        rows.replaceChildren(...list.map(item => button(item.artifact + '.' + item.name + ' · ' + item.layer,
-          () => openRoutine(item, release))));
-        if (!list.length) rows.append(el('p', 'No executable routine matches.'));
-      } catch (error) { if (now === serial) rows.replaceChildren(el('p', error.message)); }
-    }, 200);
-  });
-}
-
 function renderRoutine(current) {
   const box = el('div', undefined, 'trace routine-view');
   box.append(el('h2', 'PL/SQL execution trace'));
-  routinePicker(box);
+  box.append(indexPicker({ title: state.routineColumnsOpen ? 'Add a routine column' : 'Find a PL/SQL routine',
+    routine: true, pick: (item, release) => openRoutine(item, release) }));
   const entries = state.routineStack ?? [];
   const active = entries.find(entry => entry.key === state.routineActive) ?? entries.at(-1);
   $('results').replaceChildren(box);
   if (!active) {
-    box.append(el('p', 'Find a routine by name or select a procedure or function from the Objects view.'));
+    box.append(el('p', 'Browse indexed procedures and functions, or search by package and routine name.'));
     return;
   }
   state.routineActive = active.key;

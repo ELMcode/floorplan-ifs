@@ -32,6 +32,7 @@ export function searchSymbols(index, options = {}) {
   const offset = number(options.offset, 0);
   const files = options.component ? (index.components.get(options.component.toUpperCase()) ?? []).map(id => index.files[id]) : index.ordered;
   const buckets = [[], [], []];
+  let total = 0;
   const routines = options.routines === '1';
   for (const file of files) {
     if (routines && !kindsWithPackages.has(file.kind)) continue;
@@ -50,12 +51,16 @@ export function searchSymbols(index, options = {}) {
       const name = m.name.toUpperCase();
       const rank = !pattern || name === pattern ? 0 : name.startsWith(pattern) ? 1 : name.includes(pattern) ? 2 : -1;
       if (rank < 0) continue;
+      total++;
+      if (!query && options.preview === '1' && total > offset + limit) {
+        return { offset, hasMore: true, items: buckets[0].slice(offset, offset + limit).map(([f, m]) => object(f, m)) };
+      }
       const bucket = buckets[rank];
-      bucket.push([file, m]);
+      if (bucket.length < offset + limit) bucket.push([file, m]);
     }
   }
   const all = buckets.flat();
-  return { total: all.length, offset, items: all.slice(offset, offset + limit).map(([f, m]) => object(f, m)) };
+  return { total, offset, items: all.slice(offset, offset + limit).map(([f, m]) => object(f, m)) };
 }
 
 const number = (value, fallback, max = Number.MAX_SAFE_INTEGER) =>

@@ -12,7 +12,7 @@ import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
-import { askArtifact } from './ask.mjs';
+import { artifactEvidence, askArtifact, availableModels } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
@@ -55,6 +55,8 @@ const assets = new Map([
   ['/oracle-panel.js', ['oracle-panel.js', 'text/javascript; charset=utf-8']],
   ['/projection-metadata.mjs', ['projection-metadata.mjs', 'text/javascript; charset=utf-8']],
   ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/index-picker.js', ['index-picker.js', 'text/javascript; charset=utf-8']],
+  ['/local-assistant.js', ['local-assistant.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/blueprint-draft.mjs', ['blueprint-draft.mjs', 'text/javascript; charset=utf-8']],
   ['/artifact-kinds.mjs', [new URL('./artifact-kinds.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
@@ -141,6 +143,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let running;
   let scanController;
   let asking = false;
+  let checkingModels = false;
+  let modelRevision = 0;
   let validating = false;
   let installing;
   let studioEngines = [], studioDesktop, discoveringStudio;
@@ -287,6 +291,33 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/local-model') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before configuring a model.' });
+      const action = url.searchParams.get('action');
+      if (action === 'disconnect') {
+        modelRevision++;
+        localAi = undefined;
+        return json(res, 200, { localModel: null });
+      }
+      const port = integer(url.searchParams.get('port'));
+      if (!['list', 'connect'].includes(action) || !port || port > 65535 || port === server.address().port) {
+        return json(res, 400, { error: 'Enter the port of your local inference server (1–65535).' });
+      }
+      if (checkingModels) return json(res, 429, { error: 'A model lookup is already in progress.' });
+      checkingModels = true;
+      const revision = modelRevision;
+      try {
+        const models = await availableModels(port, AbortSignal.timeout(4000));
+        if (action === 'list') return json(res, 200, { models });
+        const model = url.searchParams.get('model');
+        if (revision !== modelRevision || !models.includes(model)) return json(res, 409, { error: 'Refresh the available models and select a model again.' });
+        localAi = { port, model };
+        modelRevision++;
+        return json(res, 200, { localModel: localAi });
+      } catch {
+        return json(res, 502, { error: 'Could not read /v1/models from the local service. Check its port and that it is running.' });
+      } finally { checkingModels = false; }
+    }
     if (req.method === 'POST' && route === '/api/api-diff-report') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before importing a report.' });
       const release = integer(url.searchParams.get('release'));
@@ -478,6 +509,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
+        localModel: localAi ? { port: localAi.port, model: localAi.model } : null,
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         upgradeStage: upgradeStage(config, indexes), generatorInstall: installing,
         canBrowseFolders: process.platform === 'win32',
@@ -662,11 +694,15 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         return json(res, 200, { saved: true });
       } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
     }
+    if (route === '/api/artifact-evidence' && indexed()) return json(res, 200, { evidence: artifactEvidence(index, id) });
+    if (ask && !localAi) return json(res, 409, { error: 'Choose a local model in Ask & AI before sending a question.' });
     if (ask && localAi && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
       if (asking) return json(res, 429, { error: 'The local model is answering another question.' });
       const length = integer(req.headers['content-length']);
       if (!length || length > 8192) return json(res, 413, { error: 'The question exceeds the local request limit.' });
+      const revision = modelRevision;
+      const settings = localAi;
       asking = true;
       try {
         const chunks = [];
@@ -676,7 +712,9 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         if (typeof question !== 'string' || !question.trim() || question.length > 1200) {
           return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
         }
-        const result = await askArtifact(localAi, index, id, question.trim(), AbortSignal.timeout(45000));
+        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
+        const result = await askArtifact(settings, index, id, question.trim(), AbortSignal.timeout(45000));
+        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
         if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
         return json(res, 200, result);
       } catch {
