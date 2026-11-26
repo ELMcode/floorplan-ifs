@@ -67,6 +67,13 @@ test('IFS HTTP serves a bounded map, evidence, and safe local routes', async t =
   assert.match(html, /Floorplan for IFS Cloud/);
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /data-ifs-detail/);
+  const canvas = '?release=0&component=DEMO&level=files&mode=continuous&generation=' + state.generation;
+  const shell = await fetch(origin + '/map' + canvas);
+  assert.match(shell.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(await shell.text(), /continuous-map\.js/);
+  const data = await fetch(origin + '/api/component-file-graph' + canvas).then(r => r.json());
+  assert.deepEqual([data.generation, data.scope.total, data.files.length], [state.generation, 1, 1]);
+  assert.equal((await fetch(origin + '/api/component-file-graph' + canvas + '&generation=0')).status, 409);
   assert.equal((await fetch(origin + '/api/artifact' + query).then(r => r.json())).file.name, 'Work');
   const source = await fetch(origin + '/api/source' + query + '&line=4').then(r => r.json());
   assert.equal(source.lines[3], '-- <script>demo</script>');

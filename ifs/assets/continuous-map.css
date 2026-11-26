@@ -1,0 +1,76 @@
+* { box-sizing: border-box; }
+body { height: 100dvh; display: flex; flex-direction: column; }
+.masthead { padding-inline: clamp(16px, 2.5vw, 42px); flex: none; }
+.masthead nav, .map-toolbar, #find-form, .file-actions, .dialog-actions { display: flex; align-items: center; gap: 8px; }
+main { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.map-heading { display: flex; align-items: end; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 18px clamp(16px, 2.5vw, 42px) 10px; }
+#release, #file-kind, .band-label, .card-meta { font: 11px/1.4 var(--mono); }
+#release, #totals, #find-status, #hint, #scope-status, #path { color: var(--text-2); }
+h1 { font-size: clamp(21px, 2.3vw, 34px); line-height: 1.15; letter-spacing: -.04em; overflow-wrap: anywhere; }
+#totals, #find-status { font-size: 12px; }
+.map-toolbar { flex-wrap: wrap; padding: 6px clamp(16px, 2.5vw, 42px) 14px; }
+#find-form { gap: 4px; }
+input[type="search"] { border: 1px solid var(--hair-2); border-radius: var(--r-ctl); background: var(--surface); color: var(--text); padding: 8px 11px; }
+#band { max-width: min(100%, 260px); }
+.map-body { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, min(25%,340px)); border-top: 1px solid var(--hair-2); }
+#viewport { position: relative; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; scrollbar-gutter: stable; background-color: var(--bg); background-image: radial-gradient(var(--grid) .85px, transparent .85px); background-size: 16px 16px; }
+#viewport:focus-visible { outline-offset: -3px; }
+#stage { position: relative; }
+.zoom { display: inline-flex; border: 1px solid var(--hair-2); border-radius: var(--r-ctl); overflow: hidden; }
+.zoom button { min-width: 34px; height: 34px; border: 0; cursor: pointer; color: var(--text); background: var(--surface); }
+.zoom button:hover { background: var(--surface-hover); }
+.zoom button:focus-visible { outline-offset: -3px; }
+.zoom button:disabled { opacity: .4; }
+#zoom-reset { font: 11px var(--mono); }
+#wires, #cards { position: absolute; inset: 0 auto auto 0; }
+#wires { pointer-events: none; overflow: visible; }
+#wires .wire { fill: none; stroke: var(--text-3); stroke-width: 1.4; opacity: .65; }
+#wires .wire.related { stroke: var(--select-color); stroke-width: 2.4; opacity: 1; }
+#wires .wire.dim { opacity: .17; }
+#wires .wire.stub { stroke-dasharray: 2 2; }
+.band-label { position: absolute; left: 24px; color: var(--text-2); white-space: nowrap; margin: 0; font-weight: 600; }
+.file-card { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: stretch; height: 64px; gap: 4px; padding: 7px 12px; text-align: left; border: 1px solid var(--hair-2); border-inline-start: 3px solid var(--n-service); border-radius: 10px; color: var(--text); background: var(--surface); cursor: pointer; }
+.file-card.external { border-inline-start-color: var(--n-external); }
+.file-card:hover { background: var(--surface-hover); border-color: var(--text-3); }
+.card-title, .card-meta, .peer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title { font-size: 13px; font-weight: 620; }
+.card-meta { color: var(--text-2); }
+.card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.card-counts { flex: none; font-size: 10px; }
+.file-card.dim { opacity: .48; }
+.file-card.related { border-color: color-mix(in srgb, var(--select-color) var(--select-strength), var(--hair-2)); }
+.file-card[aria-pressed="true"] { border: 2px solid var(--select-color); background: color-mix(in srgb, var(--select-color) calc(var(--select-strength) * .36), var(--surface)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--select-color) var(--select-strength), transparent); }
+#empty { margin: 20px 24px; }
+aside { min-height: 0; min-width: 0; padding: 12px 18px 20px; background: var(--surface); border-inline-start: 1px solid var(--hair-2); overflow: auto; }
+.detail-head { min-height: 38px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+h2 { font-size: 16px; letter-spacing: -.02em; }
+h3 { font-size: 20px; letter-spacing: -.035em; line-height: 1.22; margin: 4px 0 8px; overflow-wrap: anywhere; }
+#path { font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.file-actions { flex-wrap: wrap; margin: 15px 0; }
+#declarations { margin: 10px 0; }
+#declarations summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+#declaration-list { display: grid; gap: 6px; padding-block: 6px; }
+#declaration-list a { overflow-wrap: anywhere; font-size: 12px; }
+#scope-status { padding: 10px 0; border-block: 1px solid var(--hair); font-size: 12px; }
+#follow-label { display: block; margin: 14px 0 8px; font-weight: 600; font-size: 13px; }
+#peers { overflow: auto; max-height: 32vh; overscroll-behavior: contain; }
+#peer-list { position: relative; }
+.peer { position: absolute; width: 100%; height: 48px; display: grid; align-content: center; text-align: start; border: 0; border-bottom: 1px solid var(--hair); padding: 4px 6px; cursor: pointer; background: var(--surface); }
+.peer:hover { background: var(--surface-hover); }
+.peer small { font-size: 11px; color: var(--text-2); }
+dialog { width: min(430px, 90vw); max-height: 85vh; overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--hair-2); border-radius: var(--r-card); padding: 20px; box-shadow: var(--shadow-deep); }
+dialog::backdrop { background: var(--scrim); }
+dialog label { display: grid; gap: 4px; margin-top: 12px; font-size: 13px; color: var(--text-2); }
+dialog .check { display: flex; align-items: center; }
+dialog [type="color"] { width: 100%; height: 36px; }
+dialog output { display: inline; }
+.dialog-actions { justify-content: flex-end; margin-top: 18px; }
+@media(max-width: 740px) {
+  body { min-height: 100dvh; height: auto; }
+  .map-body { display: flex; flex-direction: column; }
+  #viewport { height: 55dvh; min-height: 290px; }
+  aside { border-inline-start: 0; border-top: 1px solid var(--hair-2); }
+  .map-heading, .map-toolbar { padding-inline: 12px; }
+  #find-form { width: 100%; } #find { flex: 1; }
+  .masthead { flex-wrap: wrap; gap: 6px; }
+}

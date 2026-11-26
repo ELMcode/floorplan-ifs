@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Component file map · Floorplan</title>
+  <link rel="icon" href="/floorplan/favicon.png">
+  <script src="/floorplan/theme.js"></script>
+  <link rel="stylesheet" href="/floorplan/design.css">
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/continuous-map.css">
+  <script type="module" src="/continuous-map.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" id="home" href="/"><img class="mark" src="/floorplan/logo.png" width="22" height="22" alt="">Floorplan <span class="brand-separator">/</span> <span class="brand-context">IFS Cloud</span></a>
+    <nav aria-label="Map navigation"><a class="btn soft" id="paged" href="/">Paged map</a><button class="btn" id="theme">Theme</button></nav>
+  </header>
+  <main>
+    <div class="map-heading"><div><p id="release"></p><h1 id="title">Component file map</h1></div><p id="totals" role="status">Loading file dependencies…</p></div>
+    <div class="map-toolbar" aria-label="Canvas controls">
+      <form id="find-form"><input id="find" type="search" aria-label="Find a file on the canvas" placeholder="Find a file on the canvas"><button class="btn soft" type="submit">Find next</button></form>
+      <select id="band" aria-label="Jump to band"><option value="">Jump to band</option></select>
+      <button class="btn soft" id="filters-open">File filters</button>
+      <button class="btn soft" id="settings-open">Canvas settings</button>
+      <div class="zoom" role="group" aria-label="Canvas zoom"><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-reset" aria-label="Reset zoom">100%</button><button id="zoom-in" aria-label="Zoom in">+</button></div>
+      <span id="find-status" role="status"></span>
+    </div>
+    <div class="map-body">
+      <section id="viewport" tabindex="0" aria-label="Continuous file canvas. Arrow keys navigate files. Enter selects a file.">
+        <div id="stage"><svg id="wires" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="context-stroke"/></marker></defs><g></g></svg><div id="cards"></div></div>
+        <p id="empty" hidden>No files match these filters.</p>
+      </section>
+      <aside aria-label="Selected file"><div class="detail-head"><h2>File details</h2><button class="btn" id="clear" hidden>Clear</button></div>
+        <p id="hint">Select a file to inspect its objects and follow its links.</p>
+        <div id="selection" hidden>
+          <p id="file-kind"></p><h3 id="filename"></h3><p id="path"></p>
+          <div class="file-actions"><a id="artifact" class="btn primary">Inspect file</a><a id="objects" class="btn soft">Object map</a></div>
+          <details id="declarations"><summary>Declared objects</summary><div id="declaration-list"></div></details>
+          <button class="btn soft" id="focus-links">Focus linked files</button>
+          <p id="scope-status" role="status"></p>
+          <label id="follow-label" for="peers">Direct relationships</label>
+          <div id="peers" role="region" aria-labelledby="follow-label" tabindex="0"><div id="peer-list"></div></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <dialog id="filters"><form id="filter-form"><h2>File filters</h2>
+    <label>Component file name or path<input type="search" name="q"></label>
+    <label>Source scope<select name="layer"><option value="">All code</option><option value="touched">Touched by Cust</option><option>Cust</option><option>Core</option></select></label>
+    <label>File types<select name="kinds" multiple size="4"></select></label>
+    <label>Relationships<select name="relations" multiple size="4"></select></label>
+    <label class="check"><input type="checkbox" name="neighbors" checked>Include direct external neighbors</label>
+    <div class="dialog-actions"><button type="button" class="btn soft" data-close>Cancel</button><button class="btn primary">Apply filters</button></div>
+  </form></dialog>
+  <dialog id="settings"><h2>Canvas settings</h2>
+    <label>On selection<select id="behavior"><option value="highlight">Highlight in place</option><option value="filter">Filter to selection</option></select></label>
+    <label>Link direction<select id="direction"><option value="both">Both directions</option><option value="incoming">Incoming / used by</option><option value="outgoing">Outgoing / uses</option></select></label>
+    <label>Depth<select id="depth"><option value="direct">Direct links</option><option value="full">Full chain</option></select></label>
+    <label>Selection color<input id="color" type="color" value="#f5a524"></label>
+    <label>Highlight strength <output id="strength-value" for="strength">60%</output><input id="strength" type="range" min="10" max="100" step="5" value="60"></label>
+    <label>Band width<select id="width"><option value="1">Fit canvas</option><option value="1.5">Wide</option><option value="2">Wider</option><option value="3">Widest</option></select></label>
+    <div class="dialog-actions"><button type="button" class="btn primary" data-close>Done</button></div>
+  </dialog>
+</body>
+</html>

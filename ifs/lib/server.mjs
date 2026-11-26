@@ -25,6 +25,7 @@ import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
 import { componentDirectory } from './components.mjs';
 import { componentDetail } from './component-detail.mjs';
+import { continuousFileGraph } from './component-file-map.mjs';
 import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
@@ -38,6 +39,9 @@ const assets = new Map([
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
+  ['/continuous-map.css', ['continuous-map.css', 'text/css; charset=utf-8']],
+  ['/continuous-map.js', ['continuous-map.js', 'text/javascript; charset=utf-8']],
+  ['/continuous-layout.mjs', ['continuous-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
   ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
@@ -349,6 +353,18 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return json(res, 409, { error: 'The index was rebuilt. Reopen this result from the workbench.' });
     }
     const id = integer(options.id);
+    if (options.level === 'files' && options.mode === 'continuous' && options.id === undefined &&
+        options.ref === undefined && !options.export && (route === '/map' || route === '/api/component-file-graph')) {
+      if (!index.components.has((options.component ?? '').toUpperCase())) {
+        return route === '/map' ? mapNotice(res, 404, 'Component unavailable', 'Open an indexed component from the workbench.') :
+          json(res, 404, { error: 'The component is unavailable in this release.' });
+      }
+      if (route === '/api/component-file-graph') return json(res, 200, {
+        generation, release, label: index.label, ...continuousFileGraph(index, options),
+      });
+      res.setHeader('Content-Security-Policy', policy);
+      return send(res, 200, 'text/html; charset=utf-8', readFileSync(new URL('../assets/continuous-map.html', import.meta.url)));
+    }
     const target = integer(options.target);
     const indexed = () => {
       if (integer(options.generation) !== generation) return false;

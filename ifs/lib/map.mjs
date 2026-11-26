@@ -93,7 +93,7 @@ export function renderIfsMap(index, release, generation, options) {
       steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
         note: i ? trace.steps?.[i - 1] ?? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
   } else if (options.level === 'files') {
-    const scoped = componentFileMap(index, options);
+    const scoped = componentFileMap(index, { ...options, mode: 'paged' });
     if (!scoped) return null;
     fileScope = scoped.scope;
     const identify = id => 'n:artifact-' + id;
@@ -162,5 +162,6 @@ export function renderIfsMap(index, release, generation, options) {
   return renderMap(graph, { policy: offline ? 'export' : 'local',
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
       new URL('../assets/ifs-map-walk.js', import.meta.url), extension, ...(architecture ? [layersExtension] : []),
+      new URL('../assets/ifs-map-appearance.js', import.meta.url),
     ])] });
 }
