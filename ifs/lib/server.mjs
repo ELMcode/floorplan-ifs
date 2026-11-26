@@ -8,6 +8,7 @@ import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './in
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
+import { fileNeighbors } from './file-trail.mjs';
 import { sourceDiff } from './diff.mjs';
 import { askArtifact } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
@@ -459,6 +460,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       }
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
+    if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);
     if (route === '/api/symbols') payload = searchSymbols(index, options);
     if (route === '/api/object' && integer(options.generation) === generation) payload = inspectObject(index, options.ref, options);
     if (route === '/api/object-impact' && integer(options.generation) === generation) payload = objectImpact(index, options.ref, options);
@@ -514,7 +516,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         lines: lines.slice(start, line + 12).map(value => value.length > 1600 ? value.slice(0, 1600) + '…' : value),
         editor: fileUrl(path.join(index.roots[file.layer], file.path)) + ':' + line });
     }
-    if (route === '/map' && (options.id === undefined || indexed()) &&
+    if (route === '/map' && (options.trail === undefined || (indexed() && options.ref === undefined && options.target === undefined)) &&
+        (options.id === undefined || indexed()) &&
         (options.ref === undefined || integer(options.generation) === generation)) {
       const html = renderIfsMap(index, release, generation, { ...options, id, target, localAi: Boolean(localAi) });
       if (html) {

@@ -2,6 +2,7 @@ import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
 import { objectImpact } from './symbols.mjs';
 import { componentFileMap } from './component-file-map.mjs';
+import { verifiedFileTrail } from './file-trail.mjs';
 
 const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
   layers: 'config', read: 'data', write: 'data' };
@@ -56,8 +57,9 @@ export function renderIfsMap(index, release, generation, options) {
   } else if (options.id !== undefined) {
     const origin = index.files[options.id];
     if (!origin) return null;
-    const trace = options.target === undefined ? null : shortestPath(index, options.id, options.target);
-    if (options.target !== undefined && !trace) return null;
+    const trace = options.trail !== undefined ? verifiedFileTrail(index, origin.id, options.trail) :
+      options.target === undefined ? null : shortestPath(index, options.id, options.target);
+    if ((options.trail !== undefined || options.target !== undefined) && !trace) return null;
     const graph = trace ? { nodes: trace.nodes.map((id, distance) => ({ ...index.files[id], distance })), links: trace.links } :
       impact(index, options.id, options);
     const identify = id => 'n:artifact-' + id;
@@ -71,12 +73,12 @@ export function renderIfsMap(index, release, generation, options) {
     });
     links = toLink(graph.links, identify);
     summary = origin.name + ' · ' + origin.component + ' · ' + index.label +
-      (trace ? ' · shortest dependency path' : ' · ' + graph.direction + ' · depth ' + graph.depth) +
+      (trace?.steps ? ' · selected dependency path' : trace ? ' · shortest dependency path' : ' · ' + graph.direction + ' · depth ' + graph.depth) +
       (graph.truncated ? ' · bounded view, narrow the filters to inspect more' : '');
     fileCount = nodes.length;
     if (trace && trace.nodes.length > 1) flows = [{ id: 'ifs-path', title: 'Dependency path', description: 'Follow the resolved references.',
       steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
-        note: i ? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
+        note: i ? trace.steps?.[i - 1] ?? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
   } else if (options.level === 'files') {
     const scoped = componentFileMap(index, options);
     if (!scoped) return null;
@@ -143,5 +145,7 @@ export function renderIfsMap(index, release, generation, options) {
       items, filesByNode, release, generation, localAi: options.localAi, fileScope } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
-    extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [extension])] });
+    extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
+      new URL('../assets/ifs-map-walk.js', import.meta.url), extension, ...(architecture ? [layersExtension] : []),
+    ])] });
 }

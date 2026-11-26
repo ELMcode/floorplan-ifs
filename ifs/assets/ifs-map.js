@@ -64,8 +64,13 @@
   map.addPanelSection('item', target => {
     const item = cfg.items[target];
     if (!item) return null;
-    return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button></div></div>',
-      bind(el) { el.querySelector('button').onclick = () => location.assign(item); } };
+    const file = cfg.filesByNode[target];
+    return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button>' +
+      (file !== undefined ? '<button class="btn soft" data-ifs-walk>Follow file links</button>' : '') + '</div></div>',
+      bind(el) {
+        el.querySelector('[data-ifs-detail]').onclick = () => location.assign(item);
+        if (file !== undefined) el.querySelector('[data-ifs-walk]').onclick = () => window.ifsFileWalk(file, map.query.brief(target)?.name);
+      } };
   });
   map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, mode, progress, signal }) => {
     const index = map.query;
