@@ -94,3 +94,19 @@ test('setup validates task-specific roots; omitted target Cust or aliased Cust f
   const aliases = [{ core: 'A', cust: 'B' }, { core: 'C', cust: 'D' }];
   assert.equal(upgradeStage(aliases, [{ roots: { Cust: fields.currentCust } }, { roots: { Cust: fields.currentCust } }]), 'preparation');
 });
+
+test('a cache overlapping the selected sources leaves the picker usable', async t => {
+  const fields = await sources(t);
+  const cacheDir = path.join(fields.currentCust, 'cache');
+  const { server } = createWorkspaceSetup({ cacheDir }, null);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const { token } = await fetch(origin + '/api/setup').then(r => r.json());
+  const response = await fetch(origin + '/api/setup', { method: 'POST', headers: { 'x-ifs-token': token },
+    body: JSON.stringify({ mode: 'prepare', ...fields }) });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /cache must be outside/);
+  assert.equal((await fetch(origin + '/api/setup')).status, 200);
+});

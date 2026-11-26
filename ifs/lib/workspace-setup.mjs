@@ -1,7 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { resolveReleaseRoots } from './index.mjs';
+import { prepareCache, resolveReleaseRoots } from './index.mjs';
 import { browseWindowsFolder } from './setup.mjs';
 import { studioReleaseEvidence } from './studio-engine.mjs';
 import { createWorkbench, serveWorkbenchAsset } from './server.mjs';
@@ -69,6 +69,7 @@ export function createWorkspaceSetup(options = {}, browse = process.platform ===
       for await (const chunk of req) chunks.push(chunk);
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const releases = await workspaceInputs(input);
+      if (options.cacheDir) await prepareCache(options.cacheDir, releases);
       const app = createWorkbench(releases, { ...options, server });
       server.off('request', listener);
       reply(res, 201, { url: input.mode === 'verify' ? '/?view=replay' : input.mode === 'prepare' ? '/?view=changes' : '/' });
