@@ -256,7 +256,7 @@ async function renderComponents(current) {
   if (current !== state.resultRequest) return;
   const search = $('search').value.trim().toLowerCase();
   const entries = directory.filter(item => [item.name, item.description].join(' ').toLowerCase().includes(search));
-  const groups = { cust: 'Cust components', customized: 'Core with customizations', linked: 'Referenced by Cust', core: 'Other Core components' };
+  const groups = { cust: 'Cust components', customized: 'Core with customizations', linked: 'Referenced by Cust code', core: 'Other Core components' };
   const result = document.createDocumentFragment();
   for (const [key, label] of Object.entries(groups)) {
     const items = entries.filter(item => item.group === key);
@@ -265,13 +265,7 @@ async function renderComponents(current) {
     section.append(el('h3', label + ' · ' + fmt(items.length)));
     section.append(fillTable(['Component', 'Core files', 'Cust files', 'Map'], items.map(item => {
       const name = el('div');
-      name.append(button(item.name, () => {
-        $('component').value = item.name;
-        state.searches.explore = '';
-        $('kind').value = '';
-        updateMap();
-        setView('explore');
-      }, 'link'));
+      name.append(button(item.name, () => selectComponent(item.name, item.description), 'link'));
       if (item.description) name.append(el('small', item.description));
       const map = anchor('View connections', url('/map', { component: item.name }), 'link');
       return { cells: [name, fmt(item.core), fmt(item.cust), map] };
@@ -348,7 +342,8 @@ function closeDetail() {
 
 function beginInspection(next) {
   const prior = state.focus;
-  if (prior && prior.release === next.release && prior.id === next.id && prior.ref === next.ref && prior.finding === next.finding) return prior;
+  if (prior && prior.kind === next.kind && prior.release === next.release && prior.id === next.id && prior.ref === next.ref &&
+      prior.finding === next.finding && prior.component === next.component) return prior;
   if (!prior) {
     inspectionOrigin = { element: document.activeElement, y: window.scrollY };
     inspectionSession = crypto.randomUUID();
@@ -403,6 +398,7 @@ window.addEventListener('popstate', event => {
   $('detail').hidden = false;
   $('detail').focus({ preventScroll: true });
   if (frame.kind === 'object') selectObject(frame, frame.release, frame.options);
+  else if (frame.kind === 'component') loadComponentDetails(frame);
   else loadDetail();
 });
 
@@ -452,11 +448,11 @@ function detailSection(title, key, data, row) {
   return section;
 }
 
-function inspectionTabs(groups, frame) {
+function inspectionTabs(groups, frame, label = 'File details') {
   const container = el('div', undefined, 'inspection-tabs');
   const list = el('div', undefined, 'inspection-tablist');
   list.setAttribute('role', 'tablist');
-  list.setAttribute('aria-label', 'File details');
+  list.setAttribute('aria-label', label);
   const buttons = [];
   function activate(value, focus) {
     frame.tab = value;
@@ -467,6 +463,7 @@ function inspectionTabs(groups, frame) {
       group.panel.hidden = !active;
       if (focus && active) buttons[i].focus();
     }
+    groups.find(group => group.name === value)?.load?.();
   }
   container.append(list);
   for (const [i, group] of groups.entries()) {
@@ -936,6 +933,11 @@ async function setRelease(release) {
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
   initial.delete('view');
+  if (requestedView === 'components' && initial.has('inspectComponent')) {
+    const component = components.find(item => item.name === initial.get('inspectComponent'));
+    if (component) selectComponent(component.name);
+    initial.delete('inspectComponent');
+  }
   if (initial.has('object') && Number(initial.get('generation')) === state.generation) {
     const ref = initial.get('object');
     const generation = state.generation;

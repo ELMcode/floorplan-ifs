@@ -23,6 +23,7 @@ import { studioSources, studioSupports } from './studio-sources.mjs';
 import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
 import { componentDirectory } from './components.mjs';
+import { componentDetail } from './component-detail.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -34,6 +35,7 @@ const assets = new Map([
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
+  ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
@@ -445,6 +447,16 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       if (!directories.has(index)) directories.set(index, componentDirectory(index, indexedSource)
         .catch(error => { directories.delete(index); throw error; }));
       payload = await directories.get(index);
+    }
+    if (route === '/api/component-detail') {
+      if (integer(options.generation) !== generation) {
+        return json(res, 409, { error: 'The index changed. Reopen the component.' });
+      }
+      payload = await componentDetail(index, options, indexedSource,
+        reviews?.size ? (file, issue) => reviews.get(reviewKey(index, file, issue)) : undefined);
+      if (integer(options.generation) !== generation) {
+        return json(res, 409, { error: 'The index changed. Reopen the component.' });
+      }
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/symbols') payload = searchSymbols(index, options);

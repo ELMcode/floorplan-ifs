@@ -1,6 +1,7 @@
 import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
 import { objectImpact } from './symbols.mjs';
+import { componentFileMap } from './component-file-map.mjs';
 
 const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
   layers: 'config', read: 'data', write: 'data' };
@@ -33,7 +34,8 @@ export function renderIfsMap(index, release, generation, options) {
   const items = {};
   const filesByNode = {};
   const home = '/?release=' + release;
-  let nodes, links, summary, flows = [], loc = 0, fileCount = 0;
+  const componentHome = name => home + '&view=components&inspectComponent=' + encodeURIComponent(name);
+  let nodes, links, summary, fileScope, flows = [], loc = 0, fileCount = 0;
   if (options.ref !== undefined) {
     const graph = objectImpact(index, options.ref, options);
     if (!graph) return null;
@@ -75,6 +77,23 @@ export function renderIfsMap(index, release, generation, options) {
     if (trace && trace.nodes.length > 1) flows = [{ id: 'ifs-path', title: 'Dependency path', description: 'Follow the resolved references.',
       steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
         note: i ? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
+  } else if (options.level === 'files') {
+    const scoped = componentFileMap(index, options);
+    if (!scoped) return null;
+    fileScope = scoped.scope;
+    const identify = id => 'n:artifact-' + id;
+    nodes = scoped.files.map(file => {
+      filesByNode[identify(file.id)] = file.id;
+      items[identify(file.id)] = home + '&id=' + file.id + '&generation=' + generation;
+      loc += file.lines;
+      return node('artifact-' + file.id, file.path.split('/').pop(),
+        front.has(file.kind) ? 'frontend' : database.has(file.kind) ? 'database' : 'backend',
+        [file.component, file.layer, file.path].join(' · '), 1, file.lines);
+    });
+    links = toLink(scoped.edges, identify);
+    fileCount = nodes.length;
+    summary = fileScope.component + ' · ' + (fileScope.total ? 'files ' + fileScope.start + '–' + fileScope.end + ' of ' + fileScope.total :
+      'no matching files') + ' · ' + fileScope.neighbors + ' of ' + fileScope.neighborTotal + ' external neighbors';
   } else {
     const available = componentSummary(index);
     const chosen = options.component ? available.filter(c => c.name === options.component) :
@@ -97,7 +116,7 @@ export function renderIfsMap(index, release, generation, options) {
     }
     const identify = id => 'n:component-' + index.files[id].component;
     nodes = available.filter(c => componentNames.has(c.name)).map(c => {
-      items['n:component-' + c.name] = home + '&component=' + encodeURIComponent(c.name);
+      items['n:component-' + c.name] = componentHome(c.name);
       fileCount += c.core + c.cust;
       return node('component-' + c.name, c.name, c.cust ? 'feature' : 'backend',
         c.core + ' Core · ' + c.cust + ' Cust', c.core + c.cust);
@@ -116,10 +135,12 @@ export function renderIfsMap(index, release, generation, options) {
     schema: 'floorplan/graph@1',
     meta: { rootName: 'IFS Cloud', root: null, audience: 'developer', agent: 'none', repos: [],
       counts: { files: fileCount, loc, unassigned: 0 }, ...(offline ? { exported: { at: new Date().toISOString() } } : {
-        flowScope: [generation, release, options.ref ?? options.id ?? options.component ?? 'overview', options.direction, options.depth].join('|') }) },
+        flowScope: [generation, release, options.ref ?? options.id ?? options.component ?? 'overview', options.direction, options.depth,
+          ...(fileScope ? ['files', fileScope.page, options.layer, options.q, options.kinds, options.relations, options.neighbors] : [])].join('|') }) },
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
-    ...(offline ? {} : { ifs: { home, items, filesByNode, release, generation, localAi: options.localAi } })
+    ...(offline ? {} : { ifs: { home: options.component ? componentHome(options.component) : home,
+      items, filesByNode, release, generation, localAi: options.localAi, fileScope } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [extension])] });

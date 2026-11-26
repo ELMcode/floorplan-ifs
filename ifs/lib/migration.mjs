@@ -3,6 +3,7 @@ import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { observeCoreColumnAmbiguity } from './upgrade-contracts.mjs';
 import { inspectDeliveryContinuity } from './delivery-continuity.mjs';
+import { classifyReplayEdits } from './replay-evidence.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
 const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
@@ -132,21 +133,24 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
   // Convert projected Core IDs to delivered Core IDs by path. The two graphs index the same Core tree.
   const core = new Map(delivered.files.filter(f => f.layer === 'Core').map(f => [f.path, f.id]));
   const replay = correlate(projected, delivered, predictions, observed, baseline, core);
+  await classifyReplayEdits(baseline, delivered, replay);
   for (const row of replay.rows) {
     if (row.newCore !== null) {
       const f = projected.files[row.newCore];
       row.newCore = f?.layer === 'Core' ? core.get(f.path) ?? null : null;
     }
   }
-  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1]);
+  replay.continuity = await inspectDeliveryContinuity(baseline, delivered, config[1], { onProgress });
   return replay;
 }
 
 export function listReplay(replay, options = {}) {
   const query = (options.q ?? '').trim().toLowerCase();
   const showEdits = options.view === 'edits';
-  const selected = showEdits ? replay.edits : options.view === 'delivery-continuity' ? replay.continuity?.rows ?? [] : replay.rows;
-  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status) &&
+  const showContinuity = options.view === 'delivery-continuity';
+  const selected = showEdits ? replay.edits : showContinuity ? replay.continuity?.rows ?? [] : replay.rows;
+  const filtered = selected.filter(r => (!options.status || (showEdits ? r.state : r.status) === options.status ||
+    (showContinuity && r.operations?.classification === options.status)) &&
     (!query || [r.code, r.component, r.path, r.member, r.name, r.oldPath, r.newPath]
       .filter(Boolean).join(' ').toLowerCase().includes(query)));
   const integer = (value, fallback) => Number.isSafeInteger(+value) && +value >= 0 ? +value : fallback;
@@ -156,6 +160,7 @@ export function listReplay(replay, options = {}) {
   const continuitySummary = continuity ? {
     target: continuity.target, scanned: continuity.scanned, substantive: continuity.substantive,
     empty: continuity.empty, incomplete: continuity.incomplete, counts: continuity.counts,
+    operationCoverage: continuity.operationCoverage, operationCounts: continuity.operationCounts,
   } : null;
   return { ...summary, continuity: continuitySummary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
 }
