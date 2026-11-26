@@ -89,7 +89,15 @@
       </nav>
       <div class="analysis-panel">
         <div class="analysis-heading"><h2 id="view-title">Artifacts</h2><output id="view-count" for="search" hidden></output></div>
-        <p id="upgrade-guide" class="workflow-note" hidden></p>
+        <div id="upgrade-guide" class="workflow-note" hidden>
+          <p id="upgrade-stage-description"></p>
+          <details id="attach-delivery" hidden><summary>Add delivered Cust…</summary>
+            <form id="delivery-form"><label>Delivered Cust folder<input id="delivery-path" type="text" required autocomplete="off" spellcheck="false"></label>
+              <button id="delivery-browse" class="btn soft" type="button" hidden>Browse</button>
+              <button class="btn primary" type="submit">Open delivery review</button></form>
+            <p id="delivery-feedback" role="status"></p>
+          </details>
+        </div>
         <div id="filters" class="filters">
         <label class="search-label" for="search"><span class="sr-only">Search artifacts and findings</span><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg><input id="search" type="search" placeholder="Search artifacts" autocomplete="off" aria-keyshortcuts="/"><kbd class="kbd" aria-hidden="true">/</kbd></label>
         <label id="layer-control"><span class="sr-only">Layer</span><select id="layer"><option value="">All layers</option><option>Core</option><option>Cust</option><option value="touched">Touched by Cust</option></select></label>

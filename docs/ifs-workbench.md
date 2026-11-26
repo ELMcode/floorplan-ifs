@@ -10,6 +10,8 @@ For the same assessment on the command line use `node ifs/workbench.mjs --previo
 
 **Components → Open file map** opens the [continuous component canvas](ifs-continuous-canvas.md). The paged map remains available for native Floorplan file walks and exports.
 
+When the adapted sources arrive, open **Compare → Add delivered Cust…** in an existing preparation workspace. Enter the separate delivered folder. Floorplan keeps the two Core selections and the original Cust, refreshes the index and opens the delivery review. This changes the running session. To reuse the four folders after exit, supply them in a local workspace configuration.
+
 From the repository root, use an existing IFS checkout.
 
 ```powershell

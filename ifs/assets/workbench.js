@@ -282,8 +282,10 @@ function setView(view) {
   $('view-title').textContent = view === 'changes' && state.info.upgradeStage === 'preparation' ? 'Pre-upgrade assessment' : viewTitles[view];
   $('upgrade-guide').hidden = view !== 'changes' || !state.info.upgradeStage;
   if (!$('upgrade-guide').hidden) {
-    $('upgrade-guide').textContent = state.info.upgradeStage === 'preparation' ?
-      'The same current Cust is indexed against both Core releases. Review risks before adapting Cust. Add a separate delivered Cust later to check the outcome in Upgrade replay.' :
+    $('attach-delivery').hidden = state.info.upgradeStage !== 'preparation';
+    $('delivery-browse').hidden = !state.info.canBrowseFolders;
+    $('upgrade-stage-description').textContent = state.info.upgradeStage === 'preparation' ?
+      'The same current Cust is indexed against both Core releases. Review these risks before adapting Cust. When a delivery is ready, add it here to check the outcome.' :
       'This comparison uses the delivered Cust. Open Upgrade replay to see what could have been predicted with the original Cust.';
   }
   $('compare').querySelector('[value="recent"]').hidden = state.info.upgradeStage === 'preparation';
@@ -1235,6 +1237,24 @@ document.addEventListener('keydown', event => {
 $('engines').addEventListener('click', () => {
   renderEngines();
   $('engine-dialog').showModal();
+});
+$('delivery-browse').addEventListener('click', async () => {
+  $('delivery-browse').disabled = true;
+  try {
+    const chosen = await request('/api/delivery-browse', { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+    if (chosen.path) $('delivery-path').value = chosen.path;
+  } catch (error) { $('delivery-feedback').textContent = error.message; }
+  finally { $('delivery-browse').disabled = false; }
+});
+$('delivery-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = event.currentTarget.querySelector('button');
+  submit.disabled = true;
+  try {
+    await request(url('/api/delivered-cust'), { method: 'POST', headers: { 'x-ifs-token': state.info.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cust: $('delivery-path').value.trim().replace(/^"(.*)"$/, '$1') }) });
+    location.assign('/?view=replay');
+  } catch (error) { $('delivery-feedback').textContent = error.message; submit.disabled = false; }
 });
 $('close-engines').addEventListener('click', () => $('engine-dialog').close());
 $('release').addEventListener('change', () => setRelease(Number($('release').value)).catch(error => {

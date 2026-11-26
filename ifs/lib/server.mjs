@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
+import { checkIndexedInputs, indexRelease, prepareCache, readSource, resolveReleaseRoots } from './index.mjs';
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
@@ -16,6 +16,7 @@ import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
+import { browseWindowsFolder } from './setup.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
@@ -126,6 +127,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   const studioSelections = new Map();
   let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
+  let attachingDelivery = false, browsingDelivery = false;
   config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
@@ -262,6 +264,43 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/delivery-browse') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workspace first.' });
+      if (process.platform !== 'win32' || browsingDelivery || upgradeStage(config, indexes) !== 'preparation') {
+        return json(res, 409, { error: 'Paste the delivered Cust folder into the assessment.' });
+      }
+      browsingDelivery = true;
+      try { return json(res, 200, { path: await browseWindowsFolder() }); }
+      catch { return json(res, 400, { error: 'Folder picker unavailable. Paste the folder path.' }); }
+      finally { browsingDelivery = false; }
+    }
+    if (req.method === 'POST' && route === '/api/delivered-cust') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workspace before adding a delivery.' });
+      const current = () => !running && comparison && upgradeStage(config, indexes) === 'preparation' &&
+        integer(url.searchParams.get('generation')) === generation;
+      if (attachingDelivery || !current()) return json(res, 409, { error: 'Open the current pre-upgrade assessment first.' });
+      const size = integer(req.headers['content-length']);
+      if (!size || size > 16 * 1024) return json(res, 413, { error: 'Enter one delivered Cust folder.' });
+      attachingDelivery = true;
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const folder = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.cust;
+        if (typeof folder !== 'string' || !path.isAbsolute(folder)) return json(res, 400, { error: 'Enter an absolute folder path.' });
+        const roots = await resolveReleaseRoots({ core: config[1].core, cust: folder });
+        if (!path.relative(indexes[0]?.roots.Cust ?? config[0].cust, roots.Cust)) {
+          return json(res, 400, { error: 'Choose the delivered Cust, in a separate folder from the original.' });
+        }
+        const delivery = [config[0], { ...config[1], cust: roots.Cust }];
+        if (cacheDir) await prepareCache(cacheDir, delivery);
+        if (!current()) return json(res, 409, { error: 'The workspace changed. Reopen the assessment.' });
+        config = delivery;
+        initialized = false;
+        refresh();
+        return json(res, 202, { accepted: true });
+      } catch { return json(res, 400, { error: 'Check that the delivered Cust folder exists and is separate from Core and the cache.' }); }
+      finally { attachingDelivery = false; }
+    }
     if (req.method === 'POST' && route === '/api/blueprint') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid blueprint token.' });
       const length = integer(req.headers['content-length']);
@@ -344,6 +383,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         upgradeStage: upgradeStage(config, indexes),
+        canBrowseFolders: process.platform === 'win32',
         replay: upgradeStage(config, indexes) === 'delivery' ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
         releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots), ...studioMetadata(i),
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });

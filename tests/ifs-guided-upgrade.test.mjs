@@ -60,6 +60,17 @@ test('three roots predict a signature break before delivery; a separate adapted 
       assert.equal(indexed.replay, null);
       assert.equal(response.status, 409);
       assert.ok(changes.items.some(row => row.code === 'OVERRIDE_SIGNATURE_CHANGED'));
+      const attach = (cust, generation = indexed.generation) => fetch(addr + '/api/delivered-cust?generation=' + generation,
+        { method: 'POST', headers: { 'x-ifs-token': indexed.token }, body: JSON.stringify({ cust }) });
+      assert.equal((await attach(paths.deliveredCust, 0)).status, 409);
+      assert.equal((await attach(paths.currentCust)).status, 400);
+      assert.equal((await attach(paths.deliveredCust)).status, 202);
+      await waitUntil(async () => (await state()).comparison);
+      const delivered = await state();
+      assert.equal(delivered.upgradeStage, 'delivery');
+      assert.notEqual(delivered.generation, indexed.generation);
+      const result = await fetch(addr + '/api/changes?view=risks&generation=' + indexed.generation);
+      assert.equal(result.status, 409);
     } else {
       assert.equal(indexed.upgradeStage, 'delivery');
       assert.equal(response.status, 202);

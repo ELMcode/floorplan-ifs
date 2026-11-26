@@ -154,6 +154,11 @@ h1, h2, h3, p { margin: 0; }
 .filters > label, .filters select { min-width: 0; max-width: 100%; }
 .workflow-note { margin: 12px 19px 2px; padding: 9px 13px; max-width: 88ch; border-inline-start: 3px solid var(--k-data); background: color-mix(in srgb, var(--k-data) 7%, var(--surface)); color: var(--text-2); }
 .inspecting .workflow-note { display: none; }
+#attach-delivery { margin-top: 8px; }
+#attach-delivery summary { cursor: pointer; color: var(--k-http); font-weight: 550; }
+#delivery-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 12px 0 4px; }
+#delivery-form label { display: grid; gap: 4px; flex: 1 1 220px; }
+#delivery-path { padding: 7px 9px; border: 1px solid var(--hair-2); background: var(--well); border-radius: var(--r-ctl); }
 .more-filters { position: relative; }
 .more-filters summary { cursor: pointer; gap: 4px; }
 .more-filters summary::after { content: '▾'; margin-inline-start: 4px; }
