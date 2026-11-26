@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
+import { checkIndexedInputs, indexRelease, prepareCache, readSource, resolveReleaseRoots } from './index.mjs';
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
@@ -15,20 +15,27 @@ import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
+import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
+import { browseWindowsFolder } from './setup.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
-import { discoverStudioEngine, studioTarget } from './studio-engine.mjs';
+import { discoverStudioEngine, selectStudioEngine, studioTarget } from './studio-engine.mjs';
+import { installStudioBuild } from './studio-install.mjs';
 import { studioSources, studioSupports } from './studio-sources.mjs';
 import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
 import { componentDirectory } from './components.mjs';
 import { componentDetail } from './component-detail.mjs';
+import { continuousFileGraph } from './component-file-map.mjs';
+import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
+  ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
+  ['/setup', ['setup.html', 'text/html; charset=utf-8']],
   ['/', ['workbench.html', 'text/html; charset=utf-8']],
   ['/graph-exchange', ['graph-exchange.html', 'text/html; charset=utf-8']],
   ['/graph-exchange.css', ['graph-exchange.css', 'text/css; charset=utf-8']],
@@ -36,8 +43,12 @@ const assets = new Map([
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
+  ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
+  ['/continuous-map.css', ['continuous-map.css', 'text/css; charset=utf-8']],
+  ['/continuous-map.js', ['continuous-map.js', 'text/javascript; charset=utf-8']],
+  ['/continuous-layout.mjs', ['continuous-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
   ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
@@ -62,6 +73,15 @@ function send(res, status, type, body) {
 
 function json(res, status, payload) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
+}
+
+export function serveWorkbenchAsset(route, res) {
+  const asset = assets.get(route);
+  if (!asset) return false;
+  const [name, type] = asset;
+  res.setHeader('Content-Security-Policy', policy);
+  send(res, 200, type, readFileSync(name instanceof URL ? name : new URL('../assets/' + name, import.meta.url)));
+  return true;
 }
 
 function mapNotice(res, status, heading, message, refresh = false) {
@@ -89,9 +109,9 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
+export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
   discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
-  openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory() } = {}) {
+  openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory(), installStudio = installStudioBuild } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
   if (config.some(entry => !entry || typeof entry.label !== 'string' || !entry.label.trim()) ||
       new Set(config.map(entry => entry.label.trim())).size !== config.length) throw new Error('Release labels must be unique and non-empty.');
@@ -105,10 +125,13 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
   let scanController;
   let asking = false;
   let validating = false;
+  let installing = false;
   let studioEngines = [], studioDesktop, discoveringStudio;
+  const studioSelections = new Map();
   let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
-  const supportsReplay = config.length === 2 && config.every(release => release.core && release.cust);
+  let attachingDelivery = false, browsingDelivery = false;
+  config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
   const plans = new Map();
@@ -125,11 +148,16 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     return discoveringStudio;
   }
 
+  const selectedStudio = release => selectStudioEngine(studioEngines[release], studioSelections.get(release));
+  const reviewTarget = (release, backend = selectedStudio(release)) => backend?.inventory ? backend.status.target : studioTarget(config[release]);
+
   function studioMetadata(release) {
     const { launcher, ...desktop } = studioDesktop ?? {};
-    return { studio: studioEngines[release]?.engine?.expectedTarget, studioEngine: studioEngines[release]?.status,
-      studioReviewTarget: studioTarget(config[release]),
-      studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher) } : null };
+    const backend = selectedStudio(release);
+    return { studio: backend?.engine?.expectedTarget, studioEngine: backend?.status, studioSelection: backend?.selectionInfo,
+      studioReviewTarget: reviewTarget(release, backend),
+      studioDesktop: studioDesktop ? { ...desktop, launchAvailable: Boolean(launcher),
+        ...(config[release].studio?.offlineDesktop && { offlineProject: true }) } : null };
   }
 
   async function indexedSource(index, id) {
@@ -240,6 +268,43 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/delivery-browse') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workspace first.' });
+      if (process.platform !== 'win32' || browsingDelivery || upgradeStage(config, indexes) !== 'preparation') {
+        return json(res, 409, { error: 'Paste the delivered Cust folder into the assessment.' });
+      }
+      browsingDelivery = true;
+      try { return json(res, 200, { path: await browseWindowsFolder() }); }
+      catch { return json(res, 400, { error: 'Folder picker unavailable. Paste the folder path.' }); }
+      finally { browsingDelivery = false; }
+    }
+    if (req.method === 'POST' && route === '/api/delivered-cust') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workspace before adding a delivery.' });
+      const current = () => !running && comparison && upgradeStage(config, indexes) === 'preparation' &&
+        integer(url.searchParams.get('generation')) === generation;
+      if (attachingDelivery || !current()) return json(res, 409, { error: 'Open the current pre-upgrade assessment first.' });
+      const size = integer(req.headers['content-length']);
+      if (!size || size > 16 * 1024) return json(res, 413, { error: 'Enter one delivered Cust folder.' });
+      attachingDelivery = true;
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const folder = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.cust;
+        if (typeof folder !== 'string' || !path.isAbsolute(folder)) return json(res, 400, { error: 'Enter an absolute folder path.' });
+        const roots = await resolveReleaseRoots({ core: config[1].core, cust: folder });
+        if (!path.relative(indexes[0]?.roots.Cust ?? config[0].cust, roots.Cust)) {
+          return json(res, 400, { error: 'Choose the delivered Cust, in a separate folder from the original.' });
+        }
+        const delivery = [config[0], { ...config[1], cust: roots.Cust }];
+        if (cacheDir) await prepareCache(cacheDir, delivery);
+        if (!current()) return json(res, 409, { error: 'The workspace changed. Reopen the assessment.' });
+        config = delivery;
+        initialized = false;
+        refresh();
+        return json(res, 202, { accepted: true });
+      } catch { return json(res, 400, { error: 'Check that the delivered Cust folder exists and is separate from Core and the cache.' }); }
+      finally { attachingDelivery = false; }
+    }
     if (req.method === 'POST' && route === '/api/blueprint') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid blueprint token.' });
       const length = integer(req.headers['content-length']);
@@ -273,6 +338,54 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       catch { return json(res, 503, { error: 'The system file manager could not open the index folder.' }); }
       return json(res, 202, { accepted: true });
     }
+    if (req.method === 'POST' && route === '/api/studio/select') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
+      const release = integer(url.searchParams.get('release'));
+      const selection = url.searchParams.get('build');
+      if (!indexes[release] || integer(url.searchParams.get('generation')) !== generation) {
+        return json(res, 409, { error: 'The release index changed. Refresh the engine list.' });
+      }
+      const available = selectStudioEngine(studioEngines[release], selection);
+      if (selection !== 'auto' && (!available?.selectionInfo?.selected || !/^[a-f0-9]{24}$/.test(selection))) {
+        return json(res, 400, { error: 'Choose an installed build compatible with this release.' });
+      }
+      studioSelections.set(release, selection);
+      return json(res, 200, studioMetadata(release));
+    }
+    if (req.method === 'POST' && route === '/api/studio/install') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS installation token.' });
+      const release = integer(url.searchParams.get('release'));
+      const target = url.searchParams.get('target'), build = url.searchParams.get('build');
+      const discovery = studioEngines[release];
+      if (!indexes[release] || integer(url.searchParams.get('generation')) !== generation) {
+        return json(res, 409, { error: 'The index changed. Reopen the engine catalogue.' });
+      }
+      const offer = discovery?.selectionInfo?.offers.find(item => item.target === target && item.build === build && item.download);
+      if (!offer || !discovery.selectionInfo.canInstall || !discovery.selectionInfo.targets.includes(target)) {
+        return json(res, 400, { error: 'Choose a compatible catalogue build with an installed Kit verifier and Java.' });
+      }
+      if (installing) return json(res, 409, { error: 'Another generator is being installed.' });
+      const startedGeneration = generation, priorChoice = studioSelections.get(release);
+      installing = true;
+      try {
+        await installStudio({ offer, discovery, roots: indexes.flatMap(index => Object.values(index.roots)), signal: AbortSignal.timeout(180000) });
+        if (discoveringStudio) await discoveringStudio;
+        await refreshStudio();
+        const copy = studioEngines[release]?.selectionInfo?.installed.find(copy => copy.location === 'Workbench cache' &&
+          copy.target === target && copy.build === build);
+        if (!copy || generation !== startedGeneration || studioSelections.get(release) !== priorChoice ||
+            !studioEngines[release].selectionInfo.targets.includes(target)) {
+          return json(res, 409, { error: 'The generator was installed. Refresh and check the current release before choosing it.' });
+        }
+        studioSelections.set(release, copy.id);
+        return json(res, 200, studioMetadata(release));
+      } catch (error) {
+        const reason = { STUDIO_SIGNATURE: 'The Kit signature check failed.', STUDIO_TARGET: 'The generator reported a different release.',
+          STUDIO_INSTALL_BUILD: 'The generator build differs from the saved catalogue. Update the catalogue in the Development Kit.',
+          CACHE_OVERLAP: 'The engine cache overlaps a configured source directory.' }[error.code];
+        return json(res, 502, { error: reason ?? 'Installation failed. Check access to the official IFS download and the installed Kit verifier, then retry.' });
+      } finally { installing = false; }
+    }
     if (req.method === 'POST' && route === '/api/studio/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
       await refreshStudio();
@@ -280,7 +393,9 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (req.method === 'POST' && route === '/api/replay') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid replay token.' });
-      if (!comparison || !supportsReplay || running) return json(res, 409, { error: 'Index both Core and Cust releases first.' });
+      if (!comparison || upgradeStage(config, indexes) !== 'delivery' || running) {
+        return json(res, 409, { error: 'Delivery replay needs a separate delivered Cust. Open Compare for pre-upgrade risks.' });
+      }
       startReplay();
       return json(res, 202, { accepted: true });
     }
@@ -301,15 +416,13 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return send(res, 200, 'text/html; charset=utf-8', renderBlueprint(plan));
     }
     if (route === '/favicon.ico') return send(res, 204, 'image/png', '');
-    if (assets.has(route)) {
-      const [name, type] = assets.get(route);
-      res.setHeader('Content-Security-Policy', policy);
-      return send(res, 200, type, readFileSync(name instanceof URL ? name : new URL('../assets/' + name, import.meta.url)));
-    }
+    if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
-        replay: supportsReplay ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
+        upgradeStage: upgradeStage(config, indexes),
+        canBrowseFolders: process.platform === 'win32',
+        replay: upgradeStage(config, indexes) === 'delivery' ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
         releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots), ...studioMetadata(i),
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
@@ -330,6 +443,28 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       return json(res, 409, { error: 'The index was rebuilt. Reopen this result from the workbench.' });
     }
     const id = integer(options.id);
+    if (options.mode === 'continuous' && options.level === 'objects' && !options.export &&
+        (route === '/map' || route === '/api/file-object-graph')) {
+      if (integer(options.generation) !== generation || !index.files[id]) {
+        return route === '/map' ? mapNotice(res, 404, 'File unavailable', 'Reopen the file from its component map.') :
+          json(res, 404, { error: 'Reopen the file from its component map.' });
+      }
+      if (route === '/api/file-object-graph') return json(res, 200, { release, generation, label: index.label, ...fileObjectMap(index, id) });
+      res.setHeader('Content-Security-Policy', policy);
+      return send(res, 200, 'text/html; charset=utf-8', readFileSync(new URL('../assets/continuous-map.html', import.meta.url)));
+    }
+    if (options.level === 'files' && options.mode === 'continuous' && options.id === undefined &&
+        options.ref === undefined && !options.export && (route === '/map' || route === '/api/component-file-graph')) {
+      if (!index.components.has((options.component ?? '').toUpperCase())) {
+        return route === '/map' ? mapNotice(res, 404, 'Component unavailable', 'Open an indexed component from the workbench.') :
+          json(res, 404, { error: 'The component is unavailable in this release.' });
+      }
+      if (route === '/api/component-file-graph') return json(res, 200, {
+        generation, release, label: index.label, ...continuousFileGraph(index, options),
+      });
+      res.setHeader('Content-Security-Policy', policy);
+      return send(res, 200, 'text/html; charset=utf-8', readFileSync(new URL('../assets/continuous-map.html', import.meta.url)));
+    }
     const target = integer(options.target);
     const indexed = () => {
       if (integer(options.generation) !== generation) return false;
@@ -337,12 +472,13 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     };
     let payload;
     if (studioOpen && indexed()) {
-      const target = studioTarget(config[release]);
+      const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
       const launcher = studioDesktop?.launcher;
       if (!launcher) return json(res, 409, { code: 'STUDIO_DESKTOP_UNAVAILABLE', error: 'The installed Developer Studio launcher is unavailable.' });
       const expectedGeneration = generation;
-      const key = `${expectedGeneration}:${release}:${id}`;
+      const openProject = config[release].studio?.offlineDesktop === true || options.offlineProject === '1';
+      const key = `${expectedGeneration}:${release}:${id}:${target}:${openProject}`;
       let handoff = activeStudioReview?.key === key ? activeStudioReview.handoff : undefined;
       if (!handoff) {
         if (activeStudioReview) return json(res, 429, { error: 'Another Studio review copy is being prepared.' });
@@ -351,7 +487,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         handoff = (async () => {
           const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
           if (!copy || !isCurrent()) throw Object.assign(new Error(), { code: 'STUDIO_REVIEW_STALE' });
-          return openStudioReview({ context: { ...copy, target }, launcher, directory: studioReviewDir, roots, isCurrent });
+          return openStudioReview({ context: { ...copy, target }, launcher, directory: studioReviewDir, roots, isCurrent,
+            openProject });
         })().finally(() => { activeStudioReview = undefined; });
         activeStudioReview = { key, handoff };
       }
@@ -372,7 +509,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (studioReview && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
-      const target = studioTarget(config[release]);
+      const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
       const copy = await studioSources(index, id, indexedSource, { separateLayers: true });
       if (!copy || integer(options.generation) !== generation) {
@@ -390,7 +527,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     }
     if (studio && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
-      const backend = studioEngines[release];
+      const backend = selectedStudio(release);
       const engine = backend?.engine;
       if (!studioSupports(index.files[id])) return json(res, 404, { error: 'Local IFS validation is unavailable for this artifact.' });
       if (!engine) return json(res, 409, { code: 'STUDIO_UNAVAILABLE', error: 'No exact local IFS engine is ready for this release.',
@@ -409,13 +546,14 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         const diagnostics = result.diagnostics.filter(item => copy.byUri.has(item.path))
           .map(item => ({ ...item, id: copy.byUri.get(item.path).id }));
         return json(res, 200, { target: result.target, version: result.version, verified: result.verified,
-          source: backend?.status?.source, files: copy.documents.length,
+          source: backend?.status?.source, build: backend?.status?.build, files: copy.documents.length,
           limited: copy.limited, truncated: result.truncated || diagnostics.length !== result.diagnostics.length, diagnostics });
       } catch (error) {
         const detail = {
           STUDIO_RUNTIME: 'The installed Java runtime or IFS engine could not start. Refresh engine detection after checking the installation.',
           STUDIO_SIGNATURE: 'The IFS engine signature could not be verified. Reinstall it through the IFS Cloud Development Kit.',
           STUDIO_TARGET: 'The IFS engine reports a different release.',
+          STUDIO_BUILD_CHANGED: 'The selected generator changed on disk. Refresh local engines and check the selected build.',
           STUDIO_TIMEOUT: 'The IFS engine did not publish diagnostics before its time limit.',
           STUDIO_VALIDATION: 'The IFS engine could not finish checking this source.',
           STUDIO_INPUT: 'The selected context could not be copied safely for validation.',
@@ -562,7 +700,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     return payload ? json(res, 200, payload) : json(res, 404, { error: 'This result does not exist in the current index.' });
   }
 
-  const server = http.createServer((req, res) => dispatch(req, res).catch(() => {
+  server.on('request', (req, res) => dispatch(req, res).catch(() => {
     if (!res.headersSent) json(res, 500, { error: 'Could not complete this local request.' });
     else res.destroy();
   }));

@@ -1,6 +1,6 @@
 import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
-import { objectImpact } from './symbols.mjs';
+import { objectImpact, symbolRef } from './symbols.mjs';
 import { componentFileMap } from './component-file-map.mjs';
 import { verifiedFileTrail } from './file-trail.mjs';
 import { mapArchitecture } from './map-layers.mjs';
@@ -51,7 +51,8 @@ export function renderIfsMap(index, release, generation, options) {
     if (!graph) return null;
     const ids = new Map(graph.nodes.map((record, id) => [record.ref, 'n:object-' + id]));
     architecture = mapArchitecture(graph.nodes.map(record => [ids.get(record.ref), record]),
-      graph.links.filter(edge => !edge.ambiguous && (edge.kind === 'overrides' || edge.kind === 'layers'))
+      graph.links.filter(edge => !edge.ambiguous && (edge.kind === 'overrides' || edge.kind === 'layers') &&
+        edge.from === symbolRef(edge.source, edge.sourceMember) && edge.to === symbolRef(edge.target, edge.targetMember))
         .map(edge => ({ from: ids.get(edge.from), to: ids.get(edge.to) })));
     nodes = graph.nodes.map((record, id) => {
       const ref = ids.get(record.ref);
@@ -93,7 +94,7 @@ export function renderIfsMap(index, release, generation, options) {
       steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
         note: i ? trace.steps?.[i - 1] ?? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
   } else if (options.level === 'files') {
-    const scoped = componentFileMap(index, options);
+    const scoped = componentFileMap(index, { ...options, mode: 'paged' });
     if (!scoped) return null;
     fileScope = scoped.scope;
     const identify = id => 'n:artifact-' + id;
@@ -162,5 +163,6 @@ export function renderIfsMap(index, release, generation, options) {
   return renderMap(graph, { policy: offline ? 'export' : 'local',
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
       new URL('../assets/ifs-map-walk.js', import.meta.url), extension, ...(architecture ? [layersExtension] : []),
+      new URL('../assets/ifs-map-appearance.js', import.meta.url),
     ])] });
 }

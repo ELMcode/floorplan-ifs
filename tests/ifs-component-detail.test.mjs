@@ -182,7 +182,7 @@ test('component details lazily load keyboard tabs and restore filter, release an
   let [tabList, connections] = tabs.children;
   assert.equal(tabList.attributes['aria-label'], 'Component details');
   assert.equal(heading.children[1].textContent, 'SHOP');
-  assert.match(actions.children[1].href, /component=SHOP&level=files$/);
+  assert.match(actions.children[1].href, /component=SHOP&level=files&mode=continuous$/);
   const graph = connections.children.find(child => child.attributes['aria-label'] === 'Component context');
   assert.equal(graph.children[1].children[0].children[1].children[1].textContent, 'Declared STATIC');
   const table = connections.children.find(child => child.tag === 'table');

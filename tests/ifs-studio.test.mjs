@@ -151,6 +151,10 @@ test('checks the installed IFS signer before staging source or starting the lang
   assert.equal(result.verified, true);
   assert.equal(verified, 1);
   assert.equal(launches.length, 1);
+  await assert.rejects(studioDiagnostics({ ...args, verifier, fileIdentity: 'a previous build' }, { ...options, verifyExec }),
+    { code: 'STUDIO_BUILD_CHANGED' });
+  assert.equal(verified, 1);
+  assert.equal(launches.length, 1);
 });
 
 test('rejects an engine that does not match the installed vendor signer fingerprint', async (t) => {

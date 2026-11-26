@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { constants, inflateRawSync } from 'node:zlib';
 
 const extensionId = 'ifs.ifsclouddevelopmentkit';
 const targetPattern = /^\d{2}R[12]-(?:GA|EA|SU[1-9]\d*)$/i;
@@ -180,25 +181,147 @@ async function findJava({ env, platform }, explicit) {
   }
 }
 
-/** Finds an installed release-specific engine and a public status that excludes local paths. */
-export async function discoverStudioEngine(release, { env = process.env, home = os.homedir(), platform = process.platform } = {}) {
-  const expectedTarget = studioTarget(release);
-  if (!expectedTarget) return { status: { status: 'unknown-target' } };
+const buildPattern = /^[a-z0-9][a-z0-9._+-]{0,79}$/i;
+const editorNames = ['VS Code', 'VS Code Insiders', 'Cursor', 'VSCodium'];
+
+async function coreRelease(core) {
+  if (!localPath(core)) return;
+  try {
+    const root = await fs.realpath(core);
+    const metadata = path.join(root, 'fndbas', 'source', 'version.txt');
+    if (await fs.realpath(metadata) !== metadata) return;
+    const value = (await smallFile(metadata, 256))?.trim();
+    if (namedTarget(value)) return value;
+  } catch { /* Component-only trees may omit Foundation metadata. */ }
+}
+
+function releaseEvidence(release, metadata) {
+  const name = metadata ?? releaseName(release);
+  const basis = metadata ? 'Core fndbas/source/version.txt' : namedTarget(release.label) ? 'Release label' :
+    namedTarget(name) ? 'Core folder name' : 'Workspace configuration';
+  const displayName = namedTarget(name) ? name : undefined;
+  const explicit = release.studio?.expectedTarget;
+  const base = studioTarget({ label: name, studio: { expectedTarget: explicit } });
+  if (!base) return { basis, value: displayName, targets: [] };
+  const update = !explicit && /^(\d{2})[._]([12])[._]([1-9]\d*)$/.exec(name ?? '');
+  const targets = update ? [base.replace(/-GA$/, '-SU' + update[3]), base] : [base];
+  return { basis, value: displayName ?? base, targets };
+}
+
+export function catalogDownload(target, url) {
+  if (typeof target !== 'string' || !targetPattern.test(target)) return;
+  const official = 'https://ifsdevtools.blob.core.windows.net/ifs-dev-tools/IFSCodeGenerator/' + target + '/ifs-dev-buildtasks.jar';
+  return url === official ? official : undefined;
+}
+
+// IFS's signed Kit JARs start with META-INF/MANIFEST.MF. Read only its main attributes,
+// before the per-entry signatures (several MiB). Reject unsupported layouts.
+export async function generatorBuild(jar) {
+  const handle = await fs.open(jar, 'r');
+  try {
+    const bytes = Buffer.alloc(32768);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (bytesRead < 64 || bytes.readUInt32LE(0) !== 0x04034b50 || bytes.readUInt16LE(6) & 1) return;
+    const endName = 30 + bytes.readUInt16LE(26);
+    if (bytes.toString('utf8', 30, endName) !== 'META-INF/MANIFEST.MF') return;
+    const payload = bytes.subarray(endName + bytes.readUInt16LE(28), bytesRead);
+    const method = bytes.readUInt16LE(8);
+    const prefix = method === 0 ? payload : method === 8 ? inflateRawSync(payload.subarray(0, 8192),
+      { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength: 512 * 1024 }) : undefined;
+    const main = prefix?.toString('utf8').split(/\r?\n\r?\n/, 1)[0].replace(/\r?\n /g, '');
+    return /^Codegen-Version: ([a-z0-9][a-z0-9._+-]{0,79})\r?$/im.exec(main ?? '')?.[1];
+  } finally { await handle.close(); }
+}
+
+export function studioEngineDirectory({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+  const base = platform === 'win32' ? env.LOCALAPPDATA || path.join(home, 'AppData', 'Local') :
+    platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_DATA_HOME || path.join(home, '.local', 'share');
+  return path.join(base, 'floorplan-ifs', 'engines');
+}
+
+export async function studioReleaseEvidence(release) {
+  return releaseEvidence(release, await coreRelease(release.core));
+}
+
+async function installedCopy(candidate) {
+  const jar = await regularFile(candidate.jar);
+  if (!jar) return;
+  const reported = candidate.build ?? (await smallJson(path.join(path.dirname(jar), 'metadata.json'), 4096))?.buildVersion;
+  const build = typeof reported === 'string' && buildPattern.test(reported) ? reported : undefined;
+  const stat = await fs.stat(jar, { bigint: true }).catch(() => undefined);
+  if (!stat) return;
+  const fileIdentity = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/');
+  const id = createHash('sha256').update([candidate.target, jar, fileIdentity, build].join('|')).digest('hex').slice(0, 24);
+  return { ...candidate, jar, build, id, fileIdentity };
+}
+
+/** Selects only from an inventory prepared locally for this release. */
+export function selectStudioEngine(discovery, selection = 'auto') {
+  if (!discovery?.inventory) return discovery;
+  const { inventory } = discovery;
+  const { copies, java, verifier, offers, evidence, hasCatalog, preferred, fallback } = inventory;
+  const copy = selection === 'auto' ? preferred : copies.find(item => item.id === selection && evidence.targets.includes(item.target));
+  const target = copy?.target ?? fallback;
+  const source = copy?.source ?? inventory.source;
+  const catalog = hasCatalog ? offers.some(item => item.target === target) ? 'listed' : 'not-listed' : 'unknown';
+  const value = !target ? 'unknown-target' : !copy ? selection === 'auto' ? 'missing-engine' : 'selection-missing' :
+    !java ? 'missing-java' : !verifier ? 'missing-verifier' : 'ready';
+  const status = { status: value, ...(target && { target, source, catalog }), ...(copy?.build && { build: copy.build }) };
+  const publicCopy = ({ id, target, build, location }) => ({ id, target, build, location });
+  const selectionInfo = { mode: selection, basis: evidence.basis, value: evidence.value, targets: evidence.targets,
+    canInstall: Boolean(java && verifier),
+    selected: copy && publicCopy(copy), automatic: preferred && publicCopy(preferred),
+    installed: copies.map(publicCopy), offers };
+  return { inventory, status, selectionInfo, ...(value === 'ready' && {
+    engine: { expectedTarget: target, java, jar: copy.jar, fileIdentity: copy.fileIdentity, expectedBuild: copy.build, verifier } }) };
+}
+
+/** Reads installed Kit metadata and its saved catalogue. Discovery never starts a generator or downloads an engine. */
+export async function discoverStudioEngine(release, { env = process.env, home = os.homedir(), platform = process.platform,
+  engineDirectory = studioEngineDirectory({ env, home, platform }) } = {}) {
+  const evidence = await studioReleaseEvidence(release);
+  const { storageRoots, extensionRoots } = locations({ env, home, platform });
   const explicit = release.studio;
-  const { extensionRoots, storageRoots } = locations({ env, home, platform });
-  const candidates = explicit?.jar ? [explicit.jar] : storageRoots.map(root => path.join(root, expectedTarget, 'ifs-dev-buildtasks.jar'));
-  const [jarFiles, catalogs] = await Promise.all([
-    Promise.all(candidates.map(regularFile)), Promise.all(storageRoots.map(root => smallJson(path.join(root, 'versions-cache.json'), 256 * 1024))),
-  ]);
-  const availableTargets = catalogs.filter(catalog => Array.isArray(catalog?.versions)).map(catalog => catalog.versions);
-  const catalog = availableTargets.length ? (availableTargets.some(versions => versions.some(version => version?.version === expectedTarget)) ?
-    'listed' : 'not-listed') : 'unknown';
-  const source = explicit?.jar ? 'configured' : 'development-kit';
-  const status = value => ({ status: value, target: expectedTarget, source, catalog });
-  const jar = jarFiles.find(Boolean);
-  if (!jar) return { status: status('missing-engine') };
-  const [java, verifier] = await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]);
-  if (!java) return { status: status('missing-java') };
-  if (!verifier) return { status: status('missing-verifier') };
-  return { status: status('ready'), engine: { expectedTarget, java, jar, verifier } };
+  const candidates = [];
+  const offers = new Map();
+  let hasCatalog = false;
+  if (explicit?.jar && evidence.targets.length) candidates.push({ jar: explicit.jar, target: evidence.targets.at(-1),
+    location: 'Workspace override', source: 'configured' });
+  for (const build of explicit?.builds ?? []) candidates.push({ ...build, location: 'Workspace archive', source: 'configured' });
+  for (const folder of await subfolders(engineDirectory, /^build-[a-f0-9]{32}$/)) {
+    const metadata = await smallJson(path.join(folder, 'metadata.json'), 4096);
+    if (typeof metadata?.target === 'string' && targetPattern.test(metadata.target) &&
+        typeof metadata.buildVersion === 'string' && buildPattern.test(metadata.buildVersion)) {
+      candidates.push({ target: metadata.target, build: metadata.buildVersion, location: 'Workbench cache',
+        source: 'workbench-cache', jar: path.join(folder, 'ifs-dev-buildtasks.jar') });
+    }
+  }
+  const stores = await Promise.all(storageRoots.map(async root => ({
+    catalog: await smallJson(path.join(root, 'versions-cache.json'), 256 * 1024),
+    folders: await subfolders(root, targetPattern) })));
+  for (const [index, { catalog, folders }] of stores.entries()) {
+    for (const folder of folders) candidates.push({ jar: path.join(folder, 'ifs-dev-buildtasks.jar'),
+      target: path.basename(folder).toUpperCase(), location: editorNames[index], source: 'development-kit' });
+    if (!Array.isArray(catalog?.versions)) continue;
+    hasCatalog = true;
+    for (const row of catalog.versions) {
+      if (typeof row?.version !== 'string' || !targetPattern.test(row.version)) continue;
+      const target = row.version.toUpperCase();
+      const build = typeof row.buildVersion === 'string' && buildPattern.test(row.buildVersion) ? row.buildVersion : undefined;
+      const key = target + '|' + (build ?? '');
+      if (!offers.has(key)) offers.set(key, { target, build, download: catalogDownload(target, row.url) });
+    }
+  }
+  const found = (await Promise.all(candidates.map(installedCopy))).filter(Boolean);
+  const copies = found.filter((item, index) => found.findIndex(other => other.id === item.id) === index);
+  const matches = copies.filter(copy => evidence.targets.includes(copy.target));
+  const preferred = explicit?.jar ? matches.find(copy => copy.location === 'Workspace override') :
+    matches.sort((a, b) => evidence.targets.indexOf(a.target) - evidence.targets.indexOf(b.target) ||
+      (b.build ?? '').localeCompare(a.build ?? '', 'en', { numeric: true }) || a.location.localeCompare(b.location))[0];
+  const catalogEntries = [...offers.values()];
+  const installable = catalogEntries.some(offer => offer.download && offer.build && evidence.targets.includes(offer.target));
+  const [java, verifier] = matches.length || installable ? await Promise.all([findJava({ env, platform }, explicit?.java), findVerifier(extensionRoots)]) : [];
+  const fallback = evidence.targets.find(target => catalogEntries.some(offer => offer.target === target)) ?? evidence.targets.at(-1);
+  return selectStudioEngine({ inventory: { copies, java, verifier, offers: catalogEntries, evidence, hasCatalog,
+    preferred, fallback, source: explicit?.jar ? 'configured' : 'development-kit' } });
 }

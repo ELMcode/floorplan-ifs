@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadReleases } from '../ifs/lib/config.mjs';
-import { discoverStudioDesktop, discoverStudioEngine, studioTarget } from '../ifs/lib/studio-engine.mjs';
+import { discoverStudioDesktop, discoverStudioEngine, selectStudioEngine, studioTarget } from '../ifs/lib/studio-engine.mjs';
 
 async function installation(t, version = '17.0.8') {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-studio-installation-'));
@@ -81,12 +81,51 @@ test('distinguishes an unlisted target, an installable target and a missing veri
   const runtime = await installation(t);
   const older = await discoverStudioEngine({ label: '23.2.7' }, runtime.options);
   const available = await discoverStudioEngine({ label: '26R1-EA' }, runtime.options);
-  assert.deepEqual(older, { status: { status: 'missing-engine', target: '23R2-GA', source: 'development-kit', catalog: 'not-listed' } });
-  assert.deepEqual(available, { status: { status: 'missing-engine', target: '26R1-EA', source: 'development-kit', catalog: 'listed' } });
+  assert.deepEqual(older.status, { status: 'missing-engine', target: '23R2-GA', source: 'development-kit', catalog: 'not-listed' });
+  assert.deepEqual(available.status, { status: 'missing-engine', target: '26R1-EA', source: 'development-kit', catalog: 'listed' });
+  assert.equal(older.engine, undefined);
+  assert.equal(available.engine, undefined);
   await fs.rm(runtime.verifier);
   const unverified = await discoverStudioEngine({ label: '25.2.6' }, runtime.options);
   assert.equal(unverified.status.status, 'missing-verifier');
   assert.equal(unverified.engine, undefined);
+});
+
+test('chooses the Core update over a stale label, offers two builds for that target and blocks unrelated builds', async t => {
+  const runtime = await installation(t);
+  const core = path.join(runtime.options.home, 'checkout');
+  const metadata = path.join(core, 'fndbas', 'source', 'version.txt');
+  await fs.mkdir(path.dirname(metadata), { recursive: true });
+  await fs.writeFile(metadata, '25.2.7\r\n');
+  const target = '25R2-SU7';
+  const folder = path.join(runtime.storage, target);
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, 'ifs-dev-buildtasks.jar'), 'new synthetic build');
+  await fs.writeFile(path.join(folder, 'metadata.json'), JSON.stringify({ buildVersion: '25.2.7.201' }));
+  const archive = path.join(runtime.options.home, 'previous.jar');
+  await fs.writeFile(archive, 'old synthetic build');
+  const config = path.join(runtime.options.home, 'config.json');
+  await fs.writeFile(config, JSON.stringify({ releases: [{ label: '23.2.7', core,
+    studio: { builds: [{ target, build: '25.2.7.100', jar: archive }] } }] }));
+  const [release] = await loadReleases(config);
+  const automatic = await discoverStudioEngine(release, runtime.options);
+  assert.equal(automatic.status.target, target);
+  assert.equal(automatic.status.build, '25.2.7.201');
+  assert.deepEqual(automatic.selectionInfo.targets, [target, '25R2-GA']);
+  assert.equal(automatic.selectionInfo.basis, 'Core fndbas/source/version.txt');
+  assert.equal(automatic.selectionInfo.value, '25.2.7');
+  const previous = automatic.selectionInfo.installed.find(copy => copy.build === '25.2.7.100');
+  const manual = selectStudioEngine(automatic, previous.id);
+  assert.equal(manual.engine.jar, await fs.realpath(archive));
+  assert.equal(manual.status.build, '25.2.7.100');
+  assert.doesNotMatch(JSON.stringify(manual.selectionInfo), /previous.jar|AppData|Programs|secret|example.invalid/);
+  await fs.rm(archive);
+  const refreshed = await discoverStudioEngine(release, runtime.options);
+  assert.equal(selectStudioEngine(refreshed, previous.id).status.status, 'selection-missing');
+  assert.equal(selectStudioEngine(refreshed, previous.id).engine, undefined);
+  const legacy = await discoverStudioEngine({ label: '23.2.7' }, runtime.options);
+  assert.equal(selectStudioEngine(legacy, automatic.selectionInfo.selected.id).engine, undefined);
+  assert.equal(selectStudioEngine(refreshed, 'auto').status.build, '25.2.7.201');
 });
 
 test('discovers a target added to the exact cache path during a later local refresh', async (t) => {

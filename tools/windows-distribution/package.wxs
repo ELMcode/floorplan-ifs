@@ -1,0 +1,28 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Floorplan for IFS Cloud" Manufacturer="ELMcode"
+           Version="$(var.ProductVersion)" Language="1033" Scope="perUser"
+           UpgradeCode="{1E25B056-A68A-4987-B739-81AC51584781}">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Floorplan for IFS Cloud is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="FloorplanIcon.exe" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="FloorplanIcon.exe" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="FloorplanIFS" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="WorkbenchShortcut" Guid="{FE309ACB-CBFA-4B44-8B5E-91C0C16488DE}">
+        <Shortcut Id="StartFloorplan" Directory="ProgramMenuFolder" Name="Floorplan for IFS Cloud" Icon="FloorplanIcon.exe"
+                  Target="[#RuntimeNode]" WorkingDirectory="INSTALLFOLDER"
+                  Arguments="&quot;[INSTALLFOLDER]ifs\workbench.mjs&quot; --setup --open --cache-dir &quot;[LocalAppDataFolder]FloorplanIFS\Data\cache&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\ELMcode\FloorplanIFS\Installer" Name="WorkbenchShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Workbench" Title="Floorplan for IFS Cloud" Level="1">
+      <ComponentRef Id="WorkbenchShortcut" />
+      <ComponentGroupRef Id="ApplicationFiles" />
+    </Feature>
+  </Package>
+</Wix>

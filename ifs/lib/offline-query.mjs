@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { releasesFromOptions } from './config.mjs';
+import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
 import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './index.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
@@ -29,7 +30,7 @@ export async function traceSource(filename, { line, method, select } = {}) {
 }
 
 export async function createOfflineQuery(values, command) {
-  const config = await releasesFromOptions(values);
+  const config = withBaselineCust(await releasesFromOptions(values));
   const directory = values['cache-dir'];
   if (command === 'init' && !directory) throw new Error('Use --cache-dir to choose an index directory outside the IFS inputs.');
   const rebuild = command === 'init' || command === 'audit' || !directory;
@@ -58,7 +59,7 @@ export async function createOfflineQuery(values, command) {
     const index = indexes[release];
     if (!index) throw new Error('Choose a release index from the status command.');
     switch (route) {
-      case '/api/state': return { snapshot: directory ? (command === 'audit' ? 'built' : 'saved') : 'in-memory',
+      case '/api/state': return { upgradeStage: upgradeStage(config, indexes), snapshot: directory ? (command === 'audit' ? 'built' : 'saved') : 'in-memory',
         releases: indexes.map(index => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots) })) };
       case '/api/snapshot-status': return checkIndexedInputs(index);
       case '/api/search': return searchArtifacts(index, options);
@@ -81,7 +82,7 @@ export async function createOfflineQuery(values, command) {
       case '/audit-upgrade': return indexes.length === 2 && release === 1 && config.every(entry => entry.core) ?
         listUpgradeIssues(...indexes, await compare(), options) : undefined;
       case '/api/replay': {
-        if (indexes.length !== 2 || !config.every(entry => entry.core && entry.cust)) throw new Error('Replay needs Core and Cust for two releases.');
+        if (upgradeStage(config, indexes) !== 'delivery') throw new Error('Replay needs Core and Cust for two releases and a distinct delivered Cust. Use changes to see pre-upgrade risks.');
         replay ??= await migrationReplay(config, ...indexes, { cacheDir });
         return listReplay(replay, options);
       }

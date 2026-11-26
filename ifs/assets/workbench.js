@@ -82,6 +82,7 @@ function option(value, title = value) {
 function choose(title, options, initialValue) {
   const label = el('label', title);
   const input = el('select');
+  input.setAttribute('aria-label', title);
   input.append(...options.map(([value, title]) => option(value, title)));
   input.value = initialValue;
   label.append(input);
@@ -115,8 +116,9 @@ function fillTable(columns, rows) {
   for (const row of rows) {
     const tr = el('tr');
     if (row.active) tr.dataset.active = 'true';
-    for (const item of row.cells) {
+    for (const [column, item] of row.cells.entries()) {
       const cell = el('td');
+      cell.dataset.label = columns[column];
       if (typeof item === 'string') cell.textContent = item;
       else cell.append(item);
       tr.append(cell);
@@ -277,16 +279,28 @@ function setView(view) {
   }
   state.view = view;
   state.offset = 0;
-  $('view-title').textContent = viewTitles[view];
+  $('view-title').textContent = view === 'changes' && state.info.upgradeStage === 'preparation' ? 'Pre-upgrade assessment' : viewTitles[view];
+  $('upgrade-guide').hidden = view !== 'changes' || !state.info.upgradeStage;
+  if (!$('upgrade-guide').hidden) {
+    $('attach-delivery').hidden = state.info.upgradeStage !== 'preparation';
+    $('delivery-browse').hidden = !state.info.canBrowseFolders;
+    $('upgrade-stage-description').textContent = state.info.upgradeStage === 'preparation' ?
+      'The same current Cust is indexed against both Core releases. Review these risks before adapting Cust. When a delivery is ready, add it here to check the outcome.' :
+      'This comparison uses the delivered Cust. Open Upgrade replay to see what could have been predicted with the original Cust.';
+  }
+  $('compare').querySelector('[value="recent"]').hidden = state.info.upgradeStage === 'preparation';
+  if (state.info.upgradeStage === 'preparation' && $('compare').value === 'recent') $('compare').value = 'risks';
   updateViewCount();
   for (const tab of $('views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   const mobile = $('mobile-view');
   mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
     option(tab.dataset.view, tab.textContent.trim())));
   mobile.value = view;
-  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view);
+  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('more-filters').open = false;
+  $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
-  $('layer-control').hidden = view === 'components';
+  $('layer-control').hidden = view === 'components' || view === 'replay';
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
   $('dismissed-control').hidden = view !== 'issues';
@@ -297,7 +311,14 @@ function setView(view) {
   $('layer').value = view === 'issues' ? 'touched' : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
+  updateFilterCount();
   renderResults();
+}
+
+function updateFilterCount() {
+  const active = [...$('more-filters').querySelectorAll('label:not([hidden]) input, label:not([hidden]) select')]
+    .filter(input => input.type === 'checkbox' ? input.checked : input.value);
+  $('filter-count').textContent = active.length ? ' · ' + active.length : '';
 }
 
 function updateStatuses() {
@@ -549,7 +570,7 @@ function studioPanel(file, release, target) {
       const data = await request(url('/api/studio', { id: file.id }, release), {
         method: 'POST', headers: { 'x-ifs-token': state.info.token },
       });
-      status.textContent = data.target + (data.verified ? ' · Verified engine' : '') + ' · ' +
+      status.textContent = data.target + (data.build ? ' · ' + data.build : '') + (data.verified ? ' · Verified engine' : '') + ' · ' +
         fmt(data.files) + (data.files === 1 ? ' source file' : ' source files') + ' supplied · ' +
         (data.diagnostics.length ? fmt(data.diagnostics.length) + (data.diagnostics.length === 1 ? ' diagnostic' : ' diagnostics') :
           'No diagnostics returned for this check') +
@@ -568,24 +589,29 @@ function studioPanel(file, release, target) {
 
 function studioReviewPanel(file, release, target) {
   const panel = el('section');
-  const installed = state.info.releases[release].studioDesktop?.launchAvailable;
-  const instructions = el('p', installed ? 'Prepare a local copy and open Studio with its setup guide. Choose ' + target +
-    ' in your offline project, then run Static Code Analysis in the IDE.' : 'Extract the review ZIP locally and select ' +
-    target + ' in your offline Studio project. Run Static Code Analysis in the IDE.');
-  if (file.layer === 'Cust') instructions.append(' The Cust project requires a separate full Core checkout of the matching release.');
+  const desktop = state.info.releases[release].studioDesktop;
+  const installed = desktop?.launchAvailable;
+  const instructions = el('p', 'The review project targets ' + target + '. Open its folder in offline Developer Studio and run Static Code Analysis on the selected file.');
+  if (file.layer === 'Cust') instructions.append(' Cross-component checks may need a complete matching Core copy.');
   const status = el('p');
   status.setAttribute('role', 'status');
   const location = el('div', undefined, 'studio-location');
   const controls = el('div', undefined, 'controls');
   if (installed) {
-    const open = button('Prepare copy and open Studio', async () => {
+    const offline = el('input');
+    offline.type = 'checkbox';
+    offline.checked = Boolean(desktop.offlineProject);
+    const consent = el('label');
+    consent.append(offline, ' Studio is isolated from the network. Open the project and file directly.');
+    const open = button(desktop.offlineProject ? 'Open review project in offline Studio' : 'Prepare copy and open Studio', async () => {
       open.disabled = true;
       status.textContent = 'Preparing a local review folder…';
       try {
-        const data = await request(url('/api/studio/open', { id: file.id }, release), {
+        const data = await request(url('/api/studio/open', { id: file.id, offlineProject: offline.checked ? '1' : undefined }, release), {
           method: 'POST', headers: { 'x-ifs-token': state.info.token },
         });
         status.textContent = ({ opened: 'The Studio guide is open.', 'already-open': 'Studio is already open.',
+          'project-opened': 'Studio launched with the review project and selected file.',
           'not-opened': 'Your copy is ready. Open Developer Studio manually.' })[data.launchStatus] +
           ' Use the review folder for ' + data.target + '.' + (data.limited ? ' See README.txt for context requirements.' : '');
         const folder = el('input');
@@ -600,6 +626,8 @@ function studioReviewPanel(file, release, target) {
       } catch (error) { status.textContent = error.message; }
       finally { open.disabled = false; }
     }, 'primary');
+    offline.addEventListener('change', () => { open.textContent = offline.checked ? 'Open review project in offline Studio' : 'Prepare copy and open Studio'; });
+    if (!desktop.offlineProject) controls.append(consent);
     controls.append(open);
   }
   const download = button('Download Studio review copy', async () => {
@@ -621,7 +649,35 @@ function studioReviewPanel(file, release, target) {
     finally { download.disabled = false; }
   });
   controls.append(download);
-  panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location);
+  const report = el('details');
+  const choose = el('input');
+  choose.type = 'file';
+  choose.accept = '.txt,text/plain';
+  const label = el('label', 'Saved Studio output ');
+  label.append(choose);
+  const feedback = el('p');
+  feedback.setAttribute('role', 'status');
+  const findings = el('ul');
+  choose.addEventListener('change', async () => {
+    const saved = choose.files[0];
+    findings.replaceChildren();
+    feedback.textContent = '';
+    if (!saved) return;
+    try {
+      if (saved.size > 256 * 1024) throw new Error('Choose a Studio text report up to 256 KiB.');
+      const { readStudioOutput } = await import('/studio-output.mjs');
+      const result = readStudioOutput(await saved.text(), file.path.split('/').at(-1));
+      if (choose.files[0] !== saved) return;
+      const counts = result.counts;
+      feedback.textContent = counts ? 'Imported Studio output · ' + counts.errors + ' errors · ' + counts.warnings +
+        ' warnings · ' + counts.info + ' info · ' + result.diagnostics.length + ' linked lines.' :
+        'Studio included this file without an explicit diagnostic count.';
+      for (const diag of result.diagnostics) findings.append(detailRow(el('span', diag.message), 'Priority ' + diag.priority +
+        ' · ' + diag.name, button('L' + diag.line, () => showSource(file.id, diag.line, release), 'link')));
+    } catch (error) { if (choose.files[0] === saved) feedback.textContent = error.message; }
+  });
+  report.append(el('summary', 'Import Studio output'), el('p', 'In Static Code Analysis output choose Save As. Select the text from this artifact and target. Studio identifies the file by name only.'), label, feedback, findings);
+  panel.append(el('h3', 'Developer Studio'), instructions, controls, status, location, report);
   return panel;
 }
 
@@ -910,7 +966,8 @@ async function setRelease(release) {
     initial.delete('component');
     updateMap();
   }
-  const requestedView = initial.get('view') ?? state.view;
+  const requestedView = initial.get('view') ?? (state.info.upgradeStage === 'preparation' && !state.openedWorkspace ? 'changes' : state.view);
+  state.openedWorkspace = true;
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
   initial.delete('view');
@@ -971,21 +1028,98 @@ function updateEngineIndicator() {
   $('engines').dataset.engineState = current?.studio ? 'available' : current ? 'unavailable' : 'pending';
 }
 
+function engineBuildLabel(copy) {
+  return [copy.target, copy.build ?? 'Build unknown', copy.location].join(' · ');
+}
+
+function enginePicker(selection, index, update) {
+  const section = el('dd');
+  const compatible = selection.installed.filter(copy => selection.targets.includes(copy.target));
+  const label = el('label', 'Validation engine for this session');
+  const select = el('select');
+  select.id = 'engine-choice-' + index;
+  label.htmlFor = select.id;
+  select.add(new Option('Automatic' + (selection.automatic ? ' · ' + engineBuildLabel(selection.automatic) : ''), 'auto'));
+  for (const copy of compatible) select.add(new Option(engineBuildLabel(copy), copy.id));
+  if (selection.mode !== 'auto' && !selection.selected) select.add(new Option('Previously selected build unavailable', selection.mode));
+  select.value = selection.mode;
+  select.disabled = compatible.length === 0 && selection.mode === 'auto';
+  select.addEventListener('change', () => update(select, url('/api/studio/select', { build: select.value }, index)));
+  const evidence = [selection.basis, selection.value].filter(Boolean).join(' · ');
+  const policy = selection.targets.length > 1 ? 'Automatic selection prefers ' + selection.targets[0] +
+    ' when installed, then ' + selection.targets[1] + '.' : selection.targets.length ? 'Required target ' + selection.targets[0] + '.' :
+    'Provide the release target in workspace settings.';
+  section.append(el('p', evidence + '. ' + policy), label, select);
+  return section;
+}
+
+function engineCatalog(releases, update) {
+  const catalog = el('details');
+  catalog.append(el('summary', 'Installed engines and IFS download catalogue'));
+  const installed = new Map(), offers = new Map();
+  for (const { studioSelection: selection } of releases) {
+    if (!selection) continue;
+    for (const copy of selection.installed) installed.set(copy.id, copy);
+    for (const offer of selection.offers) offers.set(offer.target + '/' + offer.build, offer);
+  }
+  function list(heading, items, empty) {
+    catalog.append(el('h3', heading));
+    if (!items.length) { catalog.append(el('p', empty)); return; }
+    const rows = el('ul');
+    for (const item of items) rows.append(item);
+    catalog.append(rows);
+  }
+  list('Installed locally', [...installed.values()].map(copy => el('li', engineBuildLabel(copy))),
+    'No local installation detected.');
+  list('Saved Development Kit catalogue', [...offers.values()].map(offer => {
+    const row = el('li', [offer.target, offer.build ?? 'Build unknown'].join(' · '));
+    if (offer.download) {
+      const link = anchor('Download from IFS', offer.download, 'link');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.setAttribute('aria-label', 'Download ' + offer.target + ' from IFS');
+      row.append(' · ', link);
+    }
+    const eligible = releases.map((release, index) => ({ ...release, index }))
+      .filter(release => offer.download && offer.build && release.studioSelection?.targets.includes(offer.target));
+    for (const release of eligible) {
+      const exists = release.studioSelection.installed.some(copy => copy.location === 'Workbench cache' && copy.target === offer.target && copy.build === offer.build);
+      if (exists) { row.append(' · Installed in workbench'); continue; }
+      const install = button('Install and use for ' + release.label, () => update(install,
+        url('/api/studio/install', { target: offer.target, build: offer.build }, release.index), 'Downloading and verifying the IFS generator…'));
+      install.id = 'install-' + release.index + '-' + offer.target + '-' + offer.build;
+      install.disabled = !release.studioSelection.canInstall;
+      if (install.disabled) install.title = 'Install Java 11+ and the official Development Kit signature verifier first.';
+      row.append(' ', install);
+    }
+    return row;
+  }), 'Open the IFS Cloud Development Kit to check available targets.');
+  if (offers.size) {
+    const license = anchor('IFS Development Tools License Agreement', 'https://developer.ifs.com/assets/pages/development_license_agreement.pdf', 'link');
+    license.target = '_blank'; license.rel = 'noopener noreferrer';
+    const note = el('p', 'Installing downloads a generator from IFS into your private workbench cache under the ');
+    note.append(license, '.');
+    catalog.append(note);
+  }
+  return catalog;
+}
+
 function renderEngines() {
   const body = $('engine-details');
   body.replaceChildren();
   const items = state.info?.releases ?? [];
   const list = el('dl');
-  for (const release of items) {
+  for (const [index, release] of items.entries()) {
     const engine = release.studioEngine;
     const item = el('div');
     item.append(el('dt', release.label), el('dd', engineDescription(release, engine)));
+    if (release.studioSelection) item.append(enginePicker(release.studioSelection, index, update));
     if (release.studioReviewTarget) {
       const ide = release.studioDesktop;
-      const installed = ide ? 'Developer Studio ' + ide.edition + ' detected' : 'Developer Studio manual review';
-      const action = ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
+      const installed = ide ? 'Developer Studio ' + ide.edition + (ide.build ? ' · build ' + ide.build : '') + ' detected' : 'Developer Studio manual review';
+      const action = ide?.offlineProject ? 'Open review project in offline Studio' : ide?.launchAvailable ? 'Prepare copy and open Studio' : 'Download Studio review copy';
       item.append(el('dd', installed + ' · Open an artifact, select Tools, then choose “' + action + '”. Confirm ' +
-        release.studioReviewTarget + ' in the IDE project wizard.'));
+        release.studioReviewTarget + ' in Project Properties.'));
     }
     list.append(item);
   }
@@ -1000,30 +1134,38 @@ function renderEngines() {
   official.rel = 'noopener noreferrer';
   const status = el('p');
   status.setAttribute('role', 'status');
-  const refresh = button('Refresh local engines', async () => {
-    refresh.disabled = true;
-    status.textContent = 'Checking installed engines…';
+  async function update(control, route, progress = 'Checking installed engines…') {
+    control.disabled = true;
+    status.textContent = progress;
     try {
-      await request('/api/studio/refresh', { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+      const result = await request(route, { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
       state.info = await request('/api/state');
       updateEngineIndicator();
       renderEngines();
+      if (route.startsWith('/api/studio/install?')) {
+        $('engine-action-status').textContent = 'Installed, verified and selected · ' + engineBuildLabel(result.studioSelection.selected);
+        $('engine-choice-' + new URL(route, location.href).searchParams.get('release'))?.focus();
+      } else $(control.id)?.focus();
       if (state.focus?.kind === 'finding') await loadFindingContext(state.focus);
       else if (state.focus?.kind === 'component') loadComponentDetails(state.focus);
       else if (state.focus && state.focus.kind !== 'object') await loadDetail();
-    } catch (error) { status.textContent = error.message; refresh.disabled = false; }
-  });
+    } catch (error) { status.textContent = error.message; control.disabled = false; }
+  }
+  const refresh = button('Refresh local engines', () => update(refresh, '/api/studio/refresh'));
+  status.id = 'engine-action-status';
+  refresh.id = 'refresh-local-engines';
   refresh.disabled = !state.info;
   controls.append(refresh, official);
-  body.append(help, controls, status);
+  body.append(engineCatalog(items, update), help, controls, status);
 }
 
 function engineDescription(release, engine) {
   const target = engine?.target ?? release.studio;
-  if (release.studio) return release.studio + ' · Native validation available' +
-    (engine?.source === 'development-kit' ? ' · Development Kit' : '');
+  if (release.studio) return 'Native validation available · ' + (release.studioSelection?.selected ?
+    engineBuildLabel(release.studioSelection.selected) : release.studio);
   if (!target) return 'Static analysis · Release could not be matched to an IFS engine';
   const reason = {
+    'selection-missing': 'The selected build is unavailable. Choose another build or Automatic.',
     'missing-engine': engine?.catalog === 'not-listed' ? 'The local Development Kit catalogue does not offer this target.' :
       engine?.catalog === 'listed' ? 'This target is listed in the Development Kit and is awaiting installation.' :
         'A matching installed engine was not found.',
@@ -1123,7 +1265,18 @@ for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'comp
   state.offset = 0;
   if (input === 'component') updateMap();
   if (input === 'compare') updateStatuses();
+  updateFilterCount();
   renderResults();
+});
+document.addEventListener('click', event => {
+  const details = $('more-filters');
+  if (details.open && !details.contains(event.target)) details.open = false;
+});
+$('more-filters').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    $('more-filters').open = false;
+    $('more-filters').querySelector('summary').focus();
+  }
 });
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
 $('mobile-view').addEventListener('change', event => setView(event.target.value));
@@ -1143,6 +1296,24 @@ document.addEventListener('keydown', event => {
 $('engines').addEventListener('click', () => {
   renderEngines();
   $('engine-dialog').showModal();
+});
+$('delivery-browse').addEventListener('click', async () => {
+  $('delivery-browse').disabled = true;
+  try {
+    const chosen = await request('/api/delivery-browse', { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+    if (chosen.path) $('delivery-path').value = chosen.path;
+  } catch (error) { $('delivery-feedback').textContent = error.message; }
+  finally { $('delivery-browse').disabled = false; }
+});
+$('delivery-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = event.currentTarget.querySelector('button');
+  submit.disabled = true;
+  try {
+    await request(url('/api/delivered-cust'), { method: 'POST', headers: { 'x-ifs-token': state.info.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cust: $('delivery-path').value.trim().replace(/^"(.*)"$/, '$1') }) });
+    location.assign('/?view=replay');
+  } catch (error) { $('delivery-feedback').textContent = error.message; submit.disabled = false; }
 });
 $('close-engines').addEventListener('click', () => $('engine-dialog').close());
 $('release').addEventListener('change', () => setRelease(Number($('release').value)).catch(error => {

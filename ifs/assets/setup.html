@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open a workspace · Floorplan for IFS Cloud</title><link rel="icon" href="/floorplan/favicon.png">
+<script src="/floorplan/theme.js"></script><link rel="stylesheet" href="/floorplan/design.css"><link rel="stylesheet" href="/workbench.css">
+<script defer src="/setup.js"></script></head>
+<body class="setup-page">
+<header class="masthead"><span class="brand"><img class="mark" src="/floorplan/logo.png" alt="" width="23" height="22">Floorplan <span class="brand-separator">/</span> IFS Cloud</span></header>
+<main class="setup-shell"><h1>Open a workspace</h1>
+<form id="setup-form">
+<fieldset class="setup-choices"><legend>What do you want to do?</legend>
+<label><input type="radio" name="mode" value="explore" checked><span><strong>Explore sources</strong><small>Inspect one release, its components and their dependencies.</small></span></label>
+<label><input type="radio" name="mode" value="prepare"><span><strong>Prepare an upgrade</strong><small>Find risks before anyone changes the current Cust.</small></span></label>
+<label><input type="radio" name="mode" value="verify"><span><strong>Verify a delivery</strong><small>Check predictions against a separate, adapted Cust.</small></span></label>
+</fieldset>
+<section class="setup-folders"><h2>Source folders</h2><p id="setup-guide"></p><div id="folders"></div>
+<details id="release-labels"><summary>Release labels</summary><div id="labels"></div></details>
+</section>
+<p id="setup-status" role="status"></p><button id="setup-submit" class="btn primary" disabled>Open workspace</button>
+</form></main></body></html>

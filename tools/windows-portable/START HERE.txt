@@ -1,9 +1,10 @@
 Floorplan for IFS Cloud - Windows x64
 
 1. Extract the complete archive to a local directory you control.
-2. Run "Start Floorplan IFS.cmd" and enter the local source directories.
-   Enter ? at a directory prompt to browse. Leave Core blank for Cust-only analysis.
-3. The browser opens at the loopback address printed by the launcher.
+2. Run "Start Floorplan IFS.cmd". The local workspace picker opens in your browser.
+3. Choose Explore sources, Prepare an upgrade, or Verify a delivery. Browse to the
+   folders or paste their paths. Preparation needs the previous Core, current Cust
+   and target Core. Verification adds a separate delivered Cust.
 
 To reuse your paths, put your own ifs-workspace.local.json next to the launcher.
 The JSON format is described in docs/ifs-workbench.md. Keep this file and the

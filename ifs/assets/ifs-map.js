@@ -32,6 +32,13 @@
   if (cfg.fileScope) {
     const scope = cfg.fileScope;
     const current = new URL(location.href);
+    map.addHeaderButton({ label: 'Continuous canvas', icon: 'feature', title: 'Explore every matching file and direct external neighbor', onClick() {
+      const url = new URL(current);
+      url.searchParams.set('mode', 'continuous');
+      url.searchParams.delete('page');
+      url.hash = '';
+      location.assign(url);
+    } });
     const visit = (url, page) => {
       url.searchParams.set('page', String(page));
       url.hash = '';

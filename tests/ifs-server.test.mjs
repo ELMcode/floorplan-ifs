@@ -67,6 +67,13 @@ test('IFS HTTP serves a bounded map, evidence, and safe local routes', async t =
   assert.match(html, /Floorplan for IFS Cloud/);
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /data-ifs-detail/);
+  const canvas = '?release=0&component=DEMO&level=files&mode=continuous&generation=' + state.generation;
+  const shell = await fetch(origin + '/map' + canvas);
+  assert.match(shell.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(await shell.text(), /continuous-map\.js/);
+  const data = await fetch(origin + '/api/component-file-graph' + canvas).then(r => r.json());
+  assert.deepEqual([data.generation, data.scope.total, data.files.length], [state.generation, 1, 1]);
+  assert.equal((await fetch(origin + '/api/component-file-graph' + canvas + '&generation=0')).status, 409);
   assert.equal((await fetch(origin + '/api/artifact' + query).then(r => r.json())).file.name, 'Work');
   const source = await fetch(origin + '/api/source' + query + '&line=4').then(r => r.json());
   assert.equal(source.lines[3], '-- <script>demo</script>');
@@ -225,11 +232,16 @@ test('stages an authenticated current review and launches only a separate source
   assert.equal(calls.length, 1);
 
   runningGuide.emit('exit', 0);
+  const project = await fetch(url + '&offlineProject=1', post).then(response => response.json());
+  assert.equal(project.launchStatus, 'project-opened');
+  assert.deepEqual(calls[1].args.slice(-3), ['--open', project.folder, path.join(project.folder, project.entry)]);
+  assert.match(await readFile(path.join(project.folder, 'nbproject/project.xml'), 'utf8'), /ifs\.dev\.nb\.project\.basic/);
+  runningGuide.emit('exit', 0);
   await writeFile(executable, Buffer.concat([pe, Buffer.from('changed')]));
   const changedLauncher = await fetch(url, post).then(response => response.json());
   assert.equal(changedLauncher.launchStatus, 'not-opened');
   assert.equal(await readFile(path.join(changedLauncher.folder, first.entry), 'utf8'), await readFile(file, 'utf8'));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 
   await writeFile(file, 'client Changed;\n');
   assert.equal((await fetch(url, post)).status, 409);
@@ -290,4 +302,31 @@ test('refreshes installed engine status with authorization and without rebuildin
   assert.equal(after.releases[0].studio, '25R2-GA');
   const artifact = await fetch(origin + '/api/artifact?release=0&id=0&generation=' + state.generation).then(response => response.json());
   assert.deepEqual(artifact.studioEngine, statusFor());
+});
+
+test('a session build choice reaches validation and rejects stale, foreign and unauthorized choices', async t => {
+  const target = '25R2-GA';
+  const copies = ['1', '2'].map((build, i) => ({ target, build, location: 'Workspace archive', source: 'configured',
+    jar: 'private-build-' + build, id: String(i).repeat(24) }));
+  const foreign = { ...copies[0], id: 'b'.repeat(24), target: '23R2-GA' };
+  const discoverStudio = async () => ({ inventory: { copies: [...copies, foreign], java: 'private-java', verifier: {},
+    offers: [], evidence: { basis: 'Release label', value: '25.2.7', targets: [target] }, hasCatalog: false,
+    preferred: copies[1], fallback: target, source: 'configured' } });
+  let used;
+  const validateStudio = async engine => { used = engine.jar; return { target, diagnostics: [] }; };
+  const { origin, state } = await launch(t, undefined, { discoverStudio, validateStudio }, '25.2.7');
+  const choose = (id, generation = state.generation, token = state.token) => fetch(origin + '/api/studio/select?' +
+    new URLSearchParams({ build: id, release: 0, generation }), { method: 'POST', headers: { 'x-ifs-token': token } });
+  assert.equal((await choose(copies[0].id, state.generation, '')).status, 403);
+  assert.equal((await choose(copies[0].id, state.generation - 1)).status, 409);
+  assert.equal((await choose(foreign.id)).status, 400);
+  const result = await (await choose(copies[0].id)).json();
+  assert.equal(result.studioEngine.build, '1');
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  const diagnostics = await fetch(origin + '/api/studio?release=0&id=0&generation=' + state.generation,
+    { method: 'POST', headers: { 'x-ifs-token': state.token } });
+  assert.equal(diagnostics.status, 200);
+  assert.equal((await diagnostics.json()).build, '1');
+  assert.equal(used, copies[0].jar);
+  assert.equal((await (await choose('auto')).json()).studioEngine.build, '2');
 });

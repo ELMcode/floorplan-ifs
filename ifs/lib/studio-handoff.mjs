@@ -12,8 +12,8 @@ const guideText = [
   'Return to Floorplan for the path of your staged review folder.',
   'The review folder contains a README with the exact requested IFS target and source location.',
   '',
-  'Open review sources only in an offline Studio session. Project settings and network isolation are yours to confirm.',
-  'Use the staged directory for the project. Keep the project disconnected from Oracle.',
+  'In your offline Studio session choose File > Open Project and select the staged directory.',
+  'Its project metadata already identifies the release and layer. Keep the project disconnected from Oracle.',
   '',
 ].join('\r\n');
 
@@ -32,7 +32,12 @@ async function stage(snapshot, root) {
     for (const entry of snapshot.entries) {
       const filename = path.join(folder, ...entry.path.split('/'));
       await fs.mkdir(path.dirname(filename), { mode: 0o700, recursive: true });
-      await fs.writeFile(filename, entry.bytes, { flag: 'wx', mode: 0o600 });
+      let bytes = entry.bytes;
+      if (entry.path === 'nbproject/project.properties' && snapshot.entries.some(item => item.path.startsWith('core/'))) {
+        const core = path.join(folder, 'core').split(path.sep).join('/').replaceAll('\\', '\\\\').replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+        bytes = Buffer.concat([bytes, Buffer.from('project.ccs.corefiles=' + core + '\n')]);
+      }
+      await fs.writeFile(filename, bytes, { flag: 'wx', mode: 0o600 });
     }
     return folder;
   } catch (error) {
@@ -75,22 +80,22 @@ async function localReviewRoot(directory, roots, execProcess) {
   return cacheDirectory(root, roots);
 }
 
-/** Starts one source-free Studio guide process at a time without opening or registering any IFS project. */
+/** Opens a generic guide, or a staged project on an explicitly configured offline desktop. */
 export function createStudioHandoff({ spawnProcess = spawn, execProcess = execFile, env = process.env } = {}) {
   let guide;
 
-  async function launchGuide(launcher, root, release) {
+  async function launch(launcher, root, release, projectFiles) {
     if (!await verifyStudioDesktopLauncher(launcher)) return 'not-opened';
     const folder = await fs.mkdtemp(path.join(root, 'guide-'));
     const remove = () => fs.rm(folder, { force: true, recursive: true }).catch(() => {});
     try {
       const document = path.join(folder, 'Floorplan Studio Review.txt');
-      await fs.writeFile(document, guideText, { flag: 'wx', mode: 0o600 });
+      if (!projectFiles) await fs.writeFile(document, guideText, { flag: 'wx', mode: 0o600 });
       const child = spawnProcess(launcher.file, [
         '--nosplash', '--userdir', path.join(folder, 'settings'), '--cachedir', path.join(folder, 'cache'),
         '-J-Dplugin.manager.check.updates=false', '-J-Dplugin.manager.check.new.plugins=false',
         '-J-Dplugin.manager.check.interval=NEVER', '-J-Djava.net.useSystemProxies=false',
-        '--open', document,
+        '--open', ...(projectFiles ?? [document]),
       ], { cwd: folder, env: guideEnvironment(env, folder), detached: true, shell: false, stdio: 'ignore', windowsHide: false });
       const clear = () => {
         release();
@@ -103,7 +108,7 @@ export function createStudioHandoff({ spawnProcess = spawn, execProcess = execFi
       });
       if (!started) return 'not-opened';
       child.unref();
-      return 'opened';
+      return projectFiles ? 'project-opened' : 'opened';
     } catch {
       await remove();
       return 'not-opened';
@@ -118,13 +123,13 @@ export function createStudioHandoff({ spawnProcess = spawn, execProcess = execFi
     const session = {};
     const release = () => { if (guide === session) guide = undefined; };
     guide = session;
-    session.ready = launchGuide(launcher, root, release).catch(() => 'not-opened');
+    session.ready = launch(launcher, root, release).catch(() => 'not-opened');
     const status = await session.ready;
     if (status === 'not-opened') release();
     return status;
   }
 
-  return async function handoff({ context, launcher, directory, roots, isCurrent }) {
+  return async function handoff({ context, launcher, directory, roots, isCurrent, openProject = false }) {
     const snapshot = studioReviewSnapshot({ ...context, staged: true });
     const root = await localReviewRoot(directory, roots, execProcess);
     const folder = await stage(snapshot, root);
@@ -132,7 +137,8 @@ export function createStudioHandoff({ spawnProcess = spawn, execProcess = execFi
       await fs.rm(folder, { recursive: true, force: true }).catch(() => {});
       throw handoffError('STUDIO_REVIEW_STALE');
     }
-    const launchStatus = await openGuide(launcher, root);
+    const launchStatus = openProject ? await launch(launcher, root, () => {}, [folder, path.join(folder, ...snapshot.entry.split('/'))])
+      .catch(() => 'not-opened') : await openGuide(launcher, root);
     const { target, entry, files, limited, requiresCoreFiles } = snapshot;
     return { target, folder, entry, files, limited, requiresCoreFiles, launchStatus };
   };

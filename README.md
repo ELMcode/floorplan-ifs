@@ -8,6 +8,8 @@ npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 
 See the setup guide for release arguments, local caching, the CLI and local inference. Existing Dependency Map JSON files open under **Workspace → Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
+For Windows, the guided workspace picker supports one release, a three-folder pre-upgrade assessment, and post-delivery replay. The MSI installs the workbench for the current user. A standalone query executable can answer local CLI and assistant requests without installing the workbench. [Windows packages and rebuild instructions](docs/ifs-windows-distribution.md)
+
 ## Original Floorplan plugin
 
 <div align="center">
