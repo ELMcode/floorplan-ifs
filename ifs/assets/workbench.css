@@ -292,7 +292,9 @@ h1, h2, h3, p { margin: 0; }
 .inspection-empty { color: var(--text-3); padding: 9px 0; }
 .inspection-tools > section { padding-bottom: 8px; }
 .inspection-tools > section:first-child { margin-top: 0 !important; border-top: none !important; }
-.inspection-tools p { margin-bottom: 8px; max-width: 82ch; }
+.inspection-tools p { margin-bottom: 8px; max-width: 82ch; overflow-wrap: anywhere; }
+#detail .inspection-tools label:has(input[type="file"]) { display: grid; gap: 4px; }
+.inspection-tools input[type="file"] { max-width: 100%; min-width: 0; }
 .object-filters { margin-block: 8px 14px; }
 .studio-location:not(:empty) { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; padding-top: 8px; }
 #detail .studio-location label { display: grid; gap: 4px; flex: 1 1 240px; }
@@ -511,17 +513,17 @@ dialog header div { flex: 1; }
   .filters { padding: 10px 12px 12px; }
   td:first-child, th:first-child { padding-left: 12px; }
   td:last-child, th:last-child { padding-right: 12px; }
-  table[data-view="explore"] :is(td, th):is(:nth-child(2), :nth-child(4)) { display: none; }
-  table[data-view="explore"] :is(td, th):nth-child(3) { padding-right: 12px; }
-  #results table:not([data-view="explore"]) { display: block; }
-  #results table:not([data-view="explore"]) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  #results table:not([data-view="explore"]) tbody { display: block; }
-  #results table:not([data-view="explore"]) tbody tr { display: flex; flex-wrap: wrap; gap: 7px 15px; align-items: baseline; padding: 11px 14px; border-bottom: 1px solid var(--hair); }
-  #results table:not([data-view="explore"]) td { padding: 0; border: 0; min-width: 0; max-width: 100%; }
-  #results table:not([data-view="explore"]) td:first-child { flex-basis: 100%; font-weight: 600; }
-  #results table:not([data-view="explore"]) td:not(:first-child)::before { content: attr(data-label); color: var(--text-2); font-size: 11px; margin-inline-end: 5px; }
-  #results table:not([data-view="explore"]) td:has(.row-actions) { flex-basis: 100%; }
-  #results table:not([data-view="explore"]) td:has(.row-actions)::before { display: none; }
+  #results table[data-view="explore"] :is(td, th):is(:nth-child(2), :nth-child(4)) { display: none; }
+  #results table[data-view="explore"] :is(td, th):nth-child(3) { padding-right: 12px; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) { display: block; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) tbody { display: block; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) tbody tr { display: flex; flex-wrap: wrap; gap: 7px 15px; align-items: baseline; padding: 11px 14px; border-bottom: 1px solid var(--hair); }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) td { padding: 0; border: 0; min-width: 0; max-width: 100%; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) td:first-child { flex-basis: 100%; font-weight: 600; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) td:not(:first-child)::before { content: attr(data-label); color: var(--text-2); font-size: 11px; margin-inline-end: 5px; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) td:has(.row-actions) { flex-basis: 100%; }
+  :is(#results table:not([data-view="explore"]), .inspection-tools .reference-group table) td:has(.row-actions)::before { display: none; }
   .search-label { flex-basis: 100%; }
   .search-label .kbd { display: none; }
   .trace { padding-inline: 13px; }
