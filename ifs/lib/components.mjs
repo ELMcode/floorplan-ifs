@@ -16,7 +16,9 @@ function componentDescription(source) {
 export async function componentDirectory(index, load) {
   const referenced = new Set();
   for (const file of index.files) if (file.layer === 'Cust') {
-    for (const edge of index.out[file.id]) referenced.add(index.files[edge.target].component);
+    for (const edge of index.out[file.id]) {
+      if (edge.kind !== 'component' && !edge.inferred) referenced.add(index.files[edge.target].component);
+    }
   }
   const entries = componentSummary(index);
   for (const item of entries) {
