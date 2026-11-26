@@ -3,6 +3,7 @@ import { compareReleases } from './queries.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { observeCoreColumnAmbiguity } from './upgrade-contracts.mjs';
 import { inspectDeliveryContinuity } from './delivery-continuity.mjs';
+import { classifyReplayEdits } from './replay-evidence.mjs';
 
 const keyOf = f => [f.component, f.kind, f.name.toUpperCase()].join(':');
 const riskKey = (file, risk) => [keyOf(file), risk.code, risk.check, risk.referenceKey ?? risk.member.toUpperCase()].join(':');
@@ -132,6 +133,7 @@ export async function migrationReplay(config, baseline, delivered, { cacheDir, o
   // Convert projected Core IDs to delivered Core IDs by path. The two graphs index the same Core tree.
   const core = new Map(delivered.files.filter(f => f.layer === 'Core').map(f => [f.path, f.id]));
   const replay = correlate(projected, delivered, predictions, observed, baseline, core);
+  await classifyReplayEdits(baseline, delivered, replay);
   for (const row of replay.rows) {
     if (row.newCore !== null) {
       const f = projected.files[row.newCore];
