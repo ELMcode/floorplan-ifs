@@ -824,6 +824,7 @@ function askPanel(id, release) {
   output.setAttribute('role', 'status');
   const send = button('Ask', async () => {
     const question = input.value.trim();
+      ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
     if (!question) { input.focus(); return; }
     send.disabled = true;
     output.replaceChildren(el('p', 'Waiting for the local model…'));

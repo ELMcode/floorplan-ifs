@@ -9,6 +9,7 @@ import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
 import { fileNeighbors } from './file-trail.mjs';
+import { oracleTargets } from './oracle-targets.mjs';
 import { sourceDiff } from './diff.mjs';
 import { askArtifact } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
@@ -43,6 +44,8 @@ const assets = new Map([
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
+  ['/oracle-evidence.mjs', ['oracle-evidence.mjs', 'text/javascript; charset=utf-8']],
+  ['/oracle-panel.js', ['oracle-panel.js', 'text/javascript; charset=utf-8']],
   ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
@@ -660,6 +663,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       payload = describeArtifact(index, id, options);
       if (studioSupports(index.files[id])) Object.assign(payload, studioMetadata(release));
       payload.reviewNote = reviews?.get(reviewKey(index, index.files[id]));
+      payload.oracleTargets = oracleTargets(index.files[id]);
       payload.issues.items = payload.issues.items.map(issue => {
         const note = reviews?.get(reviewKey(index, index.files[id], issue));
         return note === undefined ? issue : { ...issue, dismissed: true, reviewNote: note };
