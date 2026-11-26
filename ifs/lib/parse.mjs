@@ -22,6 +22,21 @@ const owned = (value) => value?.length > 12 ? Buffer.from(value).toString() : va
 export const dbName = (name) => name.replace(/(?<=[A-Za-z0-9])([A-Z])/g, '_$1').toUpperCase();
 export const folded = (name) => name.replaceAll('_', '').toUpperCase();
 
+// Restrict equality checks to PL/SQL conditions. In UPDATE SET, "= NULL" is an assignment.
+function nullComparisons(code, lineAt) {
+  if (!/[=^!>]\s*NULL\b|\bNULL\s*[!^=<>~]/i.test(code)) return [];
+  const lines = new Set();
+  let condition = false;
+  const tokens = /(?<![\w$#])(?:IF|ELSIF|WHILE|THEN|LOOP)(?![\w$#])|;|(?<![:<>=!^~])(?:<>|[!^~]=|=)\s*NULL(?![\w$#])|(?<![\w$#])NULL\s*(?:<>|[!^~]=|=(?!>))/gi;
+  for (const token of code.matchAll(tokens)) {
+    const word = token[0].toUpperCase();
+    if (word === 'IF' || word === 'ELSIF' || word === 'WHILE') condition = true;
+    else if (word === ';' || word === 'THEN' || word === 'LOOP') condition = false;
+    else if (condition) lines.add(lineAt(token.index));
+  }
+  return [...lines];
+}
+
 export function kindOf(file) {
   const name = path.basename(file).toLowerCase();
   if (name === 'deploy.ini') return 'component';
@@ -290,6 +305,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
   let declaredLayer;
   let name;
   let packages = [];
+  let nullLines;
   let relations = [];
   let sourceGuards;
   let declaration = 1;
@@ -326,6 +342,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
     component = /^\s*component\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     declaredLayer = /^\s*layer\s+([A-Za-z]\w*)\s*;/im.exec(code)?.[1];
     if (sql) {
+      if (['plsql', 'plsvc', 'apy', 'pltst'].includes(kind)) nullLines = nullComparisons(code, loc.at);
       sourceGuards = guardsFor(code, raw);
       packages = readSql(code, add, members, raw, sourceGuards);
     } else {
@@ -352,6 +369,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
     declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
     lines: loc.lines, hash: digest(bytes), members, packages: packages.map(owned), relations: relations.map(owned) };
   const model = extractOracleModel(raw, record);
+  if (nullLines?.length) record.nullComparisons = nullLines;
   if (model) {
     for (const source of model.relationRefs ?? []) add('read', source.name, source.offset, undefined, sourceGuards?.(source.offset));
     delete model.relationRefs;

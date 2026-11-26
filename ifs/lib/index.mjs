@@ -101,6 +101,10 @@ function wire(files) {
   const objectIncoming = [];
   const { generated, issues } = buildOracleModel(files);
   for (const file of files) {
+    for (const line of file.nullComparisons ?? []) {
+      issues[file.id].push({ code: 'PLSQL_NULL_COMPARISON', severity: 'warning', kind: 'condition', name: 'NULL',
+        line, message: 'Equality or inequality with a literal NULL yields UNKNOWN. Review this branch or loop condition.' });
+    }
     const definitions = file.oracle?.relations;
     if (!definitions?.length) continue;
     const authored = new Map();

@@ -1,6 +1,7 @@
 'use strict';
 
 const findingReviews = {
+  PLSQL_NULL_COMPARISON: 'Use IS NULL or IS NOT NULL when testing for a missing value. Check the intended behavior of the entire condition when another operand is true or false.',
   AMBIGUOUS: 'Compare the candidates by owning component, layer and declaration scope. Bind to the intended declaration. For PL/SQL, verify the package and the exact overload.',
   UNRESOLVED: 'Check the target name, layer visibility and the indexed roots. If the target is generated, verify its owning model and generated contract in Developer Studio.',
   INCLUDE_CYCLE: 'Follow the include chain to the edge that closes it. Move shared declarations into a leaf fragment and have both consumers include that leaf.',
