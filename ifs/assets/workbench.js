@@ -347,13 +347,13 @@ function beginInspection(next) {
   if (!prior) {
     inspectionOrigin = { element: document.activeElement, y: window.scrollY };
     inspectionSession = crypto.randomUUID();
-    history.replaceState({ inspectionSession, position: -1 }, '');
+    history.replaceState({ ...history.state, inspectionSession, position: -1 }, '');
     inspectionFrames = [];
   }
   inspectionFrames.splice(++inspectionIndex);
   const frame = { ...next, offsets: {} };
   inspectionFrames.push(frame);
-  history.pushState({ inspectionSession, position: inspectionIndex }, '');
+  history.pushState({ ...history.state, inspectionSession, position: inspectionIndex }, '');
   state.focus = frame;
   state.offsets = frame.offsets;
   document.body.classList.add('inspecting');
@@ -384,6 +384,8 @@ function inspectorNavigation() {
 window.addEventListener('popstate', event => {
   if (!inspectionSession || event.state?.inspectionSession !== inspectionSession) {
     if (state.focus) closeDetail();
+    if (event.state?.routineReview && $('source').open) $('source').close();
+    restoreRoutineHistory(event.state?.routineReview);
     return;
   }
   if ($('source').open) $('source').close();
@@ -892,7 +894,7 @@ async function setRelease(release) {
   state.offset = 0;
   state.traceFrom = null;
   state.traceTo = null;
-  state.routineStack = [];
+  resetRoutineReview();
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
   $('release').value = release;

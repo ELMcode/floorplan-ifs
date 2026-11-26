@@ -56,6 +56,8 @@ Finding guidance and examples support manual review. Use the linked declaration,
 
 The CLI returns structured JSON through the running workbench with `--port`, or directly from local roots with `--config`, `--core` or `--cust`. Use `init --cache-dir DIR` to save an index and `audit --strict` for an error exit status on matching findings. For a single PL/SQL file, use `trace --source FILE --line LINE`. The indexed trace picker accepts package and routine names. Its **Call targets** selector switches between proven effective Cust dispatch and physical source-layer targets. [CLI and feature comparison](ifs-parity.md)
 
+In **PL/SQL trace**, open a routine and choose **Pin for comparison**. Open a second routine and choose **Compare with pinned**. You can switch indexed releases between selections. Each side shows its release, layer, source path and declaration line, and keeps its own branch and effect selections. When a Cust routine has an exact executable Core base, **Compare with Core base** opens the pair directly. A resolved `super` step offers the same comparison. Use **Close comparison** to return to a single trace, or browser Back and Forward to revisit a comparison while its tabs remain open. Reindexing clears trace selections.
+
 ```powershell
 node ifs/query.mjs --port 47917 find CustomerOrder.ReleaseOrderCommand
 node ifs/query.mjs --port 47917 callees CustomerOrder.ReleaseOrderCommand --depth 4
