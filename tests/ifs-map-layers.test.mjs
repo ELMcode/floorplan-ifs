@@ -38,9 +38,12 @@ function browser(architecture, address = 'http://127.0.0.1/map?id=4&generation=1
     hasAttribute(key) { return this.attributes.has(key); }
     addEventListener(event, fn) { this.events[event] = fn; }
     matches(selector) { return selector === ':focus-visible'; }
+    after(el) { this.next = el; }
+    replaceChildren(...children) { this.children = children; }
+    focus() { this.focused = true; }
   }
-  let presentation, button, panel, renders = 0;
-  const listeners = {}, location = { href: address }, selected = [], brought = [];
+  let presentation, button, panel, renders = 0, fits = 0;
+  const listeners = {}, location = { href: address }, selected = [], brought = [], zoomed = [];
   const control = new Element();
   const map = {
     graph: { ifs: { architecture } }, state: { container: 'root', selected: 'p', chipEls: new Map() },
@@ -54,6 +57,8 @@ function browser(architecture, address = 'http://127.0.0.1/map?id=4&generation=1
     plural: (n, name) => n + ' ' + name + (n === 1 ? '' : 's'),
     select: id => selected.push(id),
     bringIntoView: id => brought.push(id),
+    zoomToItem: id => zoomed.push(id),
+    fit: () => { fits++; },
   };
   vm.runInNewContext(compile, { window: { Floorplan: map }, URL, location, document: {
     createElement: () => new Element(), head: { append() {} },
@@ -68,7 +73,7 @@ function browser(architecture, address = 'http://127.0.0.1/map?id=4&generation=1
     return status.textContent;
   };
   return { presentation, toggle: () => button.onClick(null, control), change, control, location, map, listeners,
-    rendered: () => renders, selected, brought, element: () => new Element() };
+    rendered: () => renders, fitted: () => fits, selected, brought, zoomed, element: () => new Element() };
 }
 
 const connected = [
@@ -128,6 +133,50 @@ test('direct, upstream and downstream context preserve edge direction and termin
   card.events.keydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
   assert.deepEqual(work.selected, ['p']);
   assert.deepEqual(work.brought, ['p']);
+});
+
+test('layer jumps offer only occupied counts, prefer the selected card, and return to Fit', () => {
+  const fixture = browser(mapArchitecture(records, []));
+  const { control, map, listeners, element, selected, zoomed, fitted } = fixture;
+  const jump = control.next;
+  assert.equal(jump.attributes.get('aria-label'), 'Jump to layer');
+  assert.equal(jump.hidden, true);
+  fixture.toggle();
+  map.state.selected = 'base';
+  map.state.layout = { children: ['u', 'overlay', 'base'].map(id => ({ id })) };
+  for (const { id } of map.state.layout.children) map.state.chipEls.set(id, element());
+  listeners.render({ view: { container: 'root' } });
+  assert.equal(jump.hidden, false);
+  assert.deepEqual([...jump.children].map(option => option.textContent), ['Jump to layer', 'Client (1)', 'PL/SQL (2)', 'Fit entire map']);
+  jump.value = 'plsql';
+  jump.events.change();
+  assert.deepEqual(zoomed, ['base']);
+  assert.deepEqual(selected, []);
+  jump.value = 'client';
+  jump.events.change();
+  assert.deepEqual(zoomed, ['base', 'u']);
+  assert.deepEqual(selected, ['u']);
+  assert.equal(map.state.chipEls.get('u').focused, true);
+  jump.value = 'fit';
+  jump.events.change();
+  assert.equal(fitted(), 1);
+  fixture.toggle();
+  assert.equal(jump.hidden, true);
+});
+
+test('ports remain inside short densely connected cards and same-lane routes stay outside both cards', () => {
+  const { presentation, toggle } = browser(mapArchitecture(records, []));
+  toggle();
+  const edges = Array.from({ length: 60 }, (_, id) => ({ id: 'dense-' + id, a: 'overlay', b: 'base' }));
+  const layout = presentation.layout({ container: 'root', edges }, [
+    { id: 'overlay', width: 300, height: 90 }, { id: 'base', width: 280, height: 50 },
+  ]);
+  const [source, target] = layout.children;
+  for (const { sections: [edge] } of layout.edges) {
+    assert.ok(edge.startPoint.y >= source.y + 12 && edge.startPoint.y <= source.y + source.height - 12);
+    assert.ok(edge.endPoint.y >= target.y + 12 && edge.endPoint.y <= target.y + target.height - 12);
+    assert.ok(edge.bendPoints.every(point => point.x > Math.max(source.x + source.width, target.x + target.width)));
+  }
 });
 
 test('ordinary artifact and object pages serve the extension, with route-specific flow scope and no offline controls', () => {

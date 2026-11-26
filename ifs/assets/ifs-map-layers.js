@@ -84,8 +84,12 @@
       placed.get(edge.b)?.ports.push(edge.id + ':in');
     }
     const rows = new Map(), routes = [];
-    const port = (node, side, key) => ({ x: side === 1 ? node.x + node.width : node.x,
-      y: node.y + node.height / 2 + 7 * (node.ports.indexOf(key) - (node.ports.length - 1) / 2) });
+    const port = (node, side, key) => {
+      const last = node.ports.length - 1;
+      const step = Math.min(7, Math.max(0, node.height - 24) / Math.max(1, last));
+      return { x: side === 1 ? node.x + node.width : node.x,
+        y: node.y + node.height / 2 + step * (node.ports.indexOf(key) - last / 2) };
+    };
     const slot = key => {
       const count = rows.get(key) ?? 0;
       rows.set(key, count + 1);
@@ -101,7 +105,7 @@
       const channel = 28 + 4 * (slot(Math.min(a.column, b.column)) % 14);
       let bendPoints;
       if (Math.abs(diff) <= 1) {
-        const x = Math.min(start.x, end.x) + channel;
+        const x = (diff === 0 ? Math.max(start.x, end.x) : Math.min(start.x, end.x)) + channel;
         bendPoints = [{ x, y: start.y }, { x, y: end.y }];
       } else {
         const step = Math.sign(diff);
@@ -124,15 +128,39 @@
     title: 'Arrange the current map by IFS application layer', onClick(_event, button) {
       layers = !layers;
       button.setAttribute('aria-pressed', String(layers));
+      if (!layers) jump.hidden = true;
       updateAddress({ layout: layers ? 'layers' : '' });
       if (map.state.container !== 'root') map.go('root', { select: typeof map.state.selected === 'string' ? map.state.selected : null });
       else map.render({ keepTransform: false });
     } });
   control.setAttribute('aria-pressed', String(layers));
+  const jump = document.createElement('select');
+  jump.className = 'ifs-layer-jump';
+  jump.setAttribute('aria-label', 'Jump to layer');
+  jump.hidden = true;
+  control.after(jump);
+  const choices = new Map();
+  const option = (value, label) => Object.assign(document.createElement('option'), { value, textContent: label });
+  jump.addEventListener('change', () => {
+    const lane = jump.value;
+    jump.value = '';
+    if (lane === 'fit') { map.fit(true); return; }
+    const entries = choices.get(lane);
+    if (!entries?.length) return;
+    const selected = map.state.selected;
+    const target = entries.includes(selected) ? selected : entries[0];
+    if (target !== selected) map.select(target);
+    map.zoomToItem(target);
+    map.state.chipEls.get(target)?.focus({ preventScroll: true });
+  });
 
   const css = document.createElement('style');
   css.textContent = `
     #ifs-layer-layout[aria-pressed="true"] { background: var(--well); box-shadow: inset 0 0 0 1px var(--hair-2); }
+    .ifs-layer-jump { max-width: min(188px, 46vw); min-height: 36px; border: 1px solid var(--hair-2); border-radius: 7px;
+      padding: 0 6px; background: var(--surface); color: var(--text); font: inherit; }
+    .ifs-layer-jump[hidden] { display: none; }
+    @media (max-width: 999px), (pointer: coarse) { .ifs-layer-jump { min-height: 44px; } }
     .view-guide.lane rect { fill: rgba(var(--ink), .032); stroke: var(--hair-2); }
     .view-guide.lane text { fill: var(--text); font-size: 17px; font-weight: 650; }
     .view-guide.pair rect { fill: none; stroke: var(--hair-2); stroke-dasharray: 5 4; }
@@ -168,7 +196,21 @@
       });
     }
   }
-  map.on('render', () => updateKeyboard());
+  map.on('render', ({ view } = {}) => {
+    updateKeyboard();
+    choices.clear();
+    for (const item of map.state.layout?.children ?? []) {
+      const lane = nodes[item.id]?.lane;
+      if (!lane) continue;
+      if (!choices.has(lane)) choices.set(lane, []);
+      choices.get(lane).push(item.id);
+    }
+    jump.hidden = !layers || view?.container !== 'root' || !choices.size;
+    if (!jump.hidden) {
+      jump.replaceChildren(option('', 'Jump to layer'), ...[...title].filter(([lane]) => choices.has(lane))
+        .map(([lane, label]) => option(lane, label + ' (' + choices.get(lane).length + ')')), option('fit', 'Fit entire map'));
+    }
+  });
   map.on('panel', ({ selected }) => updateKeyboard(selected));
   map.addPanelSection('item', target => {
     if (map.state.container !== 'root' || !nodes[target]) return null;
