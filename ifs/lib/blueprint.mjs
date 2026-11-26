@@ -1,7 +1,8 @@
 import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
+import { draftKinds } from './blueprint-model.mjs';
 
 const limit = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-const readKinds = new Set(['client', 'projection', 'fragment', 'entity', 'plsql', 'plsvc', 'views', 'storage', 'ddlsource', 'test', 'documentation']);
+const readKinds = new Set(draftKinds);
 
 export function reviewBlueprint(input) {
   if (!Array.isArray(input?.steps) || !input.steps.length || input.steps.length > 40) {
@@ -39,7 +40,7 @@ export function reviewBlueprint(input) {
       queue.push(...steps[id].dependsOn);
     }
   }
-  return { title, summary: limit(input.summary, 800), steps, issues };
+  return { title, reference: limit(input.reference, 80), summary: limit(input.summary, 800), steps, issues };
 }
 
 export function renderBlueprint(plan) {
@@ -49,7 +50,7 @@ export function renderBlueprint(plan) {
     meta: { rootName: 'IFS design', audience: 'developer', agent: 'none', root: null, repos: [],
       blueprint: { source: 'IFS workbench', stack: ['IFS Cloud', 'Cust'], assumptions: [] },
       exported: { at: new Date().toISOString() }, counts: { files: plan.steps.length, loc: 0, unassigned: 0 } },
-    project: { name: plan.title, summary: plan.summary },
+    project: { name: plan.title, summary: [plan.reference, plan.summary].filter(Boolean).join(' · ') },
     nodes: plan.steps.map(s => ({ id: 'plan-' + s.id, label: s.name, parent: null, kind: 'feature',
       summary: s.component + ' · ' + s.kind + ' · Cust', details: [s.note, s.test].filter(Boolean).join('\n\n'),
       paths: [], packages: [], hosts: [], tags: [], stats: { files: 1, loc: 0, repos: [], endpoints: 0 } })),

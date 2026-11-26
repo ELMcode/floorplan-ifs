@@ -3,11 +3,10 @@ import path from 'node:path';
 import { attributeOrigins, compilerGuards, marbleScopes } from './source-context.mjs';
 import { extractOracleModel, sqlCallArity } from './oracle-model.mjs';
 
-const modelKinds = new Set(['entity', 'enumeration', 'utility', 'client', 'projection', 'fragment', 'bo',
-  'report', 'offline', 'app', 'lobbyelement', 'lobbydatasource', 'analysismodel', 'analysisdatasource',
-  'dimension', 'fact', 'scheduling', 'sequence', 'outbound', 'xetrigger', 'searchdomain', 'workflow']);
-const sqlKinds = new Set(['plsql', 'plsvc', 'plsvt', 'pltst', 'views', 'storage', 'ddlsource', 'dmlsource',
-  'ddl', 'dml', 'clnsource', 'dbchange', 'upg', 'cdb', 'cre', 'ins', 'rdf', 'sql', 'api', 'apy', 'apv', 'tem', 'drp']);
+import { modelExtensions, sqlExtensions } from './artifact-kinds.mjs';
+
+const modelKinds = new Set(modelExtensions);
+const sqlKinds = new Set(sqlExtensions);
 const marbleKinds = new Set(['client', 'projection', 'fragment', 'bo', 'offline', 'app']);
 const ident = '[A-Za-z][\\w$#]*';
 const xmlName = '[A-Za-z][\\w$#]*';
