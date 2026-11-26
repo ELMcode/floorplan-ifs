@@ -1307,12 +1307,11 @@ let swallowClick = false; // A drag or pinch may produce a click. The next point
 svg.addEventListener('click', (e) => { if (swallowClick) { swallowClick = false; e.stopPropagation(); } }, true);
 svg.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
-  swallowClick = false;
   if (ev.pointerType === 'touch') {
     if (fingers.size >= 2) return; // a third finger is ignored
-    fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); vp.classList.remove('anim'); // a glide still running would keep moving the map under the finger
+    fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); swallowClick = false; vp.classList.remove('anim'); // a glide still running would keep moving the map under the finger
     if (fingers.size === 2) { if (drag?.moved) swallowClick = true; drag = null; svg.classList.remove('panning'); hideTip(); pinch = { ...pinchNow(), t: { ...state.t }, moved: false }; return; }
-  }
+  } else swallowClick = false;
   drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, tx: state.t.x, ty: state.t.y, moved: false };
 });
 window.addEventListener('pointermove', (ev) => {
