@@ -33,6 +33,7 @@ import { componentDetail } from './component-detail.mjs';
 import { continuousFileGraph } from './component-file-map.mjs';
 import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
+import { findReportedSources } from './evidence-source.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -45,6 +46,8 @@ const assets = new Map([
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
+  ...['upgrade-evidence', 'upgrade-import', 'config-reports', 'ifs-tools'].map(name =>
+    ['/' + name + '.mjs', [name + '.mjs', 'text/javascript; charset=utf-8']]),
   ['/oracle-evidence.mjs', ['oracle-evidence.mjs', 'text/javascript; charset=utf-8']],
   ['/oracle-panel.js', ['oracle-panel.js', 'text/javascript; charset=utf-8']],
   ['/projection-metadata.mjs', ['projection-metadata.mjs', 'text/javascript; charset=utf-8']],
@@ -136,6 +139,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let activeStudioReview;
   let replay, replayRun, replayProgress, replayError;
   let attachingDelivery = false, browsingDelivery = false;
+  let readingApiReport = false;
   config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
@@ -273,6 +277,37 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/api-diff-report') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before importing a report.' });
+      const release = integer(url.searchParams.get('release'));
+      const revision = integer(url.searchParams.get('generation'));
+      const index = indexes[release];
+      if (!index || running || revision !== generation || readingApiReport) {
+        return json(res, 409, { error: 'Wait for indexing or the current import to finish, then reopen Upgrade evidence.' });
+      }
+      if (req.headers['content-type'] !== 'application/octet-stream') return json(res, 415, { error: 'Select an IFS API Diff workbook.' });
+      const { analyzeApiDiffReport, API_DIFF_MAX_BYTES } = await import('./api-diff-report.mjs');
+      const length = integer(req.headers['content-length']);
+      if (!length || length > API_DIFF_MAX_BYTES) return json(res, 413, { error: 'Choose a non-empty workbook up to 32 MiB.' });
+      if (readingApiReport) return json(res, 409, { error: 'An API workbook is already being read.' });
+      readingApiReport = true;
+      try {
+        const chunks = [];
+        let size = 0;
+        for await (const part of req) {
+          size += part.length;
+          if (size > length) return json(res, 413, { error: 'The workbook exceeds the declared size.' });
+          chunks.push(part);
+        }
+        const result = await analyzeApiDiffReport(Buffer.concat(chunks), index, {
+          from: url.searchParams.get('from') || undefined, to: url.searchParams.get('to') || undefined
+        });
+        if (generation !== revision) return json(res, 409, { error: 'The index changed. Import the workbook again.' });
+        return json(res, 200, result);
+      } catch (error) {
+        return json(res, error.status === 400 ? 400 : 422, { error: error.status === 400 ? error.message : 'Could not read this API Diff workbook.' });
+      } finally { readingApiReport = false; }
+    }
     if (req.method === 'POST' && route === '/api/delivery-browse') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workspace first.' });
       if (process.platform !== 'win32' || browsingDelivery || upgradeStage(config, indexes) !== 'preparation') {
@@ -626,6 +661,21 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       if (integer(options.generation) !== generation) {
         return json(res, 409, { error: 'The index changed. Reopen the component.' });
       }
+    }
+    if (route === '/api/report-source' && integer(options.generation) === generation) {
+      const matches = findReportedSources(index, options.path, options.component);
+      const items = matches.slice(0, 25).map(file => ({ ...file,
+        diagnosticCount: index.issues[file.id].length, upgradeRisks: [], riskCount: 0 }));
+      if (comparison && release === 1) {
+        const byFile = new Map(items.map(file => [file.id, file]));
+        comparison.risks.forEach((risk, finding) => {
+          const file = byFile.get(risk.id);
+          if (!file) return;
+          file.riskCount++;
+          if (file.upgradeRisks.length < 5) file.upgradeRisks.push({ finding, reason: risk.reason || risk.code, line: risk.line });
+        });
+      }
+      payload = { total: matches.length, items };
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);

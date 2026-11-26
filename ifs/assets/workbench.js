@@ -29,7 +29,7 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
-  changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', blueprint: 'Blueprint' };
+  changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
 const kitUrl = 'https://marketplace.visualstudio.com/items?itemName=IFS.ifsclouddevelopmentkit';
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
@@ -209,6 +209,15 @@ async function renderResults() {
   const root = $('results');
   root.setAttribute('aria-busy', 'true');
   try {
+    if (state.view === 'evidence') {
+      const { evidenceWorkspace } = await import('/upgrade-evidence.mjs');
+      if (current !== state.resultRequest) return;
+      root.replaceChildren(evidenceWorkspace({
+        release: state.release, generation: state.generation, info: state.info,
+        showSource, selectArtifact, openFinding, setView, openEngines: () => $('engines').click()
+      }));
+      return;
+    }
     if (state.view === 'components') { await renderComponents(current); return; }
     if (state.view === 'trace') {
       await renderTrace(current);
@@ -361,7 +370,7 @@ function setView(view) {
   mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
     option(tab.dataset.view, tab.textContent.trim())));
   mobile.value = view;
-  $('filters').hidden = ['trace', 'routine', 'blueprint'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('filters').hidden = ['trace', 'routine', 'blueprint', 'evidence'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
   $('more-filters').open = false;
   $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
@@ -1384,6 +1393,7 @@ $('more-filters').addEventListener('keydown', event => {
 });
 for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('click', () => setView(tab.dataset.view));
 $('mobile-view').addEventListener('change', event => setView(event.target.value));
+$('compare-evidence').addEventListener('click', () => setView('evidence'));
 document.addEventListener('keydown', event => {
   if (state.focus && event.key === 'Escape' && !$('source').open && !$('engine-dialog').open &&
       !event.target.closest?.('input, select, textarea, [contenteditable]')) {

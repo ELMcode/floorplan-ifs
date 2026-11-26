@@ -85,6 +85,7 @@
           <div class="nav-label" aria-hidden="true">Plan &amp; verify</div>
           <button class="btn" type="button" data-view="changes" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-compare"></use></svg>Compare</button>
           <button class="btn" type="button" data-view="replay" aria-pressed="false" hidden><svg class="i" aria-hidden="true"><use href="#i-replay"></use></svg>Upgrade replay</button>
+          <button class="btn" type="button" data-view="evidence" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Upgrade evidence</button>
           <button class="btn" type="button" data-view="blueprint" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-plan"></use></svg>Blueprint</button>
         </div>
       </nav>
@@ -93,6 +94,7 @@
         <div id="triage" role="group" aria-label="Findings by severity" hidden></div>
         <div id="upgrade-guide" class="workflow-note" hidden>
           <p id="upgrade-stage-description"></p>
+          <button id="compare-evidence" type="button" class="link">Review official IFS reports</button>
           <details id="attach-delivery" hidden><summary>Add delivered Cust…</summary>
             <form id="delivery-form"><label>Delivered Cust folder<input id="delivery-path" type="text" required autocomplete="off" spellcheck="false"></label>
               <button id="delivery-browse" class="btn soft" type="button" hidden>Browse</button>
