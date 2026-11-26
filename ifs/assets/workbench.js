@@ -535,7 +535,7 @@ function detailSection(title, key, data, row) {
   return section;
 }
 
-function inspectionTabs(groups, frame, label = 'File details') {
+function inspectionTabs(groups, frame, label = 'File details', idPrefix = 'inspection') {
   const container = el('div', undefined, 'inspection-tabs');
   const list = el('div', undefined, 'inspection-tablist');
   list.setAttribute('role', 'tablist');
@@ -555,9 +555,9 @@ function inspectionTabs(groups, frame, label = 'File details') {
   container.append(list);
   for (const [i, group] of groups.entries()) {
     const tab = button(group.name, () => activate(group.name, false), 'link');
-    tab.id = 'inspection-tab-' + i;
+    tab.id = idPrefix + '-tab-' + i;
     const panel = group.panel;
-    panel.id ||= 'inspection-panel-' + i;
+    panel.id ||= idPrefix + '-panel-' + i;
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', panel.id);
     if (group.count !== undefined) tab.append(el('span', fmt(group.count), 'tab-count'));

@@ -30,7 +30,7 @@ try {
   await app.refresh(); app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   browser = await chromium.launch({ executablePath: process.env.FLOORPLAN_BROWSER });
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [], external = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
@@ -41,6 +41,17 @@ try {
   const tab = page.getByRole('button', { name: 'Contributors', exact: true });
   await tab.click();
   const results = page.locator('#results');
+  const authorsTab = results.getByRole('tab', { name: 'Comment authors' });
+  const gitTab = results.getByRole('tab', { name: 'Git commits' });
+  const findTab = results.getByRole('tab', { name: 'Find a comment' });
+  await page.getByRole('heading', { name: 'Contributors', exact: true }).waitFor();
+  await authorsTab.focus();
+  await authorsTab.press('ArrowRight');
+  assert.equal(await gitTab.getAttribute('aria-selected'), 'true');
+  await gitTab.press('End');
+  assert.equal(await findTab.getAttribute('aria-selected'), 'true');
+  await findTab.press('Home');
+  assert.equal(await authorsTab.getAttribute('aria-selected'), 'true');
   await results.getByText(/Partial results/).waitFor();
   assert.equal(await results.getByLabel('Contributor layer').inputValue(), 'Cust');
   const resume = Promise.withResolvers();
@@ -56,10 +67,18 @@ try {
   await results.getByRole('button', { name: 'Resume scan' }).click();
   await results.getByText(/1 comment without a named author/).waitFor();
   assert.equal(await results.locator('.history-authors tbody tr').count(), 25);
+  if (process.env.FLOORPLAN_CONTRIBUTORS_SCREENSHOT) {
+    await page.evaluate(() => { scrollTo(0, 0); return document.fonts.ready; });
+    await page.screenshot({ path: process.env.FLOORPLAN_CONTRIBUTORS_SCREENSHOT, animations: 'disabled' });
+  }
+  const tabsBox = await gitTab.boundingBox();
+  assert.ok(tabsBox.y >= 0 && tabsBox.y + tabsBox.height < 650, 'Contributor tabs should be visible on the first desktop screen.');
   await results.getByRole('button', { name: 'Next authors' }).click();
   assert.ok(await results.locator('.history-authors tbody tr').count() < 25);
   await results.getByLabel('Find a listed author').fill('Z');
   await results.getByRole('button', { name: 'Z', exact: true }).click();
+  assert.equal(await findTab.getAttribute('aria-selected'), 'true');
+  assert.equal(await results.getByLabel('Contributor layer').inputValue(), 'Cust');
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L3$/ }).click();
   await page.locator('#source-path').getByText(/Sample-Cust\.plsql · L3/).waitFor();
   await page.getByRole('button', { name: 'Close source' }).click();
@@ -72,13 +91,18 @@ try {
     return route.continue();
   });
   await results.getByLabel('Contributor layer').selectOption('Core');
+  await authorsTab.click();
   await results.getByRole('button', { name: 'CoreFixture' }).waitFor();
+  await gitTab.click();
   await results.getByText(/No self-contained Git repository/).waitFor();
   assert.equal(retries, 2);
   await results.getByLabel('Contributor layer').selectOption('all');
   await results.getByLabel('Contributor component').selectOption('SECOND');
+  assert.equal(await gitTab.getAttribute('aria-selected'), 'true');
+  await authorsTab.click();
   await results.getByRole('button', { name: 'CoreFixture' }).waitFor();
   await results.getByRole('button', { name: 'SecondFixture' }).waitFor();
+  await gitTab.click();
   await results.getByLabel('Git author', { exact: true }).selectOption('Git Fixture');
   await results.getByText(/Second component change/).waitFor();
   assert.equal(await results.getByText(/Add synthetic change comments/).count(), 0);
@@ -88,6 +112,10 @@ try {
   await page.getByRole('button', { name: 'Close source' }).click();
   await results.getByRole('button', { name: 'Second-Cust.plsql', exact: true }).click();
   await results.getByRole('heading', { name: 'Git commits for this file' }).waitFor();
+  const fileComments = results.getByRole('tab', { name: 'File comments' });
+  await gitTab.press('ArrowRight');
+  assert.equal(await fileComments.getAttribute('aria-selected'), 'true');
+  await results.getByRole('heading', { name: 'Change comments in this file' }).waitFor();
   await results.getByRole('button', { name: 'Back to contributors' }).click();
   await results.getByLabel('Contributor component').selectOption('DEMO');
   await results.getByText('Look up a file', { exact: true }).click();
@@ -97,6 +125,7 @@ try {
   await results.getByText(/Earlier names of this path/).waitFor();
   await results.getByRole('button', { name: 'Back to contributors' }).click();
   assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+  await findTab.click();
   await results.getByLabel('Ticket or author').fill('QA-111');
   await results.getByRole('button', { name: 'Search comments' }).click();
   await results.getByText('ticket: QA-111', { exact: true }).waitFor();

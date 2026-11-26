@@ -1,8 +1,8 @@
 'use strict';
 
-function openChangeHistory(file, release = state.release) {
+function openChangeHistory(file, release = state.release, tab = 'Git commits') {
   if (state.release < 0) return;
-  state.historyArtifact = { file, release, generation: state.generation };
+  state.historyArtifact = { file, release, generation: state.generation, tab };
   setView('contributors');
 }
 
@@ -36,6 +36,7 @@ function renderChangeHistory() {
   const saved = remembered?.release === release && remembered.generation === generation ? remembered :
     { layer: state.info.releases[release].layers.includes('Cust') ? 'Cust' : 'Core', component: '' };
   const filters = file ? {} : { layer: saved.layer, component: saved.component };
+  const frame = file ? selection : (state.contributorTabs ??= { tab: 'Comment authors' });
   function status(text) {
     const note = el('p', text); note.setAttribute('role', 'status'); return note;
   }
@@ -65,10 +66,13 @@ function renderChangeHistory() {
     });
   }
   const picker = el('details', undefined, 'tool-disclosure');
-  picker.append(el('summary', 'Look up a file'), indexPicker({ title: 'File history', release, selected: file?.path, pick: openChangeHistory }));
+  picker.append(el('summary', 'Look up a file'), indexPicker({ title: 'File history', release, selected: file?.path,
+    pick: (item, release) => openChangeHistory(item, release, ['Find a comment', 'File comments'].includes(frame.tab) ? 'File comments' : 'Git commits') }));
   main.append(picker);
   const authors = el('section'), git = el('section'), comments = el('section');
-  main.append(...(file ? [git, comments] : [authors, git, comments]));
+  const groups = [...(file ? [] : [{ name: 'Comment authors', panel: authors }]), { name: 'Git commits', panel: git },
+    { name: file ? 'File comments' : 'Find a comment', panel: comments }];
+  main.append(inspectionTabs(groups, frame, 'Contributor evidence', 'contributor'));
   $('results').replaceChildren(main);
 
   const form = el('form', undefined, 'controls');
@@ -76,7 +80,7 @@ function renderChangeHistory() {
   input.type = 'search'; input.minLength = 2; input.maxLength = 80; input.required = true;
   const submit = el('button', 'Search comments', 'btn primary'); submit.type = 'submit';
   queryLabel.append(input); form.append(queryLabel, submit);
-  const results = el('ol'), resultStatus = status('Search by ticket or author, or select an author above.');
+  const results = el('ol'), resultStatus = status('Search by ticket or author, or select a name in Comment authors.');
   const nextResults = button('Continue comment search', () => scan());
   nextResults.hidden = true;
   comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment evidence'));
@@ -117,7 +121,7 @@ function renderChangeHistory() {
       el('p', 'Names as written in change comments. A Cust file may retain comments inherited from Core. Select a name to inspect the source lines.'));
     const authorStatus = status(), names = el('div', undefined, 'history-authors');
     const counts = new Map();
-    const lookup = el('label', 'Find a listed author'), search = el('input');
+    const lookup = el('label', 'Find a listed author', 'author-lookup'), search = el('input');
     search.type = 'search'; lookup.append(search);
     const paging = el('div', undefined, 'row-actions'), range = el('span');
     let offset = 0;
@@ -135,7 +139,8 @@ function renderChangeHistory() {
       names.replaceChildren(fillTable(['Author', 'Layer', 'Components', 'Files', 'Comments'],
         matching.slice(offset, offset + 25).map(row => ({
           cells: [button(row.name, () => {
-            input.value = row.name; start({ author: row.name }); comments.scrollIntoView({ block: 'start' }); input.focus({ preventScroll: true });
+            $(comments.getAttribute('aria-labelledby')).click();
+            input.value = row.name; start({ author: row.name }); input.focus();
           }, 'link'), [...row.layers].sort().join(', '), [...row.components].sort().join(', '), fmt(row.files.size), fmt(row.count)]
         }))));
     }
