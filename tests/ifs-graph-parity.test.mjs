@@ -366,6 +366,10 @@ test('the effective generated Get includes active Cust derived getter dependenci
   assert.ok(edge?.effectiveOnly);
   assert.equal(index.files[edge.evidence.id].layer, 'Cust');
   assert.equal(edge.evidence.line, 3);
+  const active = symbol(index, 'Stock_Item_API.Get', 'Cust', 'generated-method');
+  const direct = inspectObject(index, active.ref, { direction: 'outgoing' }).items.find(link => link.other.name === 'Get_Ship_Code');
+  assert.equal(direct.line, 3);
+  assert.deepEqual(direct.evidence, { id: active.id, line: 3 });
 });
 
 test('qualifies a bare package reference as a call only when an indexed zero-argument routine fits', async t => {

@@ -10,7 +10,7 @@ function fixture(request, globals = {}) {
   const context = vm.createContext({ state, request, url: (route, options, release) => ({ route, options, release }),
     setView: view => { state.view = view; }, renderResults() {}, ...globals });
   vm.runInContext(script, context);
-  return { state, ...vm.runInContext('({ openRoutine, activateRoutine, closeRoutine, readRoutine, openInlineRoutine, closeInlineRoutine, pruneInlineRoutines, renderRoutine })', context) };
+  return { state, ...vm.runInContext('({ openRoutine, activateRoutine, closeRoutine, readRoutine, openInlineRoutine, closeInlineRoutine, pruneInlineRoutines, renderRoutine, compareRoutines, restoreRoutineHistory, resetRoutineReview })', context) };
 }
 
 test('routine tabs retain independent scenarios and closing the active tab preserves its neighbors', () => {
@@ -40,14 +40,14 @@ test('inline traces are independent, bounded, and forget only their closed subtr
   ui.openRoutine({ id: 1, line: 2, name: 'Root' });
   const root = ui.state.routineStack[0];
   const child = ui.openInlineRoutine(root, 'call:1', { id: 2, line: 4, name: 'Child' }, 1);
-  const nested = ui.openInlineRoutine(root, `${child.path}/call:2`, { id: 3, line: 5, name: 'Nested' }, 1);
+  const nested = ui.openInlineRoutine(root, `${child.inlinePath}/call:2`, { id: 3, line: 5, name: 'Nested' }, 1);
   const sibling = ui.openInlineRoutine(root, 'call:3', { id: 4, line: 6, name: 'Sibling' }, 1);
   assert.equal(child.selections['branch:1'], undefined);
   assert.equal(nested.selections['branch:1'], undefined);
   assert.equal(root.inline.size, 3);
-  ui.closeInlineRoutine(root, child.path);
-  assert.equal(root.inline.has(sibling.path), true);
-  assert.equal(root.inline.has(nested.path), false);
+  ui.closeInlineRoutine(root, child.inlinePath);
+  assert.equal(root.inline.has(sibling.inlinePath), true);
+  assert.equal(root.inline.has(nested.inlinePath), false);
   for (let i = 0; i < 11; i++) assert.ok(ui.openInlineRoutine(root, `call:limit:${i}`, { id: i + 5, line: 1, name: 'Leaf' }, 1));
   assert.equal(ui.openInlineRoutine(root, 'overflow', { id: 99, line: 1, name: 'Limit' }, 1), null);
 });
@@ -77,15 +77,15 @@ test('a different branch releases inline traces whose call sites are no longer p
   const nested = { id: 2, line: 3, name: 'Nested' };
   const active = { id: 3, line: 4, name: 'Active' };
   const old = ui.openInlineRoutine(root, 'call:19/1:2:3', nested, 1);
-  ui.openInlineRoutine(root, `${old.path}/call:20/1:3:4`, active, 1, old.path);
+  ui.openInlineRoutine(root, `${old.inlinePath}/call:20/1:3:4`, active, 1, old.inlinePath);
   const visible = ui.openInlineRoutine(root, 'call:30/1:3:4', active, 1);
   ui.pruneInlineRoutines(root, root, [{ id: 'call:30', targets: [active] }]);
-  assert.deepEqual([...root.inline.keys()], [visible.path]);
+  assert.deepEqual([...root.inline.keys()], [visible.inlinePath]);
 });
 
 function testDocument() {
   class Element {
-    constructor(tag, text = '') { Object.assign(this, { tag, textContent: text, childNodes: [], events: new Map() }); }
+    constructor(tag, text = '', className = '') { Object.assign(this, { tag, textContent: text, className, childNodes: [], events: new Map() }); }
     get isConnected() { return this.root || this.parent?.isConnected || false; }
     append(...nodes) { for (const node of nodes) { node.parent = this; this.childNodes.push(node); } }
     replaceChildren(...nodes) { for (const node of this.childNodes) delete node.parent; this.childNodes = []; this.append(...nodes); }
@@ -99,7 +99,7 @@ function testDocument() {
   results.root = true;
   return { results, globals: {
     $: () => results,
-    el: (tag, text) => new Element(tag, text),
+    el: (tag, text, className) => new Element(tag, text, className),
     button(text, action) { const item = new Element('button', text); item.addEventListener('click', action); return item; },
     choose(text, options, value) {
       const label = new Element('label', text);
@@ -148,4 +148,95 @@ test('opening an inline callee and a separate tab keeps their branch views indep
   await settle();
   assert.equal(ui.state.routineStack.length, 2);
   assert.ok(exists('Alternative action'));
+});
+
+test('a pinned trace can be compared across releases and restored by browser history', async () => {
+  const { results, globals } = testDocument();
+  const frames = [{}];
+  const history = {
+    get state() { return frames.at(-1); },
+    replaceState(value) { frames[frames.length - 1] = value; },
+    pushState(value) { frames.push(value); },
+  };
+  const sources = [];
+  const ui = fixture(async ({ options, release }) => ({ routine: { label: 'Get quantity' },
+    source: { id: options.id, line: options.line, path: 'read/Inventory.plsql', layer: release ? 'Cust' : 'Core' },
+    rows: [] }), { ...globals, history, showSource: (...args) => sources.push(args) });
+  ui.state.info = { releases: [{ label: '23R2' }, { label: '25R2' }] };
+  const render = current => { ui.state.resultRequest = current; return ui.renderRoutine(current); };
+  const action = name => results.find(node => node.tag === 'button' && node.textContent === name);
+  ui.state.generation = 83;
+  ui.resetRoutineReview();
+  ui.openRoutine({ id: 8, name: 'Get', line: 2, path: 'read/Inventory.plsql' }, 0);
+  const older = ui.state.routineStack[0];
+  await render(1);
+  action('Pin for comparison').fire('click');
+  ui.state.release = 1;
+  ui.resetRoutineReview();
+  ui.openRoutine({ id: 8, name: 'Get', line: 2 }, 1);
+  const newer = ui.state.routineStack[1];
+  assert.equal(ui.state.routinePinned, older.key);
+  await render(2);
+  assert.ok(results.find(node => node.textContent.startsWith('Pinned · 23R2') && node.textContent.includes('read/Inventory.plsql')));
+  action('Compare with pinned').fire('click');
+  await render(3);
+  const comparison = results.find(node => node.className === 'routine-comparison');
+  assert.equal(comparison.childNodes.length, 2);
+  assert.ok(comparison.childNodes[0].find(node => node.textContent.startsWith('23R2 · Core')));
+  assert.ok(comparison.childNodes[1].find(node => node.textContent.startsWith('25R2 · Cust')));
+  comparison.childNodes[0].find(node => node.textContent === 'Open declaration').fire('click');
+  comparison.childNodes[1].find(node => node.textContent === 'Open declaration').fire('click');
+  assert.deepEqual(sources, [[8, 2, 0], [8, 2, 1]]);
+  assert.equal(ui.state.routineComparison.left, older.key);
+  assert.equal(ui.state.routineComparison.right, newer.key);
+  assert.equal(ui.restoreRoutineHistory(frames[0].routineReview), true);
+  assert.equal(ui.state.routineComparison, undefined);
+  assert.equal(ui.state.routineActive, newer.key);
+  assert.equal(ui.restoreRoutineHistory(frames[1].routineReview), true);
+  assert.equal(ui.state.routineComparison.left, older.key);
+  await render(4);
+  action('Close comparison').fire('click');
+  assert.equal(ui.state.routineStack.length, 2);
+  assert.equal(ui.state.routinePinned, older.key);
+  ui.state.generation++;
+  ui.resetRoutineReview();
+  assert.equal(ui.restoreRoutineHistory(frames[1].routineReview), false);
+  assert.equal(ui.state.routineStack.length, 0);
+});
+
+test('a verified Core base can be opened directly without changing the pinned routine', async () => {
+  const { results, globals } = testDocument();
+  const target = { id: 4, name: 'Posting', line: 6, path: 'ledger/Posting.plsql', layer: 'Core', action: 'trace' };
+  const ui = fixture(async ({ options }) => {
+    if (options.id === 2) return { routine: { label: 'Cust posting' }, coreBase: target, rows: [{
+      kind: 'call', line: 8, id: 'call:8', depth: 0, label: 'super', base: true, reachable: true, targets: [target],
+    }] };
+    return { routine: { label: 'Other routine' }, rows: [] };
+  }, globals);
+  const render = current => { ui.state.resultRequest = current; return ui.renderRoutine(current); };
+  ui.openRoutine({ id: 7, line: 3, name: 'Unrelated' });
+  ui.state.routinePinned = ui.state.routineActive;
+  const pin = ui.state.routinePinned;
+  ui.openRoutine({ id: 2, name: 'Posting', line: 4, layer: 'Cust' });
+  await render(1);
+  assert.ok(results.find(node => node.textContent === 'Compare with Core base'));
+  results.find(node => node.textContent === 'Compare super with Core').fire('click');
+  assert.equal(ui.state.routinePinned, pin);
+  assert.equal(ui.state.routineComparison.type, 'core');
+  await render(2);
+  assert.ok(results.find(node => node.textContent === 'Cust and Core base traces'));
+  assert.ok(!results.find(node => node.textContent === 'Compare with Core base'));
+  ui.closeRoutine(ui.state.routineComparison.right);
+  assert.equal(ui.state.routineComparison, undefined);
+  assert.ok(ui.state.routineStack.some(entry => entry.key === pin));
+});
+
+test('searching beyond the trace tab limit keeps the pinned routine available', () => {
+  const ui = fixture();
+  ui.openRoutine({ id: 1, line: 2, name: 'Pinned' });
+  ui.state.routinePinned = ui.state.routineActive;
+  for (let id = 2; id <= 16; id++) ui.openRoutine({ id, line: 3, name: 'Routine ' + id });
+  assert.equal(ui.state.routineStack.length, 12);
+  assert.ok(ui.state.routineStack.some(entry => entry.key === ui.state.routinePinned));
+  assert.equal(ui.state.routineStack.at(-1).id, 16);
 });

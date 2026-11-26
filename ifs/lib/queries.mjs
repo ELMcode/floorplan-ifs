@@ -345,13 +345,18 @@ function only(items) {
 
 export function listChanges(comparison, filters = {}) {
   const risks = filters.view === 'risks';
+  const records = risks ? comparison.risks : comparison.items;
   const q = filters.q?.trim().toLowerCase();
-  const items = (risks ? comparison.risks : comparison.items).filter(item =>
+  const items = records.filter(item =>
     (!filters.layer || filters.layer === item.layer) &&
     (!filters.status || filters.status === (risks ? item.code : item.status)) &&
     (!q || [item.component, item.name, item.file, item.member, item.oldPath, item.newPath]
       .some(value => value?.toLowerCase().includes(q))));
-  return { ...page(items, filters), before: comparison.before, after: comparison.after,
+  const result = page(items, filters);
+  if (risks && filters.withFindingIndex === '1') {
+    result.items = result.items.map(item => ({ ...item, findingIndex: records.indexOf(item) }));
+  }
+  return { ...result, before: comparison.before, after: comparison.after,
     changeCount: comparison.items.length, riskCount: comparison.risks.length };
 }
 

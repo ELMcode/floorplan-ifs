@@ -53,6 +53,22 @@ async function launchFixture(t) {
   return { root, origin, generation, get, data };
 }
 
+test('expired or missing map links provide a route back to the current release', async t => {
+  const { origin, generation } = await launchFixture(t);
+  for (const [query, code, heading] of [
+    ['generation=' + (generation + 1), 409, 'The index changed'],
+    ['level=files&component=ABSENT', 404, 'Map unavailable'],
+    ['release=999', 404, 'Release unavailable'],
+  ]) {
+    const res = await fetch(origin + '/map?' + query);
+    assert.equal(res.status, code);
+    assert.match(res.headers.get('Content-Type'), /text\/html/);
+    const page = await res.text();
+    assert.ok(page.includes(heading) && page.includes('href="/"'));
+  }
+  assert.match((await fetch(origin + '/api/components?generation=' + (generation + 1))).headers.get('Content-Type'), /json/);
+});
+
 test('live component detail preserves every layered declaration and exposes exact verified source anchors', async t => {
   const { root, origin, generation, get, data } = await launchFixture(t);
   const response = await data({ section: 'connections' });
@@ -148,14 +164,14 @@ test('component details lazily load keyboard tabs and restore filter, release an
       if (query.section === 'artifacts') return { total: 1, offset: 0, items: [{ id: 22, name: 'Shop', path: 'Shop.projection', layer: 'Core' }] };
       const items = query.section === 'connections' && query.component === 'SHOP'
         ? [{ component: 'USED', type: 'STATIC', line: 5, indexed: true, source: { id: 7, path: 'shop/deploy.ini', layer: 'Core' } }] : [];
-      return { total: items.length, offset: 0, items };
+      return { component: query.component, total: items.length, offset: 0, items };
     },
     showSource: (...args) => shown.push(args),
   });
   const asset = name => readFile(new URL('../ifs/assets/' + name, import.meta.url), 'utf8');
-  const [details, workbench] = await Promise.all([asset('component-details.js'), asset('workbench.js')]);
+  const [details, workbench, focus] = await Promise.all([asset('component-details.js'), asset('workbench.js'), asset('finding-context.js')]);
   const range = (start, end) => workbench.slice(workbench.indexOf(start), workbench.indexOf(end));
-  vm.runInContext(details + range('let inspectionSession,', 'function inspectorHeading(')
+  vm.runInContext(focus + details + range('let inspectionSession,', 'function inspectorHeading(')
     + range('function inspectionTabs(', 'function detailRow('), context);
 
   const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
@@ -167,9 +183,12 @@ test('component details lazily load keyboard tabs and restore filter, release an
   assert.equal(tabList.attributes['aria-label'], 'Component details');
   assert.equal(heading.children[1].textContent, 'SHOP');
   assert.match(actions.children[1].href, /component=SHOP&level=files$/);
-  connections.children[0].children[3].click();
+  const graph = connections.children.find(child => child.attributes['aria-label'] === 'Component context');
+  assert.equal(graph.children[1].children[0].children[1].children[1].textContent, 'Declared STATIC');
+  const table = connections.children.find(child => child.tag === 'table');
+  table.children[3].click();
   assert.deepEqual(shown, [[7, 5, 0]]);
-  connections.children[0].children[0].click();
+  table.children[0].click();
   await flush();
   assert.equal(state.focus.component, 'USED');
   navigate(0);

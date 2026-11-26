@@ -146,19 +146,10 @@ function statusLayer(layer) {
   return el('span', layer, 'layer ' + layer.toLowerCase());
 }
 
-function findingLabel(item) {
+function findingLabel(item, release = state.release) {
   const caption = (labels[item.code] ?? item.code) + (item.dismissed ? ' · dismissed' : '');
   const main = el('div');
-  const release = state.release;
-  if (Number.isSafeInteger(item.issueIndex) && item.issueIndex >= 0) {
-    const link = anchor(caption, url('/', { view: 'issues', id: item.id, finding: item.issueIndex }, release), 'link');
-    link.addEventListener('click', event => {
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      event.preventDefault();
-      selectFinding(item.id, item.issueIndex, release);
-    });
-    main.append(link);
-  } else main.textContent = caption;
+  main.append(findingEntry(caption, 'diagnostic', item.issueIndex, release, item.id));
   if (item.severity) main.append(el('span', item.severity, 'severity ' + item.severity));
   return main;
 }
@@ -200,10 +191,11 @@ async function renderResults() {
       if (filters.view === 'recent') { filters.view = 'changes'; filters.layer = 'Cust'; }
       filters.status = $('status-filter').value;
       if (filters.view === 'risks') {
+        filters.withFindingIndex = '1';
         columns = ['Risk', 'Cust artifact', 'Evidence'];
         row = item => {
-          const risk = el('div', forecastLabel(item));
-          risk.append(el('small', item.reason));
+          const risk = el('div');
+          risk.append(findingEntry(forecastLabel(item), 'upgrade', item.findingIndex, 1), el('small', item.reason));
           const actions = el('div', undefined, 'row-actions');
           actions.append(button('Cust · L' + item.line, () => showSource(item.id, item.line, 1), 'link'));
           if (item.before !== null) actions.append(button('Before', () => selectArtifact(item.before, 0), 'link'));
@@ -343,17 +335,17 @@ function closeDetail() {
 function beginInspection(next) {
   const prior = state.focus;
   if (prior && prior.kind === next.kind && prior.release === next.release && prior.id === next.id && prior.ref === next.ref &&
-      prior.finding === next.finding && prior.component === next.component) return prior;
+      prior.finding === next.finding && prior.findingType === next.findingType && prior.component === next.component) return prior;
   if (!prior) {
     inspectionOrigin = { element: document.activeElement, y: window.scrollY };
     inspectionSession = crypto.randomUUID();
-    history.replaceState({ inspectionSession, position: -1 }, '');
+    history.replaceState({ ...history.state, inspectionSession, position: -1 }, '');
     inspectionFrames = [];
   }
   inspectionFrames.splice(++inspectionIndex);
   const frame = { ...next, offsets: {} };
   inspectionFrames.push(frame);
-  history.pushState({ inspectionSession, position: inspectionIndex }, '');
+  history.pushState({ ...history.state, inspectionSession, position: inspectionIndex }, '');
   state.focus = frame;
   state.offsets = frame.offsets;
   document.body.classList.add('inspecting');
@@ -384,6 +376,8 @@ function inspectorNavigation() {
 window.addEventListener('popstate', event => {
   if (!inspectionSession || event.state?.inspectionSession !== inspectionSession) {
     if (state.focus) closeDetail();
+    if (event.state?.routineReview && $('source').open) $('source').close();
+    restoreRoutineHistory(event.state?.routineReview);
     return;
   }
   if ($('source').open) $('source').close();
@@ -399,6 +393,7 @@ window.addEventListener('popstate', event => {
   $('detail').focus({ preventScroll: true });
   if (frame.kind === 'object') selectObject(frame, frame.release, frame.options);
   else if (frame.kind === 'component') loadComponentDetails(frame);
+  else if (frame.kind === 'finding') loadFindingContext(frame, true);
   else loadDetail();
 });
 
@@ -419,14 +414,6 @@ async function selectArtifact(id, release = state.release, line) {
   }
   await loadDetail();
   if (line !== undefined && state.focus === frame) showSource(id, line, release);
-}
-
-async function selectFinding(id, finding, release = state.release) {
-  const frame = beginInspection({ id, release, kind: 'artifact', finding, tab: 'Findings' });
-  frame.tab = 'Findings';
-  frame.offsets.issueOffset = Math.floor(finding / 10) * 10;
-  await loadDetail();
-  if (state.focus === frame) $('selected-finding')?.focus();
 }
 
 function detailSection(title, key, data, row) {
@@ -680,8 +667,8 @@ async function loadDetail(sectionId) {
       name: m.name, line: m.line, kind: m.kind }, release), 'link'), m.kind + (m.annotation ? ' · @' + m.annotation : '') +
       (m.signature ? ' · ' + m.signature : ''), button('L' + m.line, () => showSource(id, m.line, release), 'link'));
     const issue = (i, position) => {
-      const title = el('div', labels[i.code] ?? i.code);
-      const selected = state.focus.finding === data.issues.offset + position;
+      const title = el('div');
+      title.append(findingEntry(labels[i.code] ?? i.code, 'diagnostic', data.issues.offset + position, release, id));
       if (i.severity || i.reason || i.message) title.append(el('small', [i.severity, i.reason ?? i.message].filter(Boolean).join(' · ')));
       const evidenceLinks = el('div', undefined, 'row-actions');
       for (const e of i.evidence ?? []) {
@@ -703,7 +690,7 @@ async function loadDetail(sectionId) {
         }
         title.append(related);
       }
-      const guide = findingReviewBlock(i, file, selected);
+      const guide = findingReviewBlock(i, file, false);
       if (guide) title.append(guide);
       const toggle = button(i.dismissed ? 'Restore finding' : 'Dismiss finding', async () => {
         toggle.disabled = true;
@@ -714,13 +701,7 @@ async function loadDetail(sectionId) {
         } catch (error) { title.append(el('small', error.message)); toggle.disabled = false; }
       }, 'link');
       title.append(el('br'), toggle);
-      const row = detailRow(title, i.name, button('L' + i.line, () => showSource(id, i.line, release), 'link'));
-      if (selected) {
-        row.id = 'selected-finding';
-        row.tabIndex = -1;
-        row.setAttribute('aria-current', 'true');
-      }
-      return row;
+      return detailRow(title, i.name, button('L' + i.line, () => showSource(id, i.line, release), 'link'));
     };
     const database = el('section');
     if (data.databaseRelations?.length) {
@@ -892,7 +873,7 @@ async function setRelease(release) {
   state.offset = 0;
   state.traceFrom = null;
   state.traceTo = null;
-  state.routineStack = [];
+  resetRoutineReview();
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;
   $('release').value = release;
@@ -946,16 +927,19 @@ async function setRelease(release) {
     }).catch(() => {});
   }
   initial.delete('object');
-  if (initial.has('id') && Number(initial.get('generation')) === state.generation) {
-    const id = Number(initial.get('id'));
+  if (Number(initial.get('generation')) === state.generation) {
+    const id = /^\d+$/.test(initial.get('id') ?? '') ? Number(initial.get('id')) : undefined;
     const finding = /^\d+$/.test(initial.get('finding') ?? '') ? Number(initial.get('finding')) : undefined;
-    if (Number.isSafeInteger(id) && id >= 0) {
-      if (Number.isSafeInteger(finding)) selectFinding(id, finding, release);
+    const findingType = initial.get('findingType');
+    if (Number.isSafeInteger(finding) && ['upgrade', 'forecast'].includes(findingType)) openFinding(findingType, finding, release);
+    else if (Number.isSafeInteger(id)) {
+      if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
       else selectArtifact(id);
     }
   }
   initial.delete('id');
   initial.delete('finding');
+  initial.delete('findingType');
 }
 
 function updateMap() {
@@ -1024,7 +1008,9 @@ function renderEngines() {
       state.info = await request('/api/state');
       updateEngineIndicator();
       renderEngines();
-      if (state.focus && state.focus.kind !== 'object') await loadDetail();
+      if (state.focus?.kind === 'finding') await loadFindingContext(state.focus);
+      else if (state.focus?.kind === 'component') loadComponentDetails(state.focus);
+      else if (state.focus && state.focus.kind !== 'object') await loadDetail();
     } catch (error) { status.textContent = error.message; refresh.disabled = false; }
   });
   refresh.disabled = !state.info;

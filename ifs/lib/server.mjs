@@ -8,6 +8,7 @@ import { checkIndexedInputs, indexRelease, prepareCache, readSource } from './in
 import { decode } from './parse.mjs';
 import { compareReleases, componentSummary, describeArtifact, impact, linkOccurrences, listChanges, listIssues, searchArtifacts, shortestPath } from './queries.mjs';
 import { renderIfsMap } from './map.mjs';
+import { fileNeighbors } from './file-trail.mjs';
 import { sourceDiff } from './diff.mjs';
 import { askArtifact } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
@@ -24,6 +25,7 @@ import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
 import { componentDirectory } from './components.mjs';
 import { componentDetail } from './component-detail.mjs';
+import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -37,6 +39,7 @@ const assets = new Map([
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
+  ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
   ['/floorplan/theme.js', [new URL('theme.js', floorplanAssets), 'text/javascript; charset=utf-8']],
@@ -59,6 +62,16 @@ function send(res, status, type, body) {
 
 function json(res, status, payload) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
+}
+
+function mapNotice(res, status, heading, message, refresh = false) {
+  res.setHeader('Content-Security-Policy', policy);
+  if (refresh) { res.setHeader('Refresh', '4'); res.setHeader('Retry-After', '4'); }
+  return send(res, status, 'text/html; charset=utf-8', '<!doctype html><html lang="en"><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + heading + ' · Floorplan IFS</title>' +
+    '<link rel="stylesheet" href="/floorplan/design.css"><link rel="stylesheet" href="/workbench.css">' +
+    '<script src="/floorplan/theme.js"></script><main class="shell"><section class="hero"><div><h1>' + heading +
+    '</h1><p>' + message + '</p><a class="btn soft" href="/">Open IFS workbench</a></div></section></main></html>');
 }
 
 function revealFolder(folder) {
@@ -303,8 +316,17 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     const options = Object.fromEntries(url.searchParams);
     const release = integer(options.release) ?? indexes.length - 1;
     const index = indexes[release];
-    if (!index) return json(res, 404, { error: 'This release is not indexed.' });
+    if (!index) {
+      if (route === '/map' && !options.export) {
+        if (running && (options.release === undefined || config[release])) {
+          return mapNotice(res, 503, 'Preparing the map', 'The release index is loading. This page will retry automatically.', true);
+        }
+        return mapNotice(res, 404, 'Release unavailable', 'Open an indexed release from the workbench.');
+      }
+      return json(res, 404, { error: 'This release is not indexed.' });
+    }
     if (options.generation !== undefined && integer(options.generation) !== generation) {
+      if (route === '/map' && !options.export) return mapNotice(res, 409, 'The index changed', 'Reopen this map from the current release to see its verified sources.');
       return json(res, 409, { error: 'The index was rebuilt. Reopen this result from the workbench.' });
     }
     const id = integer(options.id);
@@ -459,6 +481,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
       }
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
+    if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);
     if (route === '/api/symbols') payload = searchSymbols(index, options);
     if (route === '/api/object' && integer(options.generation) === generation) payload = inspectObject(index, options.ref, options);
     if (route === '/api/object-impact' && integer(options.generation) === generation) payload = objectImpact(index, options.ref, options);
@@ -466,6 +489,17 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     if (route === '/api/snapshot-status') payload = await checkIndexedInputs(index).catch(() => ({ fresh: false, inaccessible: 1 }));
     if (route === '/api/issues') payload = listIssues(index, options, reviews?.size ? (file, issue) => reviews.get(reviewKey(index, file, issue)) : undefined);
     if (route === '/api/changes' && comparison) payload = listChanges(comparison, options);
+    if (route === '/api/finding-context' && integer(options.generation) === generation) {
+      const finding = integer(options.finding);
+      const kind = options.kind;
+      const item = kind === 'diagnostic' && indexed() ? index.issues[id]?.[finding] :
+        kind === 'upgrade' ? comparison?.risks[finding] : kind === 'forecast' ? replay?.rows[finding] : undefined;
+      payload = findingContext(indexes, { kind, release, id, item });
+      if (payload && kind === 'diagnostic') {
+        const note = reviews?.get(reviewKey(index, index.files[id], item));
+        if (note !== undefined) Object.assign(payload.finding, { dismissed: true, reviewNote: note });
+      }
+    }
     if (route === '/api/diff' && comparison && integer(options.generation) === generation) {
       const before = integer(options.before), after = integer(options.after);
       if (before === undefined && after === undefined) return json(res, 404, { error: 'Select an indexed file change.' });
@@ -514,7 +548,8 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         lines: lines.slice(start, line + 12).map(value => value.length > 1600 ? value.slice(0, 1600) + '…' : value),
         editor: fileUrl(path.join(index.roots[file.layer], file.path)) + ':' + line });
     }
-    if (route === '/map' && (options.id === undefined || indexed()) &&
+    if (route === '/map' && (options.trail === undefined || (indexed() && options.ref === undefined && options.target === undefined)) &&
+        (options.id === undefined || indexed()) &&
         (options.ref === undefined || integer(options.generation) === generation)) {
       const html = renderIfsMap(index, release, generation, { ...options, id, target, localAi: Boolean(localAi) });
       if (html) {
@@ -523,6 +558,7 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
         return send(res, 200, 'text/html; charset=utf-8', html);
       }
     }
+    if (route === '/map' && !options.export) return mapNotice(res, 404, 'Map unavailable', 'The selected files or path could not be found in this release.');
     return payload ? json(res, 200, payload) : json(res, 404, { error: 'This result does not exist in the current index.' });
   }
 

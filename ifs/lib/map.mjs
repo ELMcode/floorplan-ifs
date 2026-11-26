@@ -2,12 +2,22 @@ import { renderMap } from '../../skills/floorplan/scripts/lib/map-page.mjs';
 import { componentSummary, impact, shortestPath } from './queries.mjs';
 import { objectImpact } from './symbols.mjs';
 import { componentFileMap } from './component-file-map.mjs';
+import { verifiedFileTrail } from './file-trail.mjs';
+import { mapArchitecture } from './map-layers.mjs';
 
 const kinds = { call: 'call', action: 'call', 'action-implementation': 'call', component: 'config',
   layers: 'config', read: 'data', write: 'data' };
 const front = new Set(['client', 'fragment', 'app', 'offline', 'lobbyelement']);
 const database = new Set(['entity', 'enumeration', 'views', 'storage', 'ddlsource', 'dmlsource', 'cre', 'upg', 'cdb']);
 const extension = new URL('../assets/ifs-map.js', import.meta.url);
+const layersExtension = new URL('../assets/ifs-map-layers.js', import.meta.url);
+
+function fileArchitecture(index, files, identify) {
+  const records = files.map(file => [identify(file.id), file]);
+  const pairs = files.flatMap(file => index.out[file.id].filter(edge => edge.kind === 'layers')
+    .map(edge => ({ from: identify(file.id), to: identify(edge.target) })));
+  return mapArchitecture(records, pairs);
+}
 
 function toLink(edges, identify) {
   const links = new Map();
@@ -35,11 +45,14 @@ export function renderIfsMap(index, release, generation, options) {
   const filesByNode = {};
   const home = '/?release=' + release;
   const componentHome = name => home + '&view=components&inspectComponent=' + encodeURIComponent(name);
-  let nodes, links, summary, fileScope, flows = [], loc = 0, fileCount = 0;
+  let nodes, links, summary, fileScope, architecture, flows = [], loc = 0, fileCount = 0;
   if (options.ref !== undefined) {
     const graph = objectImpact(index, options.ref, options);
     if (!graph) return null;
     const ids = new Map(graph.nodes.map((record, id) => [record.ref, 'n:object-' + id]));
+    architecture = mapArchitecture(graph.nodes.map(record => [ids.get(record.ref), record]),
+      graph.links.filter(edge => !edge.ambiguous && (edge.kind === 'overrides' || edge.kind === 'layers'))
+        .map(edge => ({ from: ids.get(edge.from), to: ids.get(edge.to) })));
     nodes = graph.nodes.map((record, id) => {
       const ref = ids.get(record.ref);
       items[ref] = home + '&view=objects&object=' + encodeURIComponent(record.ref) + '&generation=' + generation +
@@ -56,32 +69,35 @@ export function renderIfsMap(index, release, generation, options) {
   } else if (options.id !== undefined) {
     const origin = index.files[options.id];
     if (!origin) return null;
-    const trace = options.target === undefined ? null : shortestPath(index, options.id, options.target);
-    if (options.target !== undefined && !trace) return null;
+    const trace = options.trail !== undefined ? verifiedFileTrail(index, origin.id, options.trail) :
+      options.target === undefined ? null : shortestPath(index, options.id, options.target);
+    if ((options.trail !== undefined || options.target !== undefined) && !trace) return null;
     const graph = trace ? { nodes: trace.nodes.map((id, distance) => ({ ...index.files[id], distance })), links: trace.links } :
       impact(index, options.id, options);
     const identify = id => 'n:artifact-' + id;
+    architecture = fileArchitecture(index, graph.nodes, identify);
     nodes = graph.nodes.map(file => {
       loc += file.lines;
       items[identify(file.id)] = home + '&id=' + file.id + '&generation=' + generation;
       filesByNode[identify(file.id)] = file.id;
       const kind = front.has(file.kind) ? 'frontend' : database.has(file.kind) ? 'database' : 'backend';
-      return node('artifact-' + file.id, file.name + '.' + file.kind, kind,
+      return node('artifact-' + file.id, file.path.split('/').pop(), kind,
         file.component + ' · ' + file.layer + (file.id === origin.id ? ' · focus' : ' · ' + file.distance + ' hops'), 1, file.lines);
     });
     links = toLink(graph.links, identify);
     summary = origin.name + ' · ' + origin.component + ' · ' + index.label +
-      (trace ? ' · shortest dependency path' : ' · ' + graph.direction + ' · depth ' + graph.depth) +
+      (trace?.steps ? ' · selected dependency path' : trace ? ' · shortest dependency path' : ' · ' + graph.direction + ' · depth ' + graph.depth) +
       (graph.truncated ? ' · bounded view, narrow the filters to inspect more' : '');
     fileCount = nodes.length;
     if (trace && trace.nodes.length > 1) flows = [{ id: 'ifs-path', title: 'Dependency path', description: 'Follow the resolved references.',
       steps: trace.nodes.map((id, i) => ({ ref: identify(id), title: index.files[id].name,
-        note: i ? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
+        note: i ? trace.steps?.[i - 1] ?? trace.links[i - 1].kind + ' · ' + trace.links[i - 1].name + ' · L' + trace.links[i - 1].line : 'Start here' })) }];
   } else if (options.level === 'files') {
     const scoped = componentFileMap(index, options);
     if (!scoped) return null;
     fileScope = scoped.scope;
     const identify = id => 'n:artifact-' + id;
+    architecture = fileArchitecture(index, scoped.files, identify);
     nodes = scoped.files.map(file => {
       filesByNode[identify(file.id)] = file.id;
       items[identify(file.id)] = home + '&id=' + file.id + '&generation=' + generation;
@@ -136,12 +152,15 @@ export function renderIfsMap(index, release, generation, options) {
     meta: { rootName: 'IFS Cloud', root: null, audience: 'developer', agent: 'none', repos: [],
       counts: { files: fileCount, loc, unassigned: 0 }, ...(offline ? { exported: { at: new Date().toISOString() } } : {
         flowScope: [generation, release, options.ref ?? options.id ?? options.component ?? 'overview', options.direction, options.depth,
+          options.target, options.trail,
           ...(fileScope ? ['files', fileScope.page, options.layer, options.q, options.kinds, options.relations, options.neighbors] : [])].join('|') }) },
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
     ...(offline ? {} : { ifs: { home: options.component ? componentHome(options.component) : home,
-      items, filesByNode, release, generation, localAi: options.localAi, fileScope } })
+      items, filesByNode, release, generation, localAi: options.localAi, fileScope, architecture } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
-    extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [extension])] });
+    extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
+      new URL('../assets/ifs-map-walk.js', import.meta.url), extension, ...(architecture ? [layersExtension] : []),
+    ])] });
 }

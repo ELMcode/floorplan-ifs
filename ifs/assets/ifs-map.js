@@ -1,7 +1,34 @@
 (() => {
   const map = window.Floorplan;
   const cfg = map.graph.ifs;
-  map.addHeaderButton({ label: 'IFS workbench', title: 'Return to the IFS workbench', onClick: () => location.assign(cfg.home) });
+  const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+  const review = source?.get('findingType');
+  const fromFinding = ['diagnostic', 'upgrade', 'forecast'].includes(review) &&
+    /^\d+$/.test(source.get('finding') ?? '') && /^\d+$/.test(source.get('reviewRelease') ?? '') &&
+    /^\d+$/.test(source.get('id') ?? '');
+  const back = map.addHeaderButton({ label: fromFinding ? 'Back to finding' : 'IFS workbench', icon: fromFinding ? 'left' : 'home',
+    title: fromFinding ? 'Return to this finding and its source evidence' : 'Return to the IFS workbench', onClick() {
+      if (!fromFinding) { location.assign(cfg.home); return; }
+      const params = new URLSearchParams({ release: source.get('reviewRelease'), generation: cfg.generation,
+        view: { diagnostic: 'issues', upgrade: 'changes', forecast: 'replay' }[review], findingType: review, finding: source.get('finding') });
+      if (review === 'diagnostic') params.set('id', source.get('id'));
+      location.assign('/?' + params);
+    } });
+  if (back) {
+    const style = document.createElement('style');
+    style.textContent = `
+      header .hr { max-width:100% }
+      @media (min-width:1000px) {
+        header { display:flex; flex-wrap:wrap; height:auto; min-height:64px; padding-block:6px; gap:4px 12px }
+        header .hl { flex:1 1 160px; overflow:hidden }
+        header .brand { flex:none }
+        header .hc { flex:1 1 190px; min-width:60px; max-width:460px }
+        header #search-btn { width:100%; min-width:0 }
+        header #search-btn .st { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+        header .hr { flex:0 1 auto; flex-wrap:wrap; margin-left:auto }
+      }`;
+    document.head.append(style);
+  }
   if (cfg.fileScope) {
     const scope = cfg.fileScope;
     const current = new URL(location.href);
@@ -54,18 +81,23 @@
     const css = document.createElement('style');
     css.textContent = '.ifs-map-filters{display:grid;gap:12px}.ifs-map-filters label{display:grid;gap:4px}.ifs-map-filters :is(input,select){font:inherit;color:var(--text);background:var(--surface);padding:6px;border:1px solid var(--hair-2);border-radius:5px}.ifs-map-filters label:last-child{display:flex;align-items:center;gap:8px}';
     document.head.append(css);
-    if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', onClick: () => visit(new URL(current), scope.page - 1) });
-    if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', onClick: () => visit(new URL(current), scope.page + 1) });
+    if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', icon: 'left', onClick: () => visit(new URL(current), scope.page - 1) });
+    if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', icon: 'right', onClick: () => visit(new URL(current), scope.page + 1) });
   }
-  map.addHeaderButton({ label: 'Export', title: 'Download an offline copy of this graph', onClick() {
+  map.addHeaderButton({ label: 'Export', svg: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
     location.assign(local);
   } });
   map.addPanelSection('item', target => {
     const item = cfg.items[target];
     if (!item) return null;
-    return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button></div></div>',
-      bind(el) { el.querySelector('button').onclick = () => location.assign(item); } };
+    const file = cfg.filesByNode[target];
+    return { top: true, html: '<div class="sec"><div class="actions"><button class="btn soft" data-ifs-detail>Open in IFS workbench</button>' +
+      (file !== undefined ? '<button class="btn soft" data-ifs-walk>Follow file links</button>' : '') + '</div></div>',
+      bind(el) {
+        el.querySelector('[data-ifs-detail]').onclick = () => location.assign(item);
+        if (file !== undefined) el.querySelector('[data-ifs-walk]').onclick = () => window.ifsFileWalk(file, map.query.brief(target)?.name);
+      } };
   });
   map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, mode, progress, signal }) => {
     const index = map.query;

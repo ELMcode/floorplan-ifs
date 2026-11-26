@@ -156,11 +156,14 @@ export function listReplay(replay, options = {}) {
   const integer = (value, fallback) => Number.isSafeInteger(+value) && +value >= 0 ? +value : fallback;
   const offset = integer(options.offset, 0);
   const limit = Math.min(200, Math.max(1, integer(options.limit, 40)));
+  const items = filtered.slice(offset, offset + limit);
   const { rows, edits, continuity, ...summary } = replay;
   const continuitySummary = continuity ? {
     target: continuity.target, scanned: continuity.scanned, substantive: continuity.substantive,
     empty: continuity.empty, incomplete: continuity.incomplete, counts: continuity.counts,
     operationCoverage: continuity.operationCoverage, operationCounts: continuity.operationCounts,
   } : null;
-  return { ...summary, continuity: continuitySummary, total: filtered.length, offset, items: filtered.slice(offset, offset + limit) };
+  return { ...summary, continuity: continuitySummary, total: filtered.length, offset,
+    items: showEdits || showContinuity || options.withFindingIndex !== '1' ? items :
+      items.map(item => ({ ...item, findingIndex: selected.indexOf(item) })) };
 }

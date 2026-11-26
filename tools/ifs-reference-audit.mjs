@@ -89,8 +89,9 @@ export function compareReferenceEdges(reference, index) {
   function compare(sourcesOfKind) {
     const result = { relationships: count(), exactSourceDeclarations: count(), targetArtifacts: count(),
       targetDeclarations: count(), referenceTargetsWithoutDefinition: count(), verifiedTargetAlternatives: count(),
-      exactLocations: count(), differences: [] };
+      exactLocations: count(), exactEvidenceAnchors: count(), differences: [] };
     const usedLocations = new Set();
+    const usedAnchors = new Set();
     for (const edge of reference.edges) {
       const source = nodes.get(edge.from), target = nodes.get(edge.to);
       if (!source || !target || !edge.from.startsWith(sourcesOfKind)) continue;
@@ -104,11 +105,12 @@ export function compareReferenceEdges(reference, index) {
       const declarations = artifacts.filter(item => targets.some(target =>
         target.path === artifactOf(item.other) && target.line === item.other.line));
       const occurrence = pathAt(edge);
-      const matchingLocations = (targets.length ? declarations : match).flatMap(item => {
+      const locationKeys = items => items.flatMap(item => {
         const location = locationOf(item);
         if (location.path !== occurrence.path || location.line !== occurrence.line) return [];
         return [[item.from, item.to, item.kind, location.path, location.line].join('|')];
       });
+      const matchingLocations = locationKeys(targets.length ? declarations : match);
       const exact = matchingLocations.find(key => !usedLocations.has(key));
       if (exact) usedLocations.add(exact);
 
@@ -134,6 +136,9 @@ export function compareReferenceEdges(reference, index) {
         verifiedAlternative = alternatives.length === selected.size;
         record(result.verifiedTargetAlternatives, verifiedAlternative);
       }
+      const anchor = (verifiedAlternative ? locationKeys(match) : matchingLocations).find(key => !usedAnchors.has(key));
+      if (anchor) usedAnchors.add(anchor);
+      record(result.exactEvidenceAnchors, anchor);
       const status = !sources.length ? 'source-declaration-unmapped'
         : !sameName.length ? 'direct-edge-missing'
         : !match.length ? 'different-relationship'

@@ -209,18 +209,83 @@ function routineEntry(item, release) {
   return { ...item, key: routineKey(item, release), release, selections: {}, effect: 'all' };
 }
 
-function openRoutine(item, release = state.release, origin) {
+function addRoutine(item, release, origin) {
   const key = routineKey(item, release);
   const entries = state.routineStack ?? [];
-  if (!entries.some(entry => entry.key === key)) {
-    state.routineStack = [...entries, { ...routineEntry(item, release), origin, path: '', inline: new Map() }].slice(-12);
-  }
+  const existing = entries.find(entry => entry.key === key);
+  if (existing) return existing;
+  const entry = { ...routineEntry(item, release), origin, inlinePath: '', inline: new Map() };
+  const protectedKeys = [state.routinePinned, state.routineComparison?.left, state.routineComparison?.right, key];
+  const stack = [...entries, entry];
+  if (stack.length > 12) stack.splice(stack.findIndex(candidate => !protectedKeys.includes(candidate.key)), 1);
+  state.routineStack = stack;
+  return entry;
+}
+
+function routineFrame() {
+  return { generation: state.generation, active: state.routineActive, pinned: state.routinePinned,
+    comparison: state.routineComparison };
+}
+
+function rememberRoutineFrame(previous) {
+  if (typeof history === 'undefined') return;
+  history.replaceState({ ...history.state, routineReview: previous }, '');
+  history.pushState({ routineReview: routineFrame() }, '');
+}
+
+function restoreRoutineHistory(frame) {
+  if (!frame || frame.generation !== state.generation) return false;
+  const open = new Set((state.routineStack ?? []).map(entry => entry.key));
+  if (!open.has(frame.active)) return false;
+  state.routineActive = frame.active;
+  state.routinePinned = open.has(frame.pinned) ? frame.pinned : undefined;
+  const comparison = frame.comparison;
+  state.routineComparison = comparison && open.has(comparison.left) && open.has(comparison.right) ? comparison : undefined;
+  setView('routine');
+  return true;
+}
+
+function resetRoutineReview() {
+  if (state.routineGeneration === state.generation) return;
+  state.routineGeneration = state.generation;
+  state.routineStack = [];
+  state.routineActive = state.routinePinned = state.routineComparison = undefined;
+  state.focusRoutineComparison = false;
+}
+
+function singleRoutine(key) {
+  const previous = state.routineComparison && routineFrame();
+  state.routineComparison = undefined;
   state.routineActive = key;
+  if (previous) rememberRoutineFrame(previous);
+}
+
+function compareRoutines(left, right, type = 'pinned') {
+  if (!left || !right || left.key === right.key) return;
+  const previous = routineFrame();
+  state.routineActive = left.key;
+  state.routineComparison = { left: left.key, right: right.key, type };
+  state.focusRoutineComparison = true;
+  rememberRoutineFrame(previous);
+  renderResults();
+}
+
+function compareCoreRoutine(entry, target) {
+  const left = addRoutine(entry, entry.release, entry.origin);
+  if (left !== entry && entry.inlinePath) {
+    left.effect = entry.effect;
+    Object.assign(left.selections, entry.selections);
+  }
+  compareRoutines(left, addRoutine(target, entry.release), 'core');
+}
+
+function openRoutine(item, release = state.release, origin) {
+  singleRoutine(addRoutine(item, release, origin).key);
   setView('routine');
 }
 
 function activateRoutine(key) {
-  state.routineActive = key;
+  singleRoutine(key);
   renderResults();
 }
 
@@ -229,6 +294,12 @@ function closeRoutine(key) {
   const index = entries.findIndex(entry => entry.key === key);
   if (index < 0) return;
   state.routineStack = entries.filter(entry => entry.key !== key);
+  if (state.routinePinned === key) state.routinePinned = undefined;
+  const comparison = state.routineComparison;
+  if (comparison?.left === key || comparison?.right === key) {
+    state.routineComparison = undefined;
+    state.routineActive = comparison.left === key ? comparison.right : comparison.left;
+  }
   if (state.routineActive === key) state.routineActive = (entries[index - 1] ?? entries[index + 1])?.key;
   renderResults();
 }
@@ -236,18 +307,18 @@ function closeRoutine(key) {
 function openInlineRoutine(root, path, target, release, callerPath = '') {
   if (!root.inline.has(path)) {
     if (root.inline.size >= 12) return null;
-    root.inline.set(path, { ...routineEntry(target, release), path, callerPath });
+    root.inline.set(path, { ...routineEntry(target, release), inlinePath: path, callerPath });
   }
   return root.inline.get(path);
 }
 
-const inlinePath = (entry, row, target) => [entry.path, row.id, routineKey(target, entry.release)].filter(Boolean).join('/');
+const inlinePath = (entry, row, target) => [entry.inlinePath, row.id, routineKey(target, entry.release)].filter(Boolean).join('/');
 
 function pruneInlineRoutines(root, entry, rows) {
   if (!root.inline.size) return;
   const active = new Set(rows.flatMap(row => (row.targets ?? []).map(target => inlinePath(entry, row, target))));
   for (const [path, child] of root.inline) {
-    if (child.callerPath === entry.path && !active.has(path)) closeInlineRoutine(root, path);
+    if (child.callerPath === entry.inlinePath && !active.has(path)) closeInlineRoutine(root, path);
   }
 }
 
@@ -319,9 +390,11 @@ function renderRoutine(current) {
   box.append(resolution.label);
   const tabs = el('nav', undefined, 'routine-tabs');
   tabs.setAttribute('aria-label', 'Open traces');
+  const multipleReleases = new Set(entries.map(entry => entry.release)).size > 1;
   for (const entry of entries) {
     const tab = el('span', undefined, 'routine-tab');
-    const caption = (entry.artifact ? entry.artifact + '.' : '') + entry.name + (entry.layer ? ' · ' + entry.layer : '') + ' · L' + entry.line;
+    const caption = [(multipleReleases ? routineReleaseLabel(entry) : ''),
+      (entry.artifact ? entry.artifact + '.' : '') + entry.name, entry.layer, 'L' + entry.line].filter(Boolean).join(' · ');
     const select = button(caption, () => activateRoutine(entry.key), entry === active ? 'primary' : undefined);
     select.setAttribute('aria-pressed', String(entry === active));
     const close = button('×', () => closeRoutine(entry.key), 'link');
@@ -330,6 +403,44 @@ function renderRoutine(current) {
     tabs.append(tab);
   }
   box.append(tabs);
+  const selection = state.routineComparison;
+  const left = entries.find(entry => entry.key === selection?.left);
+  const right = entries.find(entry => entry.key === selection?.right);
+  if (left && right) {
+    const heading = el('div', undefined, 'routine-review-heading');
+    const title = el('h3', selection.type === 'core' ? 'Cust and Core base traces' : 'Trace comparison');
+    title.setAttribute('tabindex', '-1');
+    heading.append(title,
+      button('Close comparison', () => activateRoutine(state.routineActive)));
+    const columns = el('div', undefined, 'routine-comparison');
+    const panels = [[left, 'First trace'], [right, 'Second trace']].map(([entry, label]) => {
+      const panel = el('section', undefined, 'routine-panel routine-comparison-panel');
+      panel.setAttribute('aria-label', label);
+      return panel;
+    });
+    columns.append(...panels);
+    box.append(heading, columns);
+    if (state.focusRoutineComparison) {
+      state.focusRoutineComparison = false;
+      title.focus?.({ preventScroll: true });
+    }
+    return Promise.all(panels.map((panel, index) => {
+      const entry = index ? right : left;
+      return renderRoutinePanel(panel, entry, current, entry, [entry.key]);
+    }));
+  }
+  const pinned = entries.find(entry => entry.key === state.routinePinned);
+  const compare = el('div', undefined, 'row-actions routine-compare-controls');
+  compare.append(button(pinned === active ? 'Unpin trace' : 'Pin for comparison', () => {
+    state.routinePinned = pinned === active ? undefined : active.key;
+    renderResults();
+  }));
+  if (pinned) {
+    const label = routineDisplayIdentity(pinned);
+    compare.append(el('span', 'Pinned · ' + label, 'routine-identity'));
+    if (pinned !== active) compare.append(button('Compare with pinned', () => compareRoutines(pinned, active), 'primary'));
+  }
+  box.append(compare);
   if (active.origin) {
     const origin = el('div', undefined, 'row-actions');
     origin.append(button('Call site in ' + active.origin.name + ' · L' + active.origin.line,
@@ -342,6 +453,14 @@ function renderRoutine(current) {
   const panel = el('section', undefined, 'routine-panel');
   box.append(panel);
   return renderRoutinePanel(panel, active, current, active, [active.key]);
+}
+
+function routineReleaseLabel(entry) {
+  return state.info?.releases?.[entry.release]?.label ?? 'Release ' + (entry.release + 1);
+}
+
+function routineDisplayIdentity(entry) {
+  return [routineReleaseLabel(entry), entry.layer, entry.path ?? entry.artifact ?? entry.name, 'L' + entry.line].filter(Boolean).join(' · ');
 }
 
 function inlineTrace(root, entry, row, target, current, ancestors) {
@@ -362,7 +481,7 @@ function inlineTrace(root, entry, row, target, current, ancestors) {
       closeInlineRoutine(root, path);
       panel.replaceChildren();
     } else if (!panel.childNodes.length) {
-      const opened = openInlineRoutine(root, path, target, entry.release, entry.path);
+      const opened = openInlineRoutine(root, path, target, entry.release, entry.inlinePath);
       if (opened) renderRoutinePanel(panel, opened, current, root, [...ancestors, key]);
       else panel.append(el('p', 'Close another inline trace or open this routine in a tab.'));
     }
@@ -375,10 +494,17 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
   const top = el('div', undefined, 'pagination');
   const title = el('strong', entry.name);
   top.append(title, filters.label);
+  const identity = el('div', undefined, 'row-actions routine-source');
+  const source = el('span', routineDisplayIdentity(entry), 'routine-identity');
+  const coreActions = el('div', undefined, 'row-actions routine-core-actions');
+  identity.append(source, button('Open declaration', () => {
+    const location = data?.source ?? entry;
+    showSource(location.id, location.line, entry.release);
+  }, 'link'));
   const list = el('ol', undefined, 'routine-steps');
   const status = el('p');
   status.setAttribute('role', 'status');
-  panel.replaceChildren(top, status, list);
+  panel.replaceChildren(top, identity, coreActions, status, list);
   let data, requestVersion = 0;
   const draw = () => {
     const select = filters.input.value;
@@ -404,6 +530,9 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
           if (source) showSource(target.id, target.line, entry.release);
           else openRoutine(target, entry.release, { key: root.key, id: entry.id, name: entry.name, line: row.line });
         }, 'link'));
+        if (!state.routineComparison && row.base && data.coreBase?.id === target.id && data.coreBase.line === target.line) {
+          content.append(button('Compare super with Core', () => compareCoreRoutine(entry, data.coreBase), 'link'));
+        }
         if (!source) {
           const child = inlineTrace(root, entry, row, target, current, ancestors);
           if (child) line.append(child);
@@ -424,6 +553,11 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
       data = result;
       pruneInlineRoutines(root, entry, result.rows);
       title.textContent = result.routine.label;
+      source.textContent = routineDisplayIdentity({ ...entry, ...result.source });
+      coreActions.replaceChildren();
+      if (!state.routineComparison && result.coreBase) {
+        coreActions.append(button('Compare with Core base', () => compareCoreRoutine(entry, result.coreBase)));
+      }
       status.textContent = result.truncated ? 'This trace is bounded. Open the declaration for the surrounding code.' :
         result.rows.length ? '' : 'No executable effects found in this routine.';
       status.hidden = !status.textContent;
@@ -473,7 +607,8 @@ async function renderReplay(current) {
     if (initialState?.progress) { run.disabled = true; follow(); }
     return;
   }
-  const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView, limit: 35, offset: state.offset }));
+  const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView,
+    limit: 35, offset: state.offset, withFindingIndex: 1 }));
   if (current !== state.resultRequest) return;
   const views = [['forecasts', 'Forecast alerts'], ['edits', 'Observed Cust changes']];
   if (data.continuity) views.push(['delivery-continuity', 'Delivery Continuity readiness']);
@@ -604,7 +739,8 @@ async function renderReplay(current) {
     else if (item.newCore !== null) proofs.append(button('Target Core', () => showSource(item.newCore, item.afterLine, 1), 'link'));
     if (item.oldCust !== null || item.newCust !== null) proofs.append(button('Cust diff', () => showDiff({
       before: item.oldCust, after: item.newCust, beforeLine: item.oldCustLine, afterLine: item.newCustLine }), 'link'));
-    const finding = el('div', forecastLabel(item));
+    const finding = el('div');
+    finding.append(findingEntry(forecastLabel(item), 'forecast', item.findingIndex, 1));
     if (item.reason) finding.append(el('small', item.reason));
     return { cells: [finding, name, status, proofs] };
   });

@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import { shopApp, scanAndBuild, cleanup } from './helpers.mjs';
 
@@ -39,7 +40,30 @@ test('a tap does not leave a hover tooltip over the details, and a tooltip stays
   assert.match(html, /tip\.style\.left = Math\.max\(8, x\) \+ 'px'; tip\.style\.top = Math\.max\(8, y\) \+ 'px';/);
 });
 
-test('none of this changes a mouse: the glide is only cancelled for a finger, and a mouse drag keeps its original one-time click guard', () => {
-  assert.match(html, /if \(ev\.pointerType === 'touch'\) swallowClick = true; else svg\.addEventListener\('click', \(e\) => e\.stopPropagation\(\), \{ capture: true, once: true \}\)/);
-  assert.match(html, /svg\.addEventListener\('click', \(\) => select\(null\)\);/);
+test('a mouse drag suppresses its generated click once and never consumes the next gesture', () => {
+  const dragCode = html.slice(html.indexOf('let drag = null;'), html.indexOf('// two fingers:'));
+  const callbacks = {};
+  const list = { add() {}, remove() {} };
+  const svg = { classList: list, addEventListener(type, fn, capture) { callbacks[capture ? 'capture-' + type : type] = fn; } };
+  vm.runInNewContext(dragCode, { svg, window: svg, state: { t: { x: 0, y: 0 } },
+    vp: { classList: { remove() { assert.fail('A mouse gesture stopped the glide'); } } },
+    setT() {}, hideTip() {}, select() {} });
+  const mouse = { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 0, clientY: 0 };
+  const dragOnce = () => {
+    callbacks.pointerdown(mouse);
+    callbacks.pointermove({ ...mouse, clientX: 10 });
+    callbacks.pointerup(mouse);
+  };
+  const clickSuppressed = () => {
+    let suppressed = false;
+    callbacks['capture-click']({ stopPropagation() { suppressed = true; } });
+    return suppressed;
+  };
+  dragOnce();
+  assert.equal(clickSuppressed(), true);
+  assert.equal(clickSuppressed(), false);
+  dragOnce();
+  callbacks.pointerdown(mouse);
+  callbacks.pointerup(mouse);
+  assert.equal(clickSuppressed(), false);
 });
