@@ -450,6 +450,8 @@ dialog header div { flex: 1; }
 .engine-details details { min-width: 0; overflow-wrap: anywhere; }
 .engine-details details h3 { margin: 10px 0 4px; }
 .engine-details details ul { margin: 0; padding-left: 1.25rem; }
+.engine-download-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; color: var(--text-2); font-size: 12px; }
+.engine-download-progress progress { max-width: 100%; accent-color: var(--text); }
 
 @media (max-width: 1060px) {
   .workspace { grid-template-columns: 160px minmax(0, 1fr); gap: 14px; }

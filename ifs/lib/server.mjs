@@ -125,7 +125,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let scanController;
   let asking = false;
   let validating = false;
-  let installing = false;
+  let installing;
   let studioEngines = [], studioDesktop, discoveringStudio;
   const studioSelections = new Map();
   let activeStudioReview;
@@ -366,9 +366,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       }
       if (installing) return json(res, 409, { error: 'Another generator is being installed.' });
       const startedGeneration = generation, priorChoice = studioSelections.get(release);
-      installing = true;
+      installing = { release, target, build, phase: 'connect' };
       try {
-        await installStudio({ offer, discovery, roots: indexes.flatMap(index => Object.values(index.roots)), signal: AbortSignal.timeout(180000) });
+        await installStudio({ offer, discovery, roots: indexes.flatMap(index => Object.values(index.roots)),
+          signal: AbortSignal.timeout(15 * 60 * 1000), onProgress: event => Object.assign(installing, event) });
+        installing.phase = 'register';
         if (discoveringStudio) await discoveringStudio;
         await refreshStudio();
         const copy = studioEngines[release]?.selectionInfo?.installed.find(copy => copy.location === 'Workbench cache' &&
@@ -382,9 +384,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       } catch (error) {
         const reason = { STUDIO_SIGNATURE: 'The Kit signature check failed.', STUDIO_TARGET: 'The generator reported a different release.',
           STUDIO_INSTALL_BUILD: 'The generator build differs from the saved catalogue. Update the catalogue in the Development Kit.',
+          STUDIO_DOWNLOAD: 'The generator download was empty, incomplete, or exceeded the permitted size.',
+          STUDIO_DOWNLOAD_HTTP: 'IFS returned HTTP ' + error.status + ' while downloading the generator. Refresh the Development Kit catalogue and retry.',
           CACHE_OVERLAP: 'The engine cache overlaps a configured source directory.' }[error.code];
         return json(res, 502, { error: reason ?? 'Installation failed. Check access to the official IFS download and the installed Kit verifier, then retry.' });
-      } finally { installing = false; }
+      } finally { installing = undefined; }
     }
     if (req.method === 'POST' && route === '/api/studio/refresh') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS validation token.' });
@@ -420,7 +424,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
-        upgradeStage: upgradeStage(config, indexes),
+        upgradeStage: upgradeStage(config, indexes), generatorInstall: installing,
         canBrowseFolders: process.platform === 'win32',
         replay: upgradeStage(config, indexes) === 'delivery' ? { ready: Boolean(replay), progress: replayProgress, error: replayError } : null,
         releases: indexes.map((index, i) => ({ label: index.label, stats: index.stats, layers: Object.keys(index.roots), ...studioMetadata(i),

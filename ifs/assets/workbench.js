@@ -1053,6 +1053,24 @@ function enginePicker(selection, index, update) {
   return section;
 }
 
+function showEngineDownload(job) {
+  const active = job && 'install-' + job.release + '-' + job.target + '-' + job.build;
+  for (const button of document.querySelectorAll('#engine-details [data-installable]')) {
+    button.disabled = Boolean(job) || button.dataset.installable !== 'true';
+    const progress = $(button.id + '-progress');
+    progress.hidden = button.id !== active;
+    if (progress.hidden) continue;
+    const bar = progress.querySelector('progress');
+    const size = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+    const text = job.phase === 'download' ? 'Downloading ' + size(job.received) + (job.total ? ' of ' + size(job.total) : '') :
+      { connect: 'Connecting to IFS…', verify: 'Checking build, signature and runtime target…', register: 'Selecting the verified generator…' }[job.phase];
+    if (job.phase === 'download' && job.total) { bar.max = job.total; bar.value = job.received; }
+    else bar.removeAttribute('value');
+    bar.setAttribute('aria-valuetext', text);
+    progress.querySelector('span').textContent = text;
+  }
+}
+
 function engineCatalog(releases, update) {
   const catalog = el('details');
   catalog.append(el('summary', 'Installed engines and IFS download catalogue'));
@@ -1085,12 +1103,20 @@ function engineCatalog(releases, update) {
     for (const release of eligible) {
       const exists = release.studioSelection.installed.some(copy => copy.location === 'Workbench cache' && copy.target === offer.target && copy.build === offer.build);
       if (exists) { row.append(' · Installed in workbench'); continue; }
+      const job = { release: release.index, target: offer.target, build: offer.build, phase: 'connect' };
       const install = button('Install and use for ' + release.label, () => update(install,
-        url('/api/studio/install', { target: offer.target, build: offer.build }, release.index), 'Downloading and verifying the IFS generator…'));
+        url('/api/studio/install', { target: offer.target, build: offer.build }, release.index), 'Installing the IFS generator…', job));
       install.id = 'install-' + release.index + '-' + offer.target + '-' + offer.build;
+      install.dataset.installable = String(Boolean(release.studioSelection.canInstall));
       install.disabled = !release.studioSelection.canInstall;
       if (install.disabled) install.title = 'Install Java 11+ and the official Development Kit signature verifier first.';
-      row.append(' ', install);
+      const progress = el('div', undefined, 'engine-download-progress');
+      progress.id = install.id + '-progress';
+      progress.hidden = true;
+      const bar = el('progress');
+      bar.setAttribute('aria-label', 'IFS generator installation');
+      progress.append(bar, el('span'));
+      row.append(' ', install, progress);
     }
     return row;
   }), 'Open the IFS Cloud Development Kit to check available targets.');
@@ -1134,11 +1160,13 @@ function renderEngines() {
   official.rel = 'noopener noreferrer';
   const status = el('p');
   status.setAttribute('role', 'status');
-  async function update(control, route, progress = 'Checking installed engines…') {
+  async function update(control, route, progress = 'Checking installed engines…', job) {
     control.disabled = true;
     status.textContent = progress;
+    if (job) { state.pendingEngineInstall = job; showEngineDownload(job); }
     try {
       const result = await request(route, { method: 'POST', headers: { 'x-ifs-token': state.info.token } });
+      if (job) state.pendingEngineInstall = undefined;
       state.info = await request('/api/state');
       updateEngineIndicator();
       renderEngines();
@@ -1149,7 +1177,11 @@ function renderEngines() {
       if (state.focus?.kind === 'finding') await loadFindingContext(state.focus);
       else if (state.focus?.kind === 'component') loadComponentDetails(state.focus);
       else if (state.focus && state.focus.kind !== 'object') await loadDetail();
-    } catch (error) { status.textContent = error.message; control.disabled = false; }
+    } catch (error) {
+      if (job) { state.pendingEngineInstall = undefined; showEngineDownload(); }
+      $('engine-action-status').textContent = error.message;
+      control.disabled = false;
+    }
   }
   const refresh = button('Refresh local engines', () => update(refresh, '/api/studio/refresh'));
   status.id = 'engine-action-status';
@@ -1157,6 +1189,7 @@ function renderEngines() {
   refresh.disabled = !state.info;
   controls.append(refresh, official);
   body.append(engineCatalog(items, update), help, controls, status);
+  showEngineDownload(state.info?.generatorInstall ?? state.pendingEngineInstall);
 }
 
 function engineDescription(release, engine) {
@@ -1181,6 +1214,7 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
+    if ($('engine-dialog').open) showEngineDownload(data.generatorInstall ?? state.pendingEngineInstall);
     $('cancel-scan').hidden = !data.canCancel;
     $('reveal-cache').hidden = !data.hasCache;
     if (!data.canCancel) $('cancel-scan').disabled = false;
