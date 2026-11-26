@@ -1,10 +1,10 @@
 import { parseUpgradeReport } from './upgrade-import.mjs';
 import { createConfigReportSection } from './config-reports.mjs';
-import { toolsGuide } from './ifs-tools.mjs';
+import { guideRelease, toolsGuide } from './ifs-tools.mjs';
 
 const types = {
   'build-place': ['Build Place impact', '.json', 'Choose the customization impact JSON exported by Release Update Studio.'],
-  readiness: ['Studio readiness', '.csv', 'Choose the 25R2 Readiness Tool CSV exported by Developer Studio.'],
+  readiness: ['Studio readiness for Delivery Continuity', '.csv', 'Choose the CSV exported by the Developer Studio readiness test for the framework introduced in 25R2.'],
   api: ['API changes', '.xlsm,.xlsx', 'Choose an API Diff workbook from the IFS Developer Portal.']
 };
 let session;
@@ -143,6 +143,7 @@ export function evidenceWorkspace(ctx) {
 
 function makeWorkspace(ctx) {
   const releaseName = ctx.info.releases[ctx.release].label;
+  const edition = guideRelease(ctx.info.releases[ctx.release]);
   const root = node('div', null, 'evidence-workspace');
   const records = [];
   let active = null, deployed = null;
@@ -155,7 +156,9 @@ function makeWorkspace(ctx) {
   const importBox = disclosure('Import an official report');
   importBox.open = true;
   const form = node('form', null, 'evidence-form');
-  const kind = select(Object.entries(types).map(([value, [title]]) => [value, title]));
+  const kind = select(Object.entries(types)
+    .filter(([value]) => value !== 'readiness' || edition.readiness)
+    .map(([value, [title]]) => [value, title]));
   const file = node('input');
   file.type = 'file';
   file.required = true;
@@ -164,11 +167,10 @@ function makeWorkspace(ctx) {
   const cust = select(ctx.info.releases.map((release, i) => [String(i), release.label]));
   cust.value = String(ctx.info.releases.length === 2 ? 0 : ctx.release);
   const from = node('input'), to = node('input');
-  from.placeholder = 'e.g. 23R2 GA'; to.placeholder = 'e.g. 25R2 SU6';
-  const labels = ctx.info.releases.map(release => release.label.trim());
-  const recognizable = /^(?:\d{2}\.[12]\.\d{1,3}|\d{2}R[12](?:\s*(?:GA|SU\s*\d{1,3}))?)$/i;
-  if (labels.length === 2 && labels[0] !== labels[1] && labels.every(value => recognizable.test(value))) {
-    [from.value, to.value] = labels;
+  from.placeholder = to.placeholder = 'Release with optional GA or SU';
+  const bounds = ctx.info.releases.map(release => guideRelease(release).apiBound);
+  if (bounds.length === 2 && bounds[0] !== bounds[1] && bounds.every(Boolean)) {
+    [from.value, to.value] = bounds;
   }
   apiOptions.append(label('Indexed Cust to check', cust), label('From (optional)', from), label('Through (optional)', to));
   const scope = node('p', 'Blank bounds include all transitions in this workbook. Check the included releases before using its results.');
@@ -214,7 +216,7 @@ function makeWorkspace(ctx) {
   shelf.append(node('h3', 'Reports in this review'), register, detail, exportReview);
   const config = disclosure('Read a deployed Configuration Analyzer result');
   const toolPanel = disclosure('IFS tools and downloads');
-  toolPanel.append(toolsGuide());
+  toolPanel.append(toolsGuide(edition));
   function refresh() {
     const buttons = records.map(record => {
       const button = action(record.file, () => { active = record; refresh(); });

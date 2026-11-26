@@ -15,7 +15,7 @@ function release(value, defaultRelease = '') {
   if (numeric) text = numeric[1] + 'R' + numeric[2] + ' SU' + (numeric[3] ?? 0);
   if (defaultRelease && /^(?:GA|SU|SERVICE UPDATE)/.test(text)) text = defaultRelease + ' ' + text;
   const match = /^(\d\d)R([12])(?:\s*(?:GA|(?:SU|SERVICE\s+UPDATE)\s*(\d{1,3})))?$/.exec(text);
-  if (!match) throw invalidWorkbook('Use a release such as 24R2 GA or 25R2 SU6.');
+  if (!match) throw invalidWorkbook('Use a release in YYR1 or YYR2 format, optionally followed by GA or SU and its number.');
   const base = match[1] + 'R' + match[2], su = Number(match[3] ?? 0);
   return { base, label: base + ' ' + (su ? 'SU' + su : 'GA'), order: (Number(match[1]) * 2 + Number(match[2])) * 1000 + su };
 }
