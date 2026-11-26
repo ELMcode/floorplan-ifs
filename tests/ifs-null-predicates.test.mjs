@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parseArtifact } from '../ifs/lib/parse.mjs';
 
 function scan(body) {
   return parseArtifact('sales/source/sales/Review-Cust.plsql', 'plsql', 'Cust', Buffer.from(body)).nullComparisons ?? [];
 }
+
+test('preserves every line of the independently labelled Core and Cust cases', async () => {
+  for (const [name, expected] of [
+    ['HeldPredicates.plsql', [10, 13, 17, 18, 21, 24, 25, 28, 32]],
+    ['HeldLoop-Cust.plsql', [7, 13, 14, 16, 17, 20]],
+  ]) {
+    const bytes = await readFile(new URL('./fixtures/ifs-null/' + name, import.meta.url));
+    const record = parseArtifact('demo/source/demo/database/' + name, 'plsql', name.includes('-Cust') ? 'Cust' : 'Core', bytes);
+    assert.deepEqual(record.nullComparisons, expected);
+  }
+});
 
 test('anchors literal NULL equality on either side in PL/SQL branch and loop conditions', () => {
   const source = ['IF x_ = NULL THEN', '  NULL;', 'ELSIF NULL <> x_ THEN', '  NULL;', 'END IF;',
