@@ -70,3 +70,73 @@ test('marks source changes and read failures without treating unavailable source
   assert.equal(await inspectDeliveryContinuity(before, delivered, { label: 'planning', core }), null);
   assert.equal(await inspectDeliveryContinuity(before, delivered, { label: '25.1.9', core }), null);
 });
+
+test('separates exact operation occurrences, changed literals and prior target locations across script types', async t => {
+  const baselineCore = await fixture(t, { 'sample/Install.upg': "UPDATE sample_tab SET state = 'Done' WHERE id = 1;" });
+  const deliveredCore = await fixture(t, {
+    'sample/Install.upg': "-- existing operation\nupdate sample_tab set state = 'Done' where id = 1;",
+    'sample/MoveToDdl.ddl': 'ALTER TABLE sample_tab ADD new_value VARCHAR2(20 CHAR);',
+  });
+  const oldCust = await fixture(t, {
+    'sample/Removed.cdb': "UPDATE sample_tab\n SET state = q'[Done]' WHERE id = 1;\n" +
+      "UPDATE sample_tab SET state = 'Different' WHERE id = 2;\nALTER TABLE sample_tab ADD new_value VARCHAR2(20 CHAR);\n" +
+      "UPDATE sample_tab SET note = 'No exact target' WHERE id = 3;",
+  });
+  const newCust = await fixture(t, {
+    'sample/Replacement.dmlsource': "BEGIN\n EXECUTE IMMEDIATE q'[update sample_tab set state = 'Done' where id = 1]';\nEND;\n/",
+    'sample/Changed.dml': "UPDATE sample_tab SET state = 'different' WHERE id = 2;",
+  });
+  const release = { label: '25.2.6', core: deliveredCore, cust: newCust };
+  const [before, after] = await Promise.all([indexRelease({ label: '23.2.7', core: baselineCore, cust: oldCust }), indexRelease(release)]);
+  const result = await inspectDeliveryContinuity(before, after, release);
+  const [row] = result.rows;
+  const { operations } = row;
+  assert.equal(row.status, 'removed');
+  assert.equal(operations.classification, 'some-captured');
+  assert.equal(operations.total, 4);
+  assert.equal(operations.exact, 2);
+  const [dml, different, ddl] = operations.evidence;
+  assert.equal(dml.line, 1);
+  assert.deepEqual(dml.matches.map(match => [match.layer, match.kind, match.line, match.timing, match.contextDependent]), [
+    ['Core', 'upg', 2, 'present-at-same-path', false], ['Cust', 'dmlsource', 2, 'new-at-path', true],
+  ]);
+  assert.equal(dml.matches[0].previous.line, 1);
+  assert.equal(different.line, 3);
+  assert.equal(different.matches.length, 0);
+  assert.ok(different.candidates.some(match => match.path.endsWith('Changed.dml')));
+  assert.equal(ddl.matches[0].kind, 'ddl');
+  assert.ok(!JSON.stringify(result).includes('No exact target'));
+});
+
+test('binds Database_SYS descriptors to their own table and records typed declarations as schema evidence', async t => {
+  const descriptor = table => `DECLARE\n table_name_ VARCHAR2(60) := '${table}';\n columns_ Database_SYS.ColumnTabType;\nBEGIN\n` +
+    ` Database_SYS.Reset_Column_Table(columns_);\n Database_SYS.Set_Table_Column(columns_, 'ID', 'NUMBER(12,0)', 'N');\n` +
+    ` Database_SYS.Create_Or_Replace_Table(table_name_, columns_, '&TABLESPACE');\n Database_SYS.Reset_Column_Table(columns_);\n` +
+    ` Database_SYS.Set_Table_Column(columns_, 'ID');\n Database_SYS.Create_Constraint(table_name_, 'SAMPLE_PK', columns_, 'P');\nEND;\n/`;
+  const model = `<ENTITY><NAME>Sample</NAME><COMPONENT>SAMPLE</COMPONENT>` +
+    `<ATTRIBUTE><NAME>Id</NAME><DATATYPE>NUMBER</DATATYPE><IS_PRIMARY_KEY>TRUE</IS_PRIMARY_KEY></ATTRIBUTE></ENTITY>`;
+  const oldCore = await fixture(t, { 'sample/Sample.entity': model });
+  const newCore = await fixture(t, {
+    'sample/Sample.entity': model,
+    'sample/Replacement.ddlsource': 'ALTER TABLE sample_tab ADD id NUMBER(12, 0) NOT NULL;\n' +
+      'ALTER TABLE sample_tab ADD CONSTRAINT sample_pk PRIMARY KEY (id);',
+    'sample/Other.clnsource': descriptor('OTHER_TAB'),
+  });
+  const [oldCust, newCust] = await Promise.all([fixture(t, { 'sample/Removed.cdb': descriptor('SAMPLE_TAB') }), fixture(t, {})]);
+  const release = { label: '25.2.6', core: newCore, cust: newCust };
+  const [before, after] = await Promise.all([indexRelease({ label: '23.2.7', core: oldCore, cust: oldCust }), indexRelease(release)]);
+  const { rows } = await inspectDeliveryContinuity(before, after, release);
+  const [{ operations }] = rows;
+  assert.equal(operations.exact, 0);
+  assert.equal(operations.total, 4);
+  assert.equal(operations.setupCalls, 2);
+  assert.equal(operations.classification, 'schema-evidence');
+  assert.equal(operations.schemaLocations, 2);
+  assert.deepEqual(operations.evidence[0].schema.map(witness => [witness.kind, witness.comparison, witness.timing]), [
+    ['ddlsource', 'same-declared-sql-type', 'new-at-path'], ['entity', 'same-type-family', 'present-at-same-path'],
+  ]);
+  assert.deepEqual(operations.evidence[1].schema.map(witness => [witness.kind, witness.comparison, witness.timing]), [
+    ['ddlsource', 'same-key-name-and-columns', 'new-at-path'], ['entity', 'same-model-key-columns', 'present-at-same-path'],
+  ]);
+  assert.ok(after.files.some(file => file.kind === 'clnsource'));
+});

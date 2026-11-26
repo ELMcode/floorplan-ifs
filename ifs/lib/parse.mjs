@@ -7,7 +7,7 @@ const modelKinds = new Set(['entity', 'enumeration', 'utility', 'client', 'proje
   'report', 'offline', 'app', 'lobbyelement', 'lobbydatasource', 'analysismodel', 'analysisdatasource',
   'dimension', 'fact', 'scheduling', 'sequence', 'outbound', 'xetrigger', 'searchdomain', 'workflow']);
 const sqlKinds = new Set(['plsql', 'plsvc', 'plsvt', 'pltst', 'views', 'storage', 'ddlsource', 'dmlsource',
-  'dbchange', 'upg', 'cdb', 'cre', 'ins', 'rdf', 'sql', 'api', 'apy', 'apv', 'tem', 'drp']);
+  'ddl', 'dml', 'clnsource', 'dbchange', 'upg', 'cdb', 'cre', 'ins', 'rdf', 'sql', 'api', 'apy', 'apv', 'tem', 'drp']);
 const marbleKinds = new Set(['client', 'projection', 'fragment', 'bo', 'offline', 'app']);
 const ident = '[A-Za-z][\\w$#]*';
 const xmlName = '[A-Za-z][\\w$#]*';
