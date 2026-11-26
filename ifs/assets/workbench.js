@@ -848,7 +848,7 @@ async function loadDetail(sectionId) {
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
       ...(metadataTool ? [metadataTool.projectionMetadataPanel(data.projectionContract, line => showSource(id, line, release), { el, button, fillTable })] : []),
       pathActions,
-      ...(state.info.localAi ? [askPanel(id, release)] : []),
+      ...(state.info.aiProvider ? [askPanel(id, release)] : []),
       button('Open in Ask & AI', () => openArtifactAssistant(file, release), 'link'),
       notePanel(id, release, data.reviewNote));
     const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
@@ -893,10 +893,10 @@ function notePanel(id, release, value) {
   return section;
 }
 
-function askPanel(id, release, evidenceShown = false) {
+function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, token } = state.info) {
   const generation = state.generation;
   const section = el('section', undefined, 'ask-panel');
-  const label = el('label', 'Ask local AI');
+  const label = el('label', 'Your question');
   const input = el('textarea');
   input.placeholder = 'What does this artifact depend on?';
   input.maxLength = 1200;
@@ -908,10 +908,11 @@ function askPanel(id, release, evidenceShown = false) {
     const question = input.value.trim();
     if (!question) { input.focus(); return; }
     send.disabled = true;
-    output.replaceChildren(el('p', 'Waiting for the local model…'));
+    output.replaceChildren(el('p', 'Waiting for ' + aiProviderNames[aiProvider.kind] + '…'));
     try {
       const result = await request(url('/api/ask', { id, generation }, release), { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token }, body: JSON.stringify({ question }) });
+        headers: { 'Content-Type': 'application/json', 'x-ifs-token': token },
+        body: JSON.stringify({ question, providerRevision: aiRevision }) });
       output.replaceChildren(el('p', result.answer, 'model-answer'));
       if (result.citations.note) output.append(el('p', result.citations.note, 'evidence-note'));
       const sources = el('div', undefined, 'row-actions');
@@ -932,10 +933,11 @@ function askPanel(id, release, evidenceShown = false) {
       }
       evidence.append(el('summary', 'Facts supplied for this question'), references);
       output.append(evidence);
-    } catch (error) { output.replaceChildren(el('p', error.message)); }
+    } catch (error) { output.replaceChildren(el('p', error.message),
+      anchor('Review provider settings', url('/', { view: 'assistant', settings: 'provider', id, generation }, release), 'link')); }
     finally { send.disabled = false; }
   });
-  section.append(label, send, output);
+  section.append(el('p', aiDisclosure(aiProvider)), label, send, output);
   return section;
 }
 
@@ -1060,11 +1062,16 @@ async function setRelease(release) {
     const findingType = initial.get('findingType');
     if (Number.isSafeInteger(finding) && ['upgrade', 'forecast'].includes(findingType)) openFinding(findingType, finding, release);
     else if (Number.isSafeInteger(id)) {
-      if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
+      if (requestedView === 'assistant') {
+        const generation = state.generation;
+        const data = await request(url('/api/artifact', { id, limit: 1 }, release));
+        if (state.view === 'assistant' && state.generation === generation && state.release === release) openArtifactAssistant(data.file, release);
+      } else if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
       else selectArtifact(id);
     }
   }
   initial.delete('id');
+  initial.delete('settings');
   initial.delete('finding');
   initial.delete('findingType');
 }

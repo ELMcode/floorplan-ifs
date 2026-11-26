@@ -144,7 +144,23 @@
         }
       } };
   });
-  map.setAskProvider(cfg.localAi ? 'Local model' : 'IFS index', async ({ question, context, mode, progress, signal }) => {
+  const provider = cfg.aiProvider;
+  let reloadLink;
+  if (typeof document !== 'undefined') {
+    const form = document.getElementById('ask-form');
+    const note = document.createElement('div');
+    note.className = 'ifs-ask-destination glass'; note.id = 'ifs-ask-destination';
+    const settings = document.createElement('a');
+    const params = new URLSearchParams({ view: 'assistant', settings: 'provider', release: cfg.release, generation: cfg.generation });
+    if (cfg.focus) params.set('id', cfg.focus.id);
+    settings.href = '/?' + params; settings.textContent = provider ? 'Provider settings' : 'Choose AI provider';
+    reloadLink = document.createElement('a');
+    reloadLink.href = location.href; reloadLink.textContent = 'Reload map'; reloadLink.hidden = true;
+    note.append(provider ? aiDisclosure(provider) + ' ' : 'Answers use the local index. ', settings, ' ', reloadLink);
+    form.before(note);
+    document.getElementById('ask-input').setAttribute('aria-describedby', note.id);
+  }
+  map.setAskProvider(provider ? aiProviderNames[provider.kind] : 'IFS index', async ({ question, context, mode, progress, signal }) => {
     const index = map.query;
     const selected = typeof map.state.selected === 'string' ? [map.state.selected] : [];
     if (mode === 'flow') {
@@ -167,22 +183,32 @@
     }
     const items = [...new Set([...context, ...selected, ...index.find(question).map(i => i.id)])].filter(index.exists).slice(0, 12);
     const file = items.map(id => cfg.filesByNode[id]).find(id => id !== undefined);
-    if (cfg.localAi && file !== undefined) {
+    if (provider && file !== undefined) {
       progress('Reading local index evidence');
-      const current = await fetch('/api/state', { signal }).then(r => r.json());
+      const session = await fetch('/api/state', { signal, cache: 'no-store' });
+      if (!session.ok) throw new Error('The workbench session is unavailable. Reopen this map.');
+      const current = await session.json();
+      if (!Number.isInteger(cfg.aiRevision) || current.aiRevision !== cfg.aiRevision ||
+          ['kind', 'baseUrl', 'port', 'model'].some(key => provider[key] !== current.aiProvider?.[key])) {
+        if (reloadLink) reloadLink.hidden = false;
+        throw new Error('The session provider changed. Reload the map to review the destination before asking again.');
+      }
       const options = new URLSearchParams({ id: file, release: cfg.release, generation: cfg.generation });
       const response = await fetch('/api/ask?' + options, { method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', 'x-ifs-token': current.token },
-        body: JSON.stringify({ question: question.slice(0, 1200) }) });
+        body: JSON.stringify({ question: question.slice(0, 1200), providerRevision: cfg.aiRevision }) });
       const model = await response.json();
-      if (!response.ok) throw new Error(model.error ?? 'The local model is unavailable.');
+      if (!response.ok) {
+        if (response.status === 409 && reloadLink) reloadLink.hidden = false;
+        throw new Error(model.error ?? 'The selected provider is unavailable.');
+      }
       const refs = new Set(model.citations.cited);
       const fallback = model.responseKind === 'index-fallback';
       const evidence = model.evidence.filter(e => fallback || refs.has(e.ref)).map(e =>
         '- [' + e.ref + '] ' + e.layer + ' · ' + e.file + ' · L' + e.line + ' · ' + e.text);
       const heading = fallback ? 'Facts supplied for this question' : 'Cited evidence';
       const sections = [model.answer, model.citations.note, evidence.length ? heading + '\n' + evidence.join('\n') : ''];
-      return { title: 'IFS index answer', answer: sections.filter(Boolean).join('\n\n'),
+      return { title: fallback ? 'Indexed evidence' : aiProviderNames[provider.kind] + ' answer', answer: sections.filter(Boolean).join('\n\n'),
         items: items.map(id => ({ id, note: index.brief(id).description })) };
     }
     const evidence = [];

@@ -17,6 +17,7 @@ const help = 'Floorplan for IFS Cloud\n\n' +
   'Optional: --previous-core DIRECTORY [--previous-cust DIRECTORY] analyzes an older Core.\n' +
   'Optional: --open opens the local workbench in your browser.\n' +
   'Optional: --cache-dir DIRECTORY reuses parsed artifacts across sessions.\n' +
+  'Optional: --local-ai-only restricts provider selection to the loopback inference service.\n' +
   'Optional: --local-ai-port PORT [--local-ai-model ALIAS] enables Ask using a local llama-server.\n';
 
 async function main() {
@@ -24,7 +25,7 @@ async function main() {
     label: { type: 'string' }, 'previous-core': { type: 'string' }, 'previous-cust': { type: 'string' },
     'previous-label': { type: 'string' }, open: { type: 'boolean' }, setup: { type: 'boolean' }, 'setup-ui': { type: 'boolean' }, port: { type: 'string' },
     'cache-dir': { type: 'string' }, 'local-ai-port': { type: 'string' },
-    'local-ai-model': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });
+    'local-ai-model': { type: 'string' }, 'local-ai-only': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
   if (values.help) { console.log(help); return; }
   if (values['setup-ui']) values.setup = true;
   if (!values.core && !values.cust && !values.config && !values.setup) throw new Error('Provide --core, --cust, --config or --setup. Use --help for examples.');
@@ -39,7 +40,7 @@ async function main() {
   if (values['local-ai-model'] !== undefined && !localAiPort) throw new Error('--local-ai-model requires --local-ai-port.');
   const guided = values.setup && (values.open || values['setup-ui']);
   const options = {
-    cacheDir: values['cache-dir'],
+    cacheDir: values['cache-dir'], aiLocalOnly: values['local-ai-only'] === true,
     ...(localAiPort ? { localAi: { port: localAiPort, model: values['local-ai-model'] ?? 'ifs-local' } } : {}),
     onProgress(value) {
       if (value.phase === 'error') console.error('IFS indexing failed (' + value.code + '). Check the configured paths and restart or reindex.');
