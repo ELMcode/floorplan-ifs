@@ -1,7 +1,19 @@
 (() => {
   const map = window.Floorplan;
   const cfg = map.graph.ifs;
-  map.addHeaderButton({ label: 'IFS workbench', title: 'Return to the IFS workbench', onClick: () => location.assign(cfg.home) });
+  const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+  const review = source?.get('findingType');
+  const fromFinding = ['diagnostic', 'upgrade', 'forecast'].includes(review) &&
+    /^\d+$/.test(source.get('finding') ?? '') && /^\d+$/.test(source.get('reviewRelease') ?? '') &&
+    /^\d+$/.test(source.get('id') ?? '');
+  map.addHeaderButton({ label: fromFinding ? 'Back to finding' : 'IFS workbench',
+    title: fromFinding ? 'Return to this finding and its source evidence' : 'Return to the IFS workbench', onClick() {
+      if (!fromFinding) { location.assign(cfg.home); return; }
+      const params = new URLSearchParams({ release: source.get('reviewRelease'), generation: cfg.generation,
+        view: review === 'forecast' ? 'replay' : 'issues', findingType: review, finding: source.get('finding') });
+      if (review === 'diagnostic') params.set('id', source.get('id'));
+      location.assign('/?' + params);
+    } });
   if (cfg.fileScope) {
     const scope = cfg.fileScope;
     const current = new URL(location.href);
