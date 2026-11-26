@@ -5,6 +5,7 @@ const number = new Intl.NumberFormat();
 const fmt = value => number.format(value);
 const initial = new URLSearchParams(location.search);
 const state = { release: -1, generation: 0, view: 'explore', offset: 0, focus: null, info: null,
+  findingSeverity: '',
   traceFrom: null, traceTo: null, offsets: {}, searches: {}, resultRequest: 0, detailRequest: 0, sourceRequest: 0,
   replayView: ['edits', 'delivery-continuity'].includes(initial.get('report')) ? initial.get('report') : 'forecasts',
   objectExecution: initial.get('execution') === 'source' ? 'source' : 'effective' };
@@ -19,12 +20,13 @@ const labels = { AMBIGUOUS: 'Ambiguous reference', UNRESOLVED: 'Unresolved refer
   CORE_COLUMN_AMBIGUITY: 'Changed Core query conflicts with a Cust column',
   CORE_COUNTERPART_ADDED: 'Review new Core counterpart',
   CALL_ARITY_MISMATCH: 'Call argument count does not match the declared routines',
+  PLSQL_NULL_COMPARISON: 'Equality comparison with NULL',
   CORE_DECLARATION_CHANGED: 'Core declaration changed', ENTITY_MODEL_CHANGED: 'Core attributes changed',
   NEW_DIAGNOSTIC: 'New target finding', SEARCH_ANCHOR_LOST: 'Search anchor lost or ambiguous',
   REFERENCED_SIGNATURE_CHANGED: 'Referenced signature changed', REFERENCED_MEMBER_MISSING: 'Referenced declaration missing' };
 const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH', 'CUST_INCLUDE_CYCLE', 'DUPLICATE_DEFINITION',
   'MISSING_OVERRIDE', 'OVERRIDE_NO_BASE', 'CONNECTION_MISSING', 'DYNAMIC_NOT_GUARDED', 'COLUMN_AMBIGUOUS',
-  'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH'];
+  'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
   changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', blueprint: 'Blueprint' };
@@ -156,6 +158,46 @@ function findingLabel(item, release = state.release) {
   return main;
 }
 
+function renderTriage(counts, preparation = false) {
+  const box = $('triage');
+  const prior = box.contains(document.activeElement) ? document.activeElement.dataset.severity : undefined;
+  const total = counts.error + counts.warning + counts.info;
+  const nodes = preparation ? [el('span', 'Source findings · ' + (findingsLayer() ? 'Touched by Cust' : 'All layers'), 'triage-scope')] : [];
+  for (const [value, caption, count] of [['', 'All', total], ['error', 'Errors', counts.error], ['warning', 'Warnings', counts.warning], ['info', 'Info', counts.info]]) {
+    const control = button(caption, () => {
+      state.findingSeverity = value;
+      state.offset = 0;
+      if (preparation) {
+        state.searches.issues = '';
+        $('component').value = '';
+        $('dismissed').checked = false;
+        updateMap();
+        setView('issues');
+      } else renderResults();
+    }, 'triage-choice');
+    control.dataset.severity = value;
+    control.append(el('span', fmt(count), 'triage-count'));
+    control.setAttribute('aria-label', caption + ' findings, ' + fmt(count));
+    if (!preparation) control.setAttribute('aria-pressed', String(state.findingSeverity === value));
+    nodes.push(control);
+  }
+  box.replaceChildren(...nodes);
+  box.hidden = false;
+  if (prior !== undefined) box.querySelector('[data-severity="' + prior + '"]')?.focus({ preventScroll: true });
+}
+
+function findingsLayer() {
+  return state.info.releases[state.release].layers.includes('Cust') ? 'touched' : '';
+}
+
+async function prepareTriage() {
+  const release = state.release, generation = state.generation;
+  try {
+    const { counts } = await request(url('/api/issues', { layer: findingsLayer() || 'all', counts: '1', limit: 1 }));
+    if (state.release === release && state.generation === generation && state.view === 'changes') renderTriage(counts, true);
+  } catch { /* The comparison works independently of the diagnostic summary. */ }
+}
+
 async function renderResults() {
   if (state.release < 0) return;
   const current = ++state.resultRequest;
@@ -181,12 +223,24 @@ async function renderResults() {
       filters.layer ||= 'all';
       filters.component = $('component').value;
       filters.code = $('status-filter').value;
-      filters.severity = $('severity-filter').value;
+      filters.triage = '1';
+      filters.severity = state.findingSeverity;
       filters.withIssueIndex = '1';
       filters.dismissed = $('dismissed').checked ? '1' : undefined;
       columns = ['Finding', 'Artifact', 'Layer', 'Evidence'];
-      row = item => ({ cells: [findingLabel(item), button(item.file, () => selectArtifact(item.id), 'link'),
-        statusLayer(item.layer), button(item.name + ' · L' + item.line, () => showSource(item.id, item.line), 'link')] });
+      row = item => {
+        const evidence = el('div', undefined, 'finding-evidence-actions');
+        const source = button('L' + item.line, () => showSource(item.id, item.line), 'link');
+        source.setAttribute('aria-label', 'Source for ' + item.name + ' at line ' + item.line);
+        const map = anchor('Map', findingMapUrl(item.id, 'diagnostic', item.issueIndex, state.release), 'link');
+        map.setAttribute('aria-label', 'Impact map for ' + item.name);
+        evidence.append(source, map);
+        const pair = findingEvidencePair(item, item.id);
+        if (pair) evidence.append(button('Compare evidence', () => showEvidenceComparison(pair, state.release), 'link'));
+        const title = findingLabel(item);
+        title.append(el('small', item.name));
+        return { cells: [title, button(item.file, () => selectArtifact(item.id), 'link'), statusLayer(item.layer), evidence] };
+      };
     } else {
       route = '/api/changes';
       filters.view = $('compare').value;
@@ -220,11 +274,13 @@ async function renderResults() {
     }
     const data = await request(url(route, filters));
     if (current !== state.resultRequest) return;
+    if (state.view === 'issues') renderTriage(data.counts);
     updateViewCount(data.total, state.view === 'explore' ? 'artifacts' : state.view === 'issues' ? 'findings' : 'results');
     const output = [];
     if (route === '/api/changes') output.push(el('p', data.before + ' → ' + data.after + ' · ' + fmt(data.changeCount) +
       ' file changes · ' + fmt(data.riskCount) + ' upgrade risks', 'pagination'));
-    if (!data.total) output.push(el('p', 'No results match these filters.', 'empty'));
+    if (!data.total) output.push(el('p', state.view === 'issues' && !state.findingSeverity ? 'No findings match the current scope.' :
+      'No results match these filters.', 'empty'));
     else {
       output.push(fillTable(columns, data.items.map(row)));
       const controls = el('div', undefined, 'row-actions');
@@ -278,6 +334,8 @@ function setView(view) {
     $('search').value = state.searches[view] ?? '';
   }
   state.view = view;
+  $('triage').hidden = true;
+  if (view === 'changes' && state.info.upgradeStage === 'preparation') prepareTriage();
   state.offset = 0;
   $('view-title').textContent = view === 'changes' && state.info.upgradeStage === 'preparation' ? 'Pre-upgrade assessment' : viewTitles[view];
   $('upgrade-guide').hidden = view !== 'changes' || !state.info.upgradeStage;
@@ -304,11 +362,10 @@ function setView(view) {
   $('kind-control').hidden = view !== 'explore';
   $('symbols-control').hidden = view !== 'explore';
   $('dismissed-control').hidden = view !== 'issues';
-  $('severity-control').hidden = view !== 'issues';
   $('compare-control').hidden = view !== 'changes';
   $('search').placeholder = ({ issues: 'Search findings', changes: 'Search changes', objects: 'Search declarations',
     screens: 'Search screens and API', components: 'Search component names or descriptions', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
-  $('layer').value = view === 'issues' ? 'touched' : '';
+  $('layer').value = view === 'issues' ? findingsLayer() : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
   updateFilterCount();
@@ -689,6 +746,7 @@ async function loadDetail(sectionId) {
   root.setAttribute('aria-busy', 'true');
   try {
     const data = await request(url('/api/artifact', { id, limit: 10, groupLinks: 1, ...state.offsets }, release));
+    const metadataTool = data.file.kind === 'projection' ? await import('/projection-metadata.mjs') : undefined;
     if (current !== state.detailRequest) return;
     const { file } = data;
     const heading = inspectorHeading(file.path.split('/').at(-1), file, release);
@@ -967,7 +1025,8 @@ async function setRelease(release) {
     initial.delete('component');
     updateMap();
   }
-  const requestedView = initial.get('view') ?? (state.info.upgradeStage === 'preparation' && !state.openedWorkspace ? 'changes' : state.view);
+  const opening = initial.has('id') ? 'explore' : state.info.upgradeStage === 'preparation' ? 'changes' : 'issues';
+  const requestedView = initial.get('view') ?? (state.openedWorkspace ? state.view : opening);
   state.openedWorkspace = true;
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');
@@ -1296,7 +1355,7 @@ $('search').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(() => { state.offset = 0; renderResults(); }, 180);
 });
-for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'compare', 'status-filter', 'severity-filter']) $(input).addEventListener('change', () => {
+for (const input of ['component', 'kind', 'layer', 'symbols', 'dismissed', 'compare', 'status-filter']) $(input).addEventListener('change', () => {
   state.offset = 0;
   if (input === 'component') updateMap();
   if (input === 'compare') updateStatuses();

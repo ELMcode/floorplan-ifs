@@ -51,6 +51,11 @@ function openFinding(findingType, finding, release, id) {
   return loadFindingContext(frame, true);
 }
 
+function findingMapUrl(id, findingType, finding, fileRelease, reviewRelease = fileRelease) {
+  return url('/map', { id, depth: 1, direction: 'both', findingType, finding, reviewRelease }, fileRelease) +
+    '#s=' + encodeURIComponent('n:artifact-' + id);
+}
+
 function findingNode(file) {
   const card = el('div', undefined, 'focused-node');
   const name = button(file.path.split('/').at(-1), () => selectArtifact(file.id, file.release), 'link');
@@ -156,8 +161,7 @@ async function loadFindingContext(frame, focusHeading = false) {
     if (item.reason) heading.append(el('p', item.reason));
     if (item.observed) heading.append(el('p', item.observed, 'finding-observed'));
     const actions = el('div', undefined, 'controls');
-    const map = url('/map', { id: file.id, depth: 1, direction: 'both', findingType: frame.findingType,
-      finding: frame.finding, reviewRelease: frame.release }, file.release) + '#s=' + encodeURIComponent('n:artifact-' + file.id);
+    const map = findingMapUrl(file.id, frame.findingType, frame.finding, file.release, frame.release);
     actions.append(button('Inspect artifact', () => selectArtifact(file.id, file.release)),
       anchor('Open impact graph', map, 'btn soft'));
     if (data.kind === 'diagnostic') {
@@ -175,7 +179,7 @@ async function loadFindingContext(frame, focusHeading = false) {
       actions.append(toggle);
     }
     const grid = el('div', undefined, 'finding-context-grid');
-    grid.append(findingGraph(data, files), findingSources(data, files, () => state.focus === frame && state.detailRequest === current));
+    grid.append(findingSources(data, files, () => state.focus === frame && state.detailRequest === current), findingGraph(data, files));
     const guide = findingReviewBlock(item, file, false);
     root.replaceChildren(inspectorNavigation(), heading, actions, grid, ...(guide ? [guide] : []));
     if (focusHeading) name.focus({ preventScroll: true });

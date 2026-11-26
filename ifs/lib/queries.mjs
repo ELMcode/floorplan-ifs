@@ -106,7 +106,29 @@ function severityCounts() {
   return { error: 0, warning: 0, info: 0 };
 }
 
+function triageIssues(index, filters, review) {
+  const base = { ...filters, triage: undefined, severity: undefined, offset: 0, limit: 1, counts: '1' };
+  const { counts } = listIssues(index, base, review);
+  const offset = bounded(filters.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = bounded(filters.limit, 50, 1, 200);
+  const items = [];
+  let total = 0;
+  // Read only the severity buckets intersecting the requested window. Their
+  // counts include sibling severities so switching a filter keeps context.
+  for (const severity of ['error', 'warning', 'info']) {
+    if (filters.severity && filters.severity !== severity) continue;
+    const start = Math.max(0, offset - total);
+    total += counts[severity];
+    if (start < counts[severity] && items.length < limit) {
+      items.push(...listIssues(index, { ...base, counts: undefined, severity, offset: start, limit: limit - items.length,
+        withIssueIndex: '1' }, review).items);
+    }
+  }
+  return { total, offset, items, counts };
+}
+
 export function listIssues(index, filters = {}, review) {
+  if (filters.triage === '1') return triageIssues(index, filters, review);
   const items = [];
   const inScope = issueScope(index, filters);
   const q = filters.q?.trim().toLowerCase();
