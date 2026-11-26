@@ -532,7 +532,8 @@ function wire(files) {
       const edge = out[entry.id].find(e => e.kind === dependency.kind && e.line >= start && e.line < end &&
         !e.sourceMember?.includes(':generated-method:') && codeKey(e.name) === codeKey(dependency.name));
       if (!edge) continue;
-      links(source, edge.target, { ...edge, line: dependency.line, sourceMember: keyForMember(member) });
+      links(source, edge.target, { ...edge, sourceMember: keyForMember(member),
+        evidence: edge.evidence ?? { id: source.id, line: edge.line } });
       if (baseMember) objectLinks(files[base.id], edge.target, { ...edge, line: baseMember.line, sourceMember: keyForMember(baseMember),
         effectiveOnly: true, inferred: true, evidence: { id: source.id, line: edge.line } });
     }
