@@ -130,3 +130,27 @@ test('serves a loopback viewer and one preauthorized graph with no upload or pat
   assert.equal((await fetch(data, { method: 'POST' })).status, 405);
   assert.equal((await fetch(url.origin + '/graph-exchange-data?path=etc/passwd')).status, 404);
 });
+
+test('round-trips a generated Core getter and the Cust source of its effective call', async t => {
+  const dir = await temp(t);
+  const core = path.join(dir, 'core'), cust = path.join(dir, 'cust');
+  await fs.mkdir(path.join(core, 'demo'), { recursive: true });
+  await fs.mkdir(path.join(cust, 'demo'), { recursive: true });
+  await fs.writeFile(path.join(core, 'demo', 'Item.entity'), [
+    '<ENTITY><NAME>Item</NAME><COMPONENT>DEMO</COMPONENT>',
+    '<ATTRIBUTE><NAME>Cost</NAME><IS_PUBLIC>1</IS_PUBLIC><DATATYPE>NUMBER</DATATYPE></ATTRIBUTE></ENTITY>',
+  ].join('\n'));
+  await fs.writeFile(path.join(cust, 'demo', 'Item-Cust.entity'), [
+    '<ENTITY><NAME>Item</NAME><COMPONENT>DEMO</COMPONENT>',
+    '<ATTRIBUTE><NAME>NetCost</NAME><IS_PUBLIC>1</IS_PUBLIC><DATATYPE>NUMBER</DATATYPE>',
+    '<DB_SQL_IMPLEMENTATION>Pricing_API.Tax()</DB_SQL_IMPLEMENTATION></ATTRIBUTE></ENTITY>',
+  ].join('\n'));
+  await fs.writeFile(path.join(core, 'demo', 'Pricing.plsql'), 'FUNCTION Tax RETURN NUMBER IS\nBEGIN RETURN 1; END Tax;');
+  const out = path.join(dir, 'effective.json');
+  await exec(process.execPath, [fileURLToPath(here), 'export', '--core', core, '--cust', cust, '--out', out]);
+  const graph = await loadDependencyGraph(out);
+  const getter = graph.objects.find(item => item.generated && item.name === 'GET' && graph.files[item.file].root === 'Core');
+  const edge = inspectDependencyNode(graph, getter.id, { direction: 'outgoing' }).items.find(item => item.floorplan_effective_only);
+  assert.deepEqual([edge.fromNode.path, edge.fromNode.line, edge.toNode.name], ['demo/Item.entity', 1, 'Tax']);
+  assert.deepEqual([edge.path, edge.line, edge.layer], ['demo/Item-Cust.entity', 3, 'Cust']);
+});

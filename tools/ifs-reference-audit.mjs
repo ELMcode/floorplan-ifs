@@ -62,34 +62,58 @@ export function compareReferenceEdges(reference, index) {
     });
   }
 
+  const artifactStep = edge => ({ kind: edge.kind, path: artifactOf(index.files[edge.source]), line: edge.line,
+    target: artifactOf(index.files[edge.target]) });
+
+  function artifactLineage(from, to) {
+    const queue = [{ id: from, steps: [] }];
+    const seen = new Set([from]);
+    for (const { id, steps } of queue) {
+      for (const edge of index.out[id]) {
+        if (!['layers', 'include'].includes(edge.kind) || seen.has(edge.target)) continue;
+        const next = [...steps, artifactStep(edge)];
+        if (edge.target === to) return next;
+        seen.add(edge.target);
+        queue.push({ id: edge.target, steps: next });
+      }
+    }
+  }
+
   function verifiedLayerAlternative(active, target, targets) {
     if (active.layer !== 'Cust') return undefined;
     const layerEdges = index.out[active.id].filter(edge => edge.kind === 'layers');
     const activeLocation = { path: artifactOf(active), line: active.line };
-    const base = objectEdges(index, active.ref, 'outgoing', 'baseline')?.edges.find(edge =>
-      edge.kind === 'overrides' && nameOf(edge.other) === nameOf(target) &&
-      declarationKind(edge.other) === declarationKind(target) &&
-      targets.some(target => target.path === artifactOf(edge.other) && target.line === edge.other.line));
-    if (base) return {
-      method: 'explicit-override', sameUnit: layerEdges.some(edge => edge.target === base.other.id),
-      active: activeLocation, base: { path: artifactOf(base.other), line: base.other.line },
-    };
+    const overrides = objectEdges(index, active.ref, 'outgoing', 'baseline')?.edges.filter(edge => edge.kind === 'overrides') ?? [];
+    if (['override', 'overtake'].includes(active.annotation) && overrides.length === 1) {
+      const [edge] = overrides;
+      const base = edge.other;
+      const expected = targets.find(item => item.path === artifactOf(base) && item.line === base.line);
+      const lineage = expected && artifactLineage(active.id, base.id);
+      if (lineage && !edge.ambiguous && !base.usageOnly && nameOf(base) === nameOf(target) &&
+        declarationKind(base) === declarationKind(target)) {
+        return { method: 'explicit-override', sameUnit: layerEdges.some(edge => edge.target === base.id),
+          active: activeLocation, base: expected, lineage };
+      }
+    }
 
-    if (active.kind !== 'generated-method' || !active.signature) return undefined;
+    if (active.artifactKind !== 'entity' || active.kind !== 'generated-method' || !active.signature) return undefined;
     for (const expected of targets) {
       const file = paths.get(expected.path);
-      if (!file || !layerEdges.some(edge => edge.target === file.id)) continue;
+      if (!file || file.layer !== 'Core' || file.kind !== 'entity' || layerEdges.length !== 1 || layerEdges[0].target !== file.id) continue;
       if (file.members.some(member => !member.reference && declarationKind(member) === 'generated-method' &&
         member.line === expected.line && nameOf(member) === nameOf(target) && member.signature === active.signature)) {
-        return { method: 'generated-model-layer', sameUnit: true, active: activeLocation, base: expected };
+        return { method: 'generated-model-layer', sameUnit: true, active: activeLocation, base: expected,
+          signature: active.signature, lineage: [artifactStep(layerEdges[0])] };
       }
     }
   }
 
   function compare(sourcesOfKind) {
     const result = { relationships: count(), exactSourceDeclarations: count(), targetArtifacts: count(),
-      targetDeclarations: count(), referenceTargetsWithoutDefinition: count(), verifiedTargetAlternatives: count(),
-      exactLocations: count(), exactEvidenceAnchors: count(), differences: [] };
+      targetDeclarations: count(), exactDefinedTargetOccurrences: count(),
+      referenceTargetsWithoutDefinition: count(), verifiedTargetAlternatives: count(),
+      exactOccurrenceLocations: count(), exactLocations: count(), exactEvidenceAnchors: count(), differences: [] };
+    const usedOccurrences = new Set();
     const usedLocations = new Set();
     const usedAnchors = new Set();
     for (const edge of reference.edges) {
@@ -98,13 +122,19 @@ export function compareReferenceEdges(reference, index) {
       const sources = sourceMembers(source, edge);
       const actual = sources.flatMap(source => objectEdges(index, source.ref, 'outgoing', 'effective')?.edges ?? []);
       const sameName = actual.filter(edge => nameOf(edge.other) === nameOf(target));
-      const match = sameName.filter(item => relationshipKinds[edge.kind]?.includes(item.kind) &&
+      const typed = sameName.filter(item => relationshipKinds[edge.kind]?.includes(item.kind) &&
         declarationKind(item.other) === declarationKind(target));
+      const occurrence = pathAt(edge);
+      const atOccurrence = typed.filter(item => {
+        const location = locationOf(item);
+        return location.path === occurrence.path && location.line === occurrence.line;
+      });
+      // Another use of the same name on a different line cannot establish the target at this site.
+      const match = atOccurrence.length ? atOccurrence : typed;
       const targets = definitionsOf(target).map(pathAt);
       const artifacts = match.filter(item => !item.other.usageOnly && targets.some(target => target.path === artifactOf(item.other)));
-      const declarations = artifacts.filter(item => targets.some(target =>
+      const declarations = artifacts.filter(item => !item.ambiguous && targets.some(target =>
         target.path === artifactOf(item.other) && target.line === item.other.line));
-      const occurrence = pathAt(edge);
       const locationKeys = items => items.flatMap(item => {
         const location = locationOf(item);
         if (location.path !== occurrence.path || location.line !== occurrence.line) return [];
@@ -113,13 +143,19 @@ export function compareReferenceEdges(reference, index) {
       const matchingLocations = locationKeys(targets.length ? declarations : match);
       const exact = matchingLocations.find(key => !usedLocations.has(key));
       if (exact) usedLocations.add(exact);
+      // Count a line once per typed source/target name, even when resolution lists multiple candidates.
+      const occurrenceKey = atOccurrence.map(item => [item.from, edge.kind, declarationKind(target), nameOf(target),
+        occurrence.path, occurrence.line].join('|')).find(key => !usedOccurrences.has(key));
+      if (occurrenceKey) usedOccurrences.add(occurrenceKey);
 
-      record(result.relationships, match.length);
+      record(result.relationships, typed.length);
       record(result.exactSourceDeclarations, sources.some(source => source.exact));
+      record(result.exactOccurrenceLocations, occurrenceKey);
       record(result.exactLocations, exact);
       if (targets.length) {
         record(result.targetArtifacts, artifacts.length);
         record(result.targetDeclarations, declarations.length);
+        record(result.exactDefinedTargetOccurrences, exact);
       } else record(result.referenceTargetsWithoutDefinition, match.length);
       if (sourcesOfKind === 'o') {
         record(namedOutgoingEdges, sameName.length);
@@ -133,7 +169,7 @@ export function compareReferenceEdges(reference, index) {
       if (targets.length && match.length && !artifacts.length) {
         const selected = new Map(match.map(edge => [edge.other.ref, edge.other]));
         alternatives = [...selected.values()].map(item => verifiedLayerAlternative(item, target, targets)).filter(Boolean);
-        verifiedAlternative = alternatives.length === selected.size;
+        verifiedAlternative = selected.size === 1 && alternatives.length === 1 && !match.some(item => item.ambiguous);
         record(result.verifiedTargetAlternatives, verifiedAlternative);
       }
       const anchor = (verifiedAlternative ? locationKeys(match) : matchingLocations).find(key => !usedAnchors.has(key));
@@ -146,7 +182,8 @@ export function compareReferenceEdges(reference, index) {
         : targets.length && !declarations.length ? 'different-target-declaration'
         : !exact ? matchingLocations.length ? 'duplicate-expected-occurrence' : 'different-evidence-location' : null;
       if (status) result.differences.push({ status, kind: edge.kind, source: source.name, target: target.name,
-        occurrence, targets, ...(alternatives?.length ? { alternatives } : {}), observed: sameName.slice(0, 5).map(item => ({
+        occurrence, occurrenceMatched: Boolean(occurrenceKey), exactTargetAndOccurrence: Boolean(exact),
+        targets, ...(alternatives?.length ? { alternatives } : {}), observed: (atOccurrence.length ? atOccurrence : sameName).slice(0, 5).map(item => ({
           kind: item.kind, target: { path: artifactOf(item.other), line: item.other.line, kind: item.other.kind },
           occurrence: locationOf(item),
         })) });

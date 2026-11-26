@@ -28,3 +28,21 @@ test('IFS map registers a local provider and uses the public Floorplan graph que
   assert.equal(flow.steps.length, 2);
   assert.equal(flow.steps[1].id, 'n:service');
 });
+
+test('model answers on the map include cited occurrences after the first page and identify unmatched IDs', async () => {
+  const graph = { ifs: { filesByNode: { selected: 0 }, release: 0, generation: 1, localAi: true } };
+  const query = { find: () => [], exists: () => true, brief: () => ({ description: 'Test artifact' }) };
+  const evidence = Array.from({ length: 18 }, (_, i) => ({ ref: 'E' + (i + 1), file: 'Caller.plsql',
+    line: 15 + i, layer: 'Core', text: 'Index fact' }));
+  let ask;
+  const map = { graph, query, state: { selected: 'selected' }, addHeaderButton() {}, addPanelSection() {},
+    refreshPanel() {}, setAskProvider(label, handler) { ask = handler; } };
+  const fetch = async url => ({ ok: true, json: async () => url === '/api/state' ? { token: 'fixture' } :
+    { answer: 'Claim [E18] and [E88].', evidence, citations: { cited: ['E18'], note: 'Unrecognized evidence references: E88.' } } });
+  vm.runInNewContext(fs.readFileSync(new URL('../ifs/assets/ifs-map.js', import.meta.url), 'utf8'),
+    { window: { Floorplan: map }, fetch, URLSearchParams });
+  const answer = await ask({ question: 'Which call?', context: [], progress() {} });
+  assert.match(answer.answer, /\[E18\] Core · Caller.plsql · L32/);
+  assert.match(answer.answer, /Unrecognized evidence references: E88/);
+  assert.doesNotMatch(answer.answer, /\[E1\]/);
+});

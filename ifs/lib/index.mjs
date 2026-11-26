@@ -526,8 +526,18 @@ function wire(files) {
         sourceMember: keyForMember(view), inferred: true }, matches, false, { attach: objectLinks });
     }
   }
+  // Generated getters evaluate the resolved calls inside their own XML attributes.
+  const attributeCalls = new Map();
+  for (const file of files) {
+    if (file.kind !== 'entity') continue;
+    for (const edge of out[file.id]) {
+      if ((edge.kind === 'call' || edge.kind === 'generated-call') && edge.sourceMember?.includes(':attribute:')) {
+        collect(attributeCalls, symbolId(file.id, edge.sourceMember), edge);
+      }
+    }
+  }
   for (const [name, candidates] of generated) for (const entry of candidates) {
-    if (!entry.dependencies?.length) continue;
+    if (!entry.derivedAttributes?.length) continue;
     const method = name.split('.').at(-1);
     const source = files[entry.id];
     const member = objects(entry.id, method, ['generated-method']).find(item => item.line === entry.line);
@@ -536,18 +546,15 @@ function wire(files) {
       unitKey(files[candidate.id]) === unitKey(source) && candidate.signature === entry.signature);
     const base = baseCandidates?.length === 1 ? baseCandidates[0] : undefined;
     const baseMember = base && objects(base.id, method, ['generated-method']).find(item => item.line === base.line);
-    const attributes = source.members.filter(item => item.kind === 'attribute');
-    for (const dependency of entry.dependencies) {
-      const next = attributes.findIndex(attribute => attribute.line > dependency.line);
-      const start = (next < 0 ? attributes.at(-1) : attributes[next - 1])?.line ?? dependency.line;
-      const end = next < 0 ? Infinity : attributes[next].line;
-      const edge = out[entry.id].find(e => e.kind === dependency.kind && e.line >= start && e.line < end &&
-        !e.sourceMember?.includes(':generated-method:') && codeKey(e.name) === codeKey(dependency.name));
-      if (!edge) continue;
-      links(source, edge.target, { ...edge, sourceMember: keyForMember(member),
-        evidence: edge.evidence ?? { id: source.id, line: edge.line } });
-      if (baseMember) objectLinks(files[base.id], edge.target, { ...edge, line: baseMember.line, sourceMember: keyForMember(baseMember),
-        effectiveOnly: true, inferred: true, evidence: { id: source.id, line: edge.line } });
+    for (const name of entry.derivedAttributes) {
+      const attributes = objects(entry.id, name, ['attribute']);
+      if (attributes.length !== 1) continue;
+      for (const edge of attributeCalls.get(symbolId(entry.id, keyForMember(attributes[0]))) ?? []) {
+        const evidence = { id: source.id, line: edge.line };
+        links(source, edge.target, { ...edge, sourceMember: keyForMember(member), evidence });
+        if (baseMember) objectLinks(files[base.id], edge.target, { ...edge, line: baseMember.line, sourceMember: keyForMember(baseMember),
+          effectiveOnly: true, inferred: true, evidence });
+      }
     }
   }
   detectFragmentCycles(files, out, issues);

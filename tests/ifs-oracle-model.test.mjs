@@ -278,13 +278,12 @@ test('generates a database getter for an enumerated lookup only', () => {
   assert.equal(result.generated.has('WAREHOUSE_API.GET_LABEL_DB'), false);
 });
 
-test('records dependency evidence for generated methods backed by a derived public field', () => {
+test('identifies the derived public fields evaluated by generated methods', () => {
   const attrs = attr('PartNo', 'TEXT', xmlFlag('IS_PRIMARY_KEY')) + '\n' +
     attr('Title', 'TEXT', xmlFlag('IS_PUBLIC') + expr('Part_Description_API.Read_Title(part_no)'));
   const result = model([['entity', 'Core', 'TestPart', entity('TestPart', attrs)]]);
-  const expected = [{ kind: 'call', name: 'PART_DESCRIPTION_API.READ_TITLE', line: 2 }];
-  assert.deepEqual(result.generated.get('TEST_PART_API.GET_TITLE')[0].dependencies, expected);
-  assert.deepEqual(result.generated.get('TEST_PART_API.GET')[0].dependencies, expected);
+  assert.deepEqual(result.generated.get('TEST_PART_API.GET_TITLE')[0].derivedAttributes, ['Title']);
+  assert.deepEqual(result.generated.get('TEST_PART_API.GET')[0].derivedAttributes, ['Title']);
 });
 
 test('keeps conditional relations in mutually exclusive SQL branches from creating a false ambiguity', () => {

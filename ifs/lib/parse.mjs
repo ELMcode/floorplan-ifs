@@ -309,6 +309,7 @@ function xmlModel(code, kind, logicalName, add, members) {
     if (!name) continue;
     const type = m[1].toUpperCase();
     members.push({ kind: type.toLowerCase(), name, offset: m.index, end: m.index + m[0].length,
+      ...(type === 'ATTRIBUTE' ? { blockEnd: m.index + m[0].length } : {}),
       signature: [tag(m[0], 'DATATYPE'), tag(m[0], 'LENGTH')].filter(Boolean).map(upper).join(' '),
       fingerprint: digest(m[0].replace(/\r\n/g, '\n')) });
     if (type === 'ASSOCIATION') {
@@ -427,7 +428,8 @@ export function parseArtifact(relative, kind, layer, bytes) {
     const origin = ref.kind === 'ui-use' && nearest?.reference ? nearest.parent : nearest;
     const sourceMember = origin ? keyForMember(origin) : undefined;
     if (origin?.guards?.length) ref.guards = [...new Set([...(ref.guards ?? []), ...origin.guards])].sort();
-    const key = [ref.kind, upper(ref.name), ref.qualifier, ref.guards?.join(','), sourceMember, ref.arity].join(':');
+    const callLine = kind === 'entity' && origin?.kind === 'attribute' && ref.kind === 'call' ? loc.at(offset) : undefined;
+    const key = [ref.kind, upper(ref.name), ref.qualifier, ref.guards?.join(','), sourceMember, ref.arity, callLine].join(':');
     if (!references.has(key)) references.set(key, { ...ref, name: owned(ref.name), line: loc.at(offset), ...(sourceMember ? { sourceMember } : {}) });
   }
   for (const member of members) {

@@ -82,7 +82,7 @@ function renderAssistant() {
     group.append(el('summary', 'Indexed evidence · ' + evidence.length));
     const rows = el('ul', undefined, 'detail-list');
     for (const e of evidence) rows.append(detailRow(el('span', '[' + e.ref + ']'), e.text,
-      button('L' + e.line, () => showSource(e.artifact, e.line, release), 'link')));
+      button('L' + e.line, () => showSource(e.artifact, e.line, release, revision), 'link')));
     group.append(rows);
     if (active) output.append(el('p', 'Asking sends your question and these indexed facts to the selected local model.'), askPanel(file.id, release, true));
     output.append(group, anchor('Open impact map', url('/map', { id: file.id }, release)));

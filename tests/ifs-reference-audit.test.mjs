@@ -72,6 +72,7 @@ test('checks relation-source edges while keeping external definition coverage se
   assert.deepEqual(audit.directRelationEdges.relationships, { matched: 1, total: 1 });
   assert.deepEqual(audit.directRelationEdges.targetArtifacts, { matched: 0, total: 0 });
   assert.deepEqual(audit.directRelationEdges.referenceTargetsWithoutDefinition, { matched: 1, total: 1 });
+  assert.deepEqual(audit.directRelationEdges.exactDefinedTargetOccurrences, { matched: 0, total: 0 });
   assert.deepEqual(audit.directRelationEdges.exactLocations, { matched: 1, total: 1 });
 });
 
@@ -95,8 +96,41 @@ test('uses an exact edge occurrence at most once', () => {
   reference.edges.push(expected, { ...expected });
   connect(0, 1, 'action', 10);
   const audit = compareReferenceEdges(reference, index);
+  assert.deepEqual(audit.directObjectEdges.exactOccurrenceLocations, { matched: 1, total: 2 });
   assert.deepEqual(audit.directObjectEdges.exactLocations, { matched: 1, total: 2 });
   assert.equal(audit.directObjectEdges.differences[0].status, 'duplicate-expected-occurrence');
+});
+
+test('checks a typed occurrence independently of its target and keeps same-name uses on different lines separate', () => {
+  const { reference, index, connect } = fixture();
+  reference.edges.push(
+    { from: 'o0', to: 'o1', kind: 'calls_operation', file: 0, line: 10 },
+    { from: 'o0', to: 'o2', kind: 'calls_operation', file: 0, line: 11 },
+  );
+  connect(0, 2, 'action', 10);
+  connect(0, 1, 'action', 11);
+  const result = compareReferenceEdges(reference, index).directObjectEdges;
+  assert.deepEqual(result.exactOccurrenceLocations, { matched: 2, total: 2 });
+  assert.deepEqual(result.targetDeclarations, { matched: 0, total: 2 });
+  assert.deepEqual(result.exactDefinedTargetOccurrences, { matched: 0, total: 2 });
+  assert.deepEqual(result.exactLocations, { matched: 0, total: 2 });
+  assert.deepEqual(result.exactEvidenceAnchors, { matched: 0, total: 2 });
+  assert.ok(result.differences.every(item => item.occurrenceMatched && !item.exactTargetAndOccurrence));
+});
+
+test('compares the evidence file and line for an inferred edge whose source is declared elsewhere', () => {
+  const { reference, index, connect } = fixture();
+  reference.edges.push({ from: 'o0', to: 'o1', kind: 'calls_operation', file: 3, line: 22 });
+  connect(0, 1, 'action', 7);
+  index.out[0][0].evidence = { id: 3, line: 22 };
+  const result = compareReferenceEdges(reference, index).directObjectEdges;
+  assert.deepEqual(result.exactDefinedTargetOccurrences, { matched: 1, total: 1 });
+  assert.deepEqual(result.exactOccurrenceLocations, { matched: 1, total: 1 });
+
+  index.out[0][0].evidence.line = 21;
+  const changed = compareReferenceEdges(reference, index).directObjectEdges;
+  assert.deepEqual(changed.targetDeclarations, { matched: 1, total: 1 });
+  assert.deepEqual(changed.exactOccurrenceLocations, { matched: 0, total: 1 });
 });
 
 test('keeps exact identity separate from an alternative linked to the reference declaration by an override', () => {
@@ -112,6 +146,9 @@ test('keeps exact identity separate from an alternative linked to the reference 
   assert.equal(absent.differences[0].status, 'different-target-artifact');
 
   connect(active, 1, 'overrides', 25);
+  const ambiguous = compareReferenceEdges(reference, index).directObjectEdges;
+  assert.deepEqual(ambiguous.verifiedTargetAlternatives, { matched: 0, total: 1 });
+  index.out[active] = index.out[active].filter(edge => edge.target !== 2);
   const observed = compareReferenceEdges(reference, index).directObjectEdges;
   assert.deepEqual(observed.targetArtifacts, { matched: 0, total: 1 });
   assert.deepEqual(observed.verifiedTargetAlternatives, { matched: 1, total: 1 });
@@ -120,7 +157,10 @@ test('keeps exact identity separate from an alternative linked to the reference 
     method: 'explicit-override', sameUnit: true,
     active: { path: 'Cust/sales/Orders-Cust.projection', line: 25 },
     base: { path: 'Core/sales/Orders.projection', line: 12 },
+    lineage: [{ kind: 'layers', path: 'Cust/sales/Orders-Cust.projection', line: 1, target: 'Core/sales/Orders.projection' }],
   }]);
+  index.out[active] = index.out[active].filter(edge => edge.kind !== 'layers');
+  assert.equal(compareReferenceEdges(reference, index).directObjectEdges.verifiedTargetAlternatives.matched, 0);
 });
 
 test('proves generated layer alternatives through the matching method signature and artifact layer link', () => {
@@ -141,6 +181,8 @@ test('proves generated layer alternatives through the matching method signature 
     method: 'generated-model-layer', sameUnit: true,
     active: { path: 'Cust/sales/Order-Cust.entity', line: 5 },
     base: { path: 'Core/sales/Order.entity', line: 3 },
+    signature,
+    lineage: [{ kind: 'layers', path: 'Cust/sales/Order-Cust.entity', line: 5, target: 'Core/sales/Order.entity' }],
   }]);
 
   index.files[active].members[0].signature = 'RETURN PUBLIC_REC';
