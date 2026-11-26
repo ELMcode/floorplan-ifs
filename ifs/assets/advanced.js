@@ -575,6 +575,15 @@ async function renderReplay(current) {
       if (item.before !== null || item.after !== null) proofs.append(button('Cust diff', () => showDiff(item), 'link'));
       if (item.oldCore !== null || item.newCore !== null) proofs.append(button('Core diff', () => showDiff({ before: item.oldCore, after: item.newCore }), 'link'));
       if (item.companion) proofs.append(button('Related forecast source', () => showSource(item.companion.id, item.companion.line, 0), 'link'));
+      if (data.continuity && item.kind === 'cdb' && item.oldPath) {
+        proofs.append(button('Check CDB operations', () => {
+          state.replayView = 'delivery-continuity';
+          state.replayFilter = '';
+          state.offset = 0;
+          $('search').value = item.oldPath;
+          renderResults();
+        }, 'link'));
+      }
       const correlation = el('div', editStatuses[item.state] ?? item.state);
       if (item.evidence) correlation.append(el('small', item.evidence));
       return { cells: [name, item.status, correlation, proofs] };
