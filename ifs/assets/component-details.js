@@ -38,6 +38,24 @@ function componentEvidence(source, line, release) {
   return link;
 }
 
+function componentContext(data, section, release) {
+  const name = { component: data.component, indexed: true };
+  const links = data.items.slice(0, 6).map(item => {
+    const peer = { component: item.component, indexed: item.indexed !== false };
+    const inbound = section === 'used-by';
+    return { from: inbound ? peer : name, to: inbound ? name : peer,
+      label: section === 'connections' ? 'Declared ' + item.type : 'Indexed file references',
+      ...(item.source && { evidence: componentEvidence(item.source, item.line, release) }) };
+  });
+  const draw = node => {
+    const card = el('div', undefined, 'focused-node');
+    card.append(node.indexed ? button(node.component, () => selectComponent(node.component, undefined, release), 'link') :
+      el('span', node.component), ...(node.indexed ? [] : [el('small', 'Outside the index')]));
+    return card;
+  };
+  return focusedGraph('Component context', links, [], draw);
+}
+
 function componentTable(label, columns, cells) {
   const table = fillTable(columns, cells.map(row => ({ cells: row })));
   table.tabIndex = 0;
@@ -85,7 +103,8 @@ function componentSectionContent(data, { release }, section, filter, setFilter) 
   if (section === 'connections') {
     if (data.unavailable) rows.push(el('p', fmt(data.unavailable) + ' deployment descriptor(s) changed or became unavailable. Reindex to verify them.', 'inspection-empty'));
     if (data.omitted) rows.push(el('p', fmt(data.omitted) + ' deployment descriptor(s) exceed the review limits.', 'inspection-empty'));
-    if (data.items.length) rows.push(componentTable('Declared deployment connections', ['Connected component', 'Type', 'Layer', 'Source'],
+    if (data.items.length) rows.push(componentContext(data, section, release),
+      componentTable('Declared deployment connections', ['Connected component', 'Type', 'Layer', 'Source'],
       data.items.map(item => [item.indexed ? button(item.component, () => selectComponent(item.component, undefined, release), 'link') :
         item.component + ' · outside the index', item.type, statusLayer(item.source.layer), componentEvidence(item.source, item.line, release)])));
     else rows.push(el('p', data.unavailable || data.omitted ? 'No verified deployment connections in this view.' :
@@ -102,7 +121,8 @@ function componentSectionContent(data, { release }, section, filter, setFilter) 
         data.items.map(item => [componentEvidence(item.source, item.line, release), statusLayer(item.source.layer),
           [item.kind, item.name].filter(Boolean).join(' · '), button(item.target.path, () => selectArtifact(item.target.id, release), 'link')])));
     } else if (data.items.length) {
-      rows.push(componentTable(outgoing ? 'Referenced components' : 'Referencing components', ['Component', 'Core source', 'Cust source', 'Evidence'],
+      rows.push(componentContext(data, section, release),
+        componentTable(outgoing ? 'Referenced components' : 'Referencing components', ['Component', 'Core source', 'Cust source', 'Evidence'],
         data.items.map(item => [button(item.component, () => selectComponent(item.component, undefined, release), 'link'), fmt(item.core), fmt(item.cust),
           button('References ' + (outgoing ? 'to ' : 'from ') + item.component,
             () => setFilter({ peer: item.component, groupOffset: filter.offset, offset: 0 }), 'link')])));
@@ -124,6 +144,6 @@ function componentSectionContent(data, { release }, section, filter, setFilter) 
   }
 
   return data.items.length ? [componentTable('Component findings', ['Finding', 'Artifact', 'Layer', 'Evidence'],
-    data.items.map(item => [findingLabel(item), item.path, statusLayer(item.layer), componentEvidence(item, item.line, release)]))] :
+    data.items.map(item => [findingLabel(item, release), item.path, statusLayer(item.layer), componentEvidence(item, item.line, release)]))] :
     [el('p', 'No open findings in this component.', 'inspection-empty')];
 }

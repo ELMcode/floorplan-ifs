@@ -25,6 +25,7 @@ import { discoverStudioDesktop, studioReviewBundle } from './studio-review.mjs';
 import { createStudioHandoff, studioReviewDirectory } from './studio-handoff.mjs';
 import { componentDirectory } from './components.mjs';
 import { componentDetail } from './component-detail.mjs';
+import { findingContext } from './finding-context.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -38,6 +39,7 @@ const assets = new Map([
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
+  ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
   ['/floorplan/theme.js', [new URL('theme.js', floorplanAssets), 'text/javascript; charset=utf-8']],
@@ -468,6 +470,17 @@ export function createWorkbench(config, { onProgress = () => {}, localAi, cacheD
     if (route === '/api/snapshot-status') payload = await checkIndexedInputs(index).catch(() => ({ fresh: false, inaccessible: 1 }));
     if (route === '/api/issues') payload = listIssues(index, options, reviews?.size ? (file, issue) => reviews.get(reviewKey(index, file, issue)) : undefined);
     if (route === '/api/changes' && comparison) payload = listChanges(comparison, options);
+    if (route === '/api/finding-context' && integer(options.generation) === generation) {
+      const finding = integer(options.finding);
+      const kind = options.kind;
+      const item = kind === 'diagnostic' && indexed() ? index.issues[id]?.[finding] :
+        kind === 'upgrade' ? comparison?.risks[finding] : kind === 'forecast' ? replay?.rows[finding] : undefined;
+      payload = findingContext(indexes, { kind, release, id, item });
+      if (payload && kind === 'diagnostic') {
+        const note = reviews?.get(reviewKey(index, index.files[id], item));
+        if (note !== undefined) Object.assign(payload.finding, { dismissed: true, reviewNote: note });
+      }
+    }
     if (route === '/api/diff' && comparison && integer(options.generation) === generation) {
       const before = integer(options.before), after = integer(options.after);
       if (before === undefined && after === undefined) return json(res, 404, { error: 'Select an indexed file change.' });

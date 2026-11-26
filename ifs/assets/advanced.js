@@ -607,7 +607,8 @@ async function renderReplay(current) {
     if (initialState?.progress) { run.disabled = true; follow(); }
     return;
   }
-  const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView, limit: 35, offset: state.offset }));
+  const data = await request(url('/api/replay', { q: $('search').value, status: state.replayFilter, view: state.replayView,
+    limit: 35, offset: state.offset, withFindingIndex: 1 }));
   if (current !== state.resultRequest) return;
   const views = [['forecasts', 'Forecast alerts'], ['edits', 'Observed Cust changes']];
   if (data.continuity) views.push(['delivery-continuity', 'Delivery Continuity readiness']);
@@ -738,7 +739,8 @@ async function renderReplay(current) {
     else if (item.newCore !== null) proofs.append(button('Target Core', () => showSource(item.newCore, item.afterLine, 1), 'link'));
     if (item.oldCust !== null || item.newCust !== null) proofs.append(button('Cust diff', () => showDiff({
       before: item.oldCust, after: item.newCust, beforeLine: item.oldCustLine, afterLine: item.newCustLine }), 'link'));
-    const finding = el('div', forecastLabel(item));
+    const finding = el('div');
+    finding.append(findingEntry(forecastLabel(item), 'forecast', item.findingIndex, 1));
     if (item.reason) finding.append(el('small', item.reason));
     return { cells: [finding, name, status, proofs] };
   });

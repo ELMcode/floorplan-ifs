@@ -38,19 +38,20 @@ test('a filtered Findings row identifies the exact ordinal on its artifact issue
   assert.deepEqual(detail.issues.items[selected.issueIndex - detail.issues.offset], findings[12]);
 });
 
-test('a finding title opens its requested inspector tab and page while retaining a copyable link', async () => {
+test('a finding title opens its dedicated context while retaining a copyable link', async () => {
   const state = { release: 1, generation: 19 };
   let opened, focused = false;
   const appendable = () => ({ children: [], append(...nodes) { this.children.push(...nodes); } });
   const context = vm.createContext({ state, labels: { COLUMN_AMBIGUOUS: 'Ambiguous column' }, el: appendable,
-    url: (route, options, release) => route + '?' + new URLSearchParams({ release, generation: state.generation, ...options }),
+    url: (route, options, release) => route + '?' + new URLSearchParams({ release, generation: state.generation,
+      ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) }),
     anchor: (caption, href) => ({ caption, href, addEventListener(type, fn) { this[type] = fn; } }),
     beginInspection(next) { state.focus = { ...next, offsets: {} }; return state.focus; },
-    loadDetail() { opened = state.focus; },
-    $: id => ({ focus() { focused = id === 'selected-finding'; } }),
+    loadFindingContext(frame, focusHeading) { opened = frame; focused = focusHeading; },
   });
+  const focus = await readFile(new URL('../ifs/assets/finding-context.js', import.meta.url), 'utf8');
   const functions = workbench.slice(workbench.indexOf('function findingLabel('), workbench.indexOf('async function renderResults(')) +
-    workbench.slice(workbench.indexOf('async function selectFinding('), workbench.indexOf('function detailSection('));
+    focus.slice(focus.indexOf('function findingEntry('), focus.indexOf('function findingNode('));
   vm.runInContext(functions, context);
   const [link] = vm.runInContext('findingLabel({ code: "COLUMN_AMBIGUOUS", id: 22, issueIndex: 12 }).children', context);
   const destination = new URL(link.href, 'http://127.0.0.1');
@@ -63,7 +64,7 @@ test('a finding title opens its requested inspector tab and page while retaining
   link.click({ ...event, ctrlKey: false });
   await Promise.resolve();
   assert.equal(handled, true);
-  assert.deepEqual([opened.id, opened.release, opened.finding, opened.tab, opened.offsets.issueOffset, focused], [22, 1, 12, 'Findings', 10, true]);
+  assert.deepEqual([opened.id, opened.release, opened.finding, opened.kind, opened.findingType, focused], [22, 1, 12, 'finding', 'diagnostic', true]);
 });
 
 test('the workbench loads finding guidance from the same local origin', async t => {
@@ -73,6 +74,7 @@ test('the workbench loads finding guidance from the same local origin', async t 
   t.after(() => { app.server.close(); app.server.closeAllConnections(); });
   const origin = 'http://127.0.0.1:' + app.server.address().port;
   const html = await fetch(origin).then(res => res.text());
+  assert.match(html, /<script defer src="\/finding-context\.js"><\/script>/);
   assert.match(html, /<script defer src="\/finding-guidance\.js"><\/script>\s*<script defer src="\/workbench\.js">/);
   const response = await fetch(origin + '/finding-guidance.js');
   assert.equal(response.status, 200);
