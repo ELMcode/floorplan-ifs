@@ -34,7 +34,7 @@ for (const directory of ['ifs', 'skills/floorplan/assets', 'skills/floorplan/scr
 }
 assert.deepEqual((await tree(extracted)).sort(), [...expected.keys()].sort());
 for (const [key, input] of expected) {
-  assert.doesNotMatch(key, /(^|\/)(\.git\/|ifs-workspace\.local\.json|IFS-(43|78|122)-|legacy-122-|vendor-122-copies)|\.local\.(csv|json)$|\.jar$/i);
+  assert.doesNotMatch(key, /(^|\/)(\.git\/|ifs-workspace\.local\.json|IFS-\d+-|legacy-\d+-|vendor-\d+-copies)|\.local\.(csv|json)$|\.jar$/i);
   const data = await readFile(path.join(extracted, key));
   assert.ok(data.equals(await readFile(input)), 'Unexpected installer payload: ' + key);
   if (key !== 'runtime/node.exe') scan(data, key);
