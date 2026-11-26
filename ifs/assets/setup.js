@@ -1,11 +1,12 @@
-'use strict';
+import { guideRelease, toolsGuide } from './ifs-tools.mjs';
 
 const toolDirectory = document.getElementById('setup-tools');
-toolDirectory.addEventListener('toggle', async () => {
-  if (!toolDirectory.open || toolDirectory.children.length > 1) return;
-  const { toolsGuide } = await import('/ifs-tools.mjs');
-  if (toolDirectory.children.length === 1) toolDirectory.append(toolsGuide());
-});
+function refreshTools() {
+  if (!toolDirectory.open) return;
+  const edition = guideRelease({ label: values.targetLabel });
+  document.getElementById('setup-tool-list').replaceChildren(toolsGuide(edition));
+}
+toolDirectory.addEventListener('toggle', refreshTools);
 const form = document.getElementById('setup-form');
 const status = document.getElementById('setup-status');
 const submit = document.getElementById('setup-submit');
@@ -35,7 +36,10 @@ function field(name, caption, picker) {
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.required = picker && form.elements.mode.value !== 'explore';
-  input.addEventListener('input', () => { values[name] = input.value; });
+  input.addEventListener('input', () => {
+    values[name] = input.value;
+    if (name === 'targetLabel') refreshTools();
+  });
   row.append(label, input);
   if (picker && settings?.canBrowse) {
     const button = document.createElement('button');

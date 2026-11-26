@@ -3,13 +3,14 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const script = await readFile(new URL('../ifs/assets/advanced.js', import.meta.url), 'utf8');
+const scripts = await Promise.all(['index-picker.js', 'advanced.js'].map(name =>
+  readFile(new URL('../ifs/assets/' + name, import.meta.url), 'utf8')));
 
 function fixture(request, globals = {}) {
   const state = { release: 1, routineStack: [] };
   const context = vm.createContext({ state, request, url: (route, options, release) => ({ route, options, release }),
     setView: view => { state.view = view; }, renderResults() {}, ...globals });
-  vm.runInContext(script, context);
+  for (const script of scripts) vm.runInContext(script, context);
   return { state, ...vm.runInContext('({ openRoutine, activateRoutine, closeRoutine, readRoutine, openInlineRoutine, closeInlineRoutine, pruneInlineRoutines, renderRoutine, compareRoutines, restoreRoutineHistory, resetRoutineReview, showRoutineColumns, openRoutineColumn, removeRoutineColumn, moveRoutineColumn, leaveRoutineColumns })', context) };
 }
 
@@ -146,7 +147,7 @@ function testDocument() {
   const results = new Element('main');
   results.root = true;
   return { results, globals: {
-    $: () => results,
+    $: id => id === 'component' ? { options: [{ value: '', textContent: 'All components' }] } : results,
     el: (tag, text, className) => new Element(tag, text, className),
     button(text, action) { const item = new Element('button', text); item.addEventListener('click', action); return item; },
     choose(text, options, value) {

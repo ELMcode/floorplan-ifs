@@ -29,7 +29,7 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
-  changes: 'Release comparison', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
+  changes: 'Release comparison', assistant: 'Ask & AI', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -218,6 +218,7 @@ async function renderResults() {
       return;
     }
     if (state.view === 'components') { await renderComponents(current); return; }
+    if (state.view === 'assistant') { renderAssistant(); return; }
     if (state.view === 'trace') {
       await renderTrace(current);
       return;
@@ -369,7 +370,7 @@ function setView(view) {
   mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
     option(tab.dataset.view, tab.textContent.trim())));
   mobile.value = view;
-  $('filters').hidden = ['trace', 'routine', 'blueprint', 'evidence'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('filters').hidden = ['assistant', 'trace', 'routine', 'blueprint', 'evidence'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
   $('more-filters').open = false;
   $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
@@ -775,9 +776,8 @@ async function loadDetail(sectionId) {
     const pathButtons = el('div', undefined, 'controls');
     pathButtons.append(button('Start path here', () => { setTrace('from', file, release); }),
       button('End path here', () => { setTrace('to', file, release); }));
-    if (['client', 'projection', 'fragment', 'entity', 'plsql', 'plsvc', 'views', 'storage', 'ddlsource'].includes(file.kind)) {
-      pathButtons.append(button('Add to blueprint', () => addBlueprintStep(file)));
-    }
+    const inspectedGeneration = state.generation;
+    pathButtons.append(button('Add to blueprint', () => addBlueprintStep(file, release, inspectedGeneration)));
     const graphControls = el('section', undefined, 'controls');
     const settings = state.focus.map ??= { direction: 'both', depth: '2', kind: '' };
     const dir = choose('Direction', [['both', 'Both'], ['outgoing', 'Dependencies'], ['incoming', 'Dependents']], settings.direction);
@@ -842,12 +842,14 @@ async function loadDetail(sectionId) {
       for (const r of data.databaseRelations) database.append(el('p', r.name + ' · ' + r.kind + (r.generated ? ' · generated' : '') + (r.table ? ' · ' + r.table : '')));
     }
     tools.append(
+      button('File history and change comments', () => openChangeHistory(file, release)),
       ...(data.studio ? [studioPanel(file, release, data.studio)] : []),
       ...(data.studioReviewTarget ? [studioReviewPanel(file, release, data.studioReviewTarget)] : []),
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
       ...(metadataTool ? [metadataTool.projectionMetadataPanel(data.projectionContract, line => showSource(id, line, release), { el, button, fillTable })] : []),
       pathActions,
       ...(state.info.localAi ? [askPanel(id, release)] : []),
+      button('Open in Ask & AI', () => openArtifactAssistant(file, release), 'link'),
       notePanel(id, release, data.reviewNote));
     const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
     if (data.databaseRelations?.length) declarations.append(database);
@@ -891,7 +893,7 @@ function notePanel(id, release, value) {
   return section;
 }
 
-function askPanel(id, release) {
+function askPanel(id, release, evidenceShown = false) {
   const section = el('section', undefined, 'ask-panel');
   const label = el('label', 'Ask local AI');
   const input = el('textarea');
@@ -909,6 +911,8 @@ function askPanel(id, release) {
     try {
       const result = await request(url('/api/ask', { id }, release), { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-ifs-token': state.info.token }, body: JSON.stringify({ question }) });
+      output.replaceChildren(el('p', result.answer, 'model-answer'));
+      if (evidenceShown) return;
       const evidence = el('details');
       const references = el('ul', undefined, 'detail-list');
       for (const ref of result.evidence) {
@@ -916,7 +920,7 @@ function askPanel(id, release) {
           button('L' + ref.line, () => showSource(ref.artifact, ref.line, release), 'link')));
       }
       evidence.append(el('summary', 'Index evidence'), references);
-      output.replaceChildren(el('p', result.answer, 'model-answer'), evidence);
+      output.append(evidence);
     } catch (error) { output.replaceChildren(el('p', error.message)); }
     finally { send.disabled = false; }
   });
@@ -942,45 +946,19 @@ async function showSource(id, line, release = state.release) {
 function setTrace(end, file, release) {
   const field = end === 'from' ? 'traceFrom' : 'traceTo';
   const other = end === 'from' ? 'traceTo' : 'traceFrom';
-  state[field] = { id: file.id, name: file.name + '.' + file.kind, release };
+  state[field] = { id: file.id, name: [file.path?.split('/').at(-1) || file.name + '.' + file.kind, file.component, file.layer].filter(Boolean).join(' · '), release };
   if (state[other]?.release !== release) state[other] = null;
   setView('trace');
-}
-
-function tracePicker(name, end, picked) {
-  const label = el('label', name + ' ');
-  const input = el('input');
-  input.type = 'search';
-  input.placeholder = 'Find an artifact';
-  input.value = picked?.name ?? '';
-  label.append(input);
-  const results = el('div', undefined, 'row-actions');
-  let timer, serial = 0;
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    const current = ++serial;
-    const text = input.value.trim();
-    results.replaceChildren();
-    if (text.length < 2) return;
-    timer = setTimeout(async () => {
-      try {
-        const release = state.traceFrom?.release ?? state.traceTo?.release ?? state.release;
-        const data = await request(url('/api/search', { q: text, limit: 7 }, release));
-        if (current !== serial) return;
-        results.replaceChildren(...data.items.map(f => button(f.name + '.' + f.kind + ' · ' + f.component + ' · ' + f.layer,
-          () => setTrace(end, f, release))));
-        if (!data.items.length) results.append(el('p', 'No matches.'));
-      } catch (error) { if (current === serial) results.replaceChildren(el('p', error.message)); }
-    }, 180);
-  });
-  return [label, results];
 }
 
 async function renderTrace(current) {
   const box = el('div', undefined, 'trace');
   const from = state.traceFrom, to = state.traceTo;
   box.append(el('h2', 'Find a dependency path'), el('p', 'Find the shortest directed path between two artifacts in a release.'),
-    ...tracePicker('From', 'from', from), ...tracePicker('To', 'to', to));
+    indexPicker({ title: 'From', selected: from?.name, release: from?.release ?? to?.release ?? state.release,
+      pick: (file, release) => setTrace('from', file, release) }),
+    indexPicker({ title: 'To', selected: to?.name, release: from?.release ?? to?.release ?? state.release,
+      pick: (file, release) => setTrace('to', file, release) }));
   $('results').replaceChildren(box);
   if (!from || !to || from.release !== to.release) return;
   const loading = el('p', 'Searching the graph…');
@@ -1008,6 +986,7 @@ async function setRelease(release) {
   state.offset = 0;
   state.traceFrom = null;
   state.traceTo = null;
+  state.assistantArtifact = null;
   resetRoutineReview();
   closeDetail();
   const info = state.info.releases[release], stats = info.stats;

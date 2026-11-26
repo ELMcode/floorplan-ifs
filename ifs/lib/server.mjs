@@ -12,7 +12,7 @@ import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
-import { askArtifact } from './ask.mjs';
+import { artifactEvidence, askArtifact, availableModels } from './ask.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
@@ -21,6 +21,8 @@ import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
 import { browseWindowsFolder } from './setup.mjs';
 import { snapshotStore } from './snapshot.mjs';
 import { renderBlueprint, reviewBlueprint } from './blueprint.mjs';
+import { blueprintFiles, blueprintSource, relatedBlueprintTests, resolveBlueprintSource, verifyBlueprintLinks } from './blueprint-sources.mjs';
+import { draftLimit, sourceIdentity } from './blueprint-model.mjs';
 import { reviewKey, reviewStore } from './review.mjs';
 import { studioDiagnostics } from './studio.mjs';
 import { discoverStudioEngine, selectStudioEngine, studioTarget } from './studio-engine.mjs';
@@ -34,6 +36,7 @@ import { continuousFileGraph } from './component-file-map.mjs';
 import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 import { findReportedSources } from './evidence-source.mjs';
+import { changePage, localFileHistory } from './change-history.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -54,8 +57,11 @@ const assets = new Map([
   ['/oracle-panel.js', ['oracle-panel.js', 'text/javascript; charset=utf-8']],
   ['/projection-metadata.mjs', ['projection-metadata.mjs', 'text/javascript; charset=utf-8']],
   ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
+  ['/index-picker.js', ['index-picker.js', 'text/javascript; charset=utf-8']],
+  ['/local-assistant.js', ['local-assistant.js', 'text/javascript; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/blueprint-draft.mjs', ['blueprint-draft.mjs', 'text/javascript; charset=utf-8']],
+  ['/blueprint-step.mjs', ['blueprint-step.mjs', 'text/javascript; charset=utf-8']],
   ['/artifact-kinds.mjs', [new URL('./artifact-kinds.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/blueprint-model.mjs', [new URL('./blueprint-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/component-details.js', ['component-details.js', 'text/javascript; charset=utf-8']],
@@ -65,6 +71,7 @@ const assets = new Map([
   ['/ifs-map-source.js', ['ifs-map-source.js', 'text/javascript; charset=utf-8']],
   ['/continuous-layout.mjs', ['continuous-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/source-comparison.js', ['source-comparison.js', 'text/javascript; charset=utf-8']],
+  ['/change-history.js', ['change-history.js', 'text/javascript; charset=utf-8']],
   ['/finding-context.js', ['finding-context.js', 'text/javascript; charset=utf-8']],
   ['/finding-guidance.js', ['finding-guidance.js', 'text/javascript; charset=utf-8']],
   ['/floorplan/design.css', [new URL('design.css', floorplanAssets), 'text/css; charset=utf-8']],
@@ -139,6 +146,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let running;
   let scanController;
   let asking = false;
+  let checkingModels = false;
+  let modelRevision = 0;
   let validating = false;
   let installing;
   let studioEngines = [], studioDesktop, discoveringStudio;
@@ -147,6 +156,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let replay, replayRun, replayProgress, replayError;
   let attachingDelivery = false, browsingDelivery = false;
   let readingApiReport = false;
+  let historyRequests = 0;
   config = withBaselineCust(config);
   let destination;
   let initialized = false, snapshot;
@@ -284,6 +294,33 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
+    if (req.method === 'POST' && route === '/api/local-model') {
+      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before configuring a model.' });
+      const action = url.searchParams.get('action');
+      if (action === 'disconnect') {
+        modelRevision++;
+        localAi = undefined;
+        return json(res, 200, { localModel: null });
+      }
+      const port = integer(url.searchParams.get('port'));
+      if (!['list', 'connect'].includes(action) || !port || port > 65535 || port === server.address().port) {
+        return json(res, 400, { error: 'Enter the port of your local inference server (1–65535).' });
+      }
+      if (checkingModels) return json(res, 429, { error: 'A model lookup is already in progress.' });
+      checkingModels = true;
+      const revision = modelRevision;
+      try {
+        const models = await availableModels(port, AbortSignal.timeout(4000));
+        if (action === 'list') return json(res, 200, { models });
+        const model = url.searchParams.get('model');
+        if (revision !== modelRevision || !models.includes(model)) return json(res, 409, { error: 'Refresh the available models and select a model again.' });
+        localAi = { port, model };
+        modelRevision++;
+        return json(res, 200, { localModel: localAi });
+      } catch {
+        return json(res, 502, { error: 'Could not read /v1/models from the local service. Check its port and that it is running.' });
+      } finally { checkingModels = false; }
+    }
     if (req.method === 'POST' && route === '/api/api-diff-report') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before importing a report.' });
       const release = integer(url.searchParams.get('release'));
@@ -355,11 +392,17 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (req.method === 'POST' && route === '/api/blueprint') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid blueprint token.' });
       const length = integer(req.headers['content-length']);
-      if (!length || length > 96 * 1024) return json(res, 413, { error: 'The blueprint exceeds the local limit.' });
+      if (!length || length > draftLimit) return json(res, 413, { error: 'The blueprint exceeds the local limit.' });
       try {
+        const revision = generation;
+        if (url.searchParams.has('generation') && integer(url.searchParams.get('generation')) !== revision) {
+          return json(res, 409, { error: 'The index changed. Review the blueprint again.' });
+        }
         const chunks = [];
         for await (const part of req) chunks.push(part);
         const plan = reviewBlueprint(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        await verifyBlueprintLinks(plan, indexes, indexedSource);
+        if (revision !== generation) return json(res, 409, { error: 'The index changed. Review the blueprint again.' });
         const id = randomBytes(12).toString('base64url');
         if (plans.size >= 12) plans.delete(plans.keys().next().value);
         plans.set(id, plan);
@@ -475,6 +518,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
       return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), localAi: Boolean(localAi),
+        localModel: localAi ? { port: localAi.port, model: localAi.model } : null,
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         upgradeStage: upgradeStage(config, indexes), generatorInstall: installing,
         canBrowseFolders: process.platform === 'win32',
@@ -527,6 +571,28 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (route === '/api/change-annotations' || route === '/api/file-history') {
+      const current = () => integer(options.generation) === generation && index === indexes[release];
+      if (!current()) return json(res, 409, { error: 'Reopen change history in the current index.' });
+      const git = route === '/api/file-history';
+      const allowed = git ? ['release', 'generation', 'id'] : ['release', 'generation', 'id', 'q', 'cursor', 'line'];
+      if (integer(options.release) === undefined || Object.keys(options).some(key => !allowed.includes(key)) ||
+          ((git || options.id !== undefined) && !index.files[id]) ||
+          (options.cursor !== undefined && integer(options.cursor) === undefined) ||
+          (options.line !== undefined && !integer(options.line)) ||
+          (options.q ?? '').length > 80 || (!git && id === undefined && (options.q ?? '').trim().length < 2)) {
+        return json(res, 400, { error: 'Select an indexed artifact or enter a ticket or author of 2–80 characters.' });
+      }
+      if (historyRequests >= 3) return json(res, 429, { error: 'Another history request is running. Try again shortly.' });
+      historyRequests++;
+      try {
+        if (git && await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
+        const result = git ? await localFileHistory(index, id) :
+          await changePage(index, { id, query: options.q?.trim(), cursor: integer(options.cursor), line: integer(options.line) }, indexedSource, current);
+        if (!current() || (!git && id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
+        return json(res, 200, result);
+      } finally { historyRequests--; }
+    }
     if (studioOpen && indexed()) {
       const target = reviewTarget(release);
       if (!target || !studioSupports(index.files[id])) return json(res, 404, { error: 'Select a supported source and a named IFS release.' });
@@ -637,11 +703,15 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         return json(res, 200, { saved: true });
       } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
     }
+    if (route === '/api/artifact-evidence' && indexed()) return json(res, 200, { evidence: artifactEvidence(index, id) });
+    if (ask && !localAi) return json(res, 409, { error: 'Choose a local model in Ask & AI before sending a question.' });
     if (ask && localAi && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
       if (asking) return json(res, 429, { error: 'The local model is answering another question.' });
       const length = integer(req.headers['content-length']);
       if (!length || length > 8192) return json(res, 413, { error: 'The question exceeds the local request limit.' });
+      const revision = modelRevision;
+      const settings = localAi;
       asking = true;
       try {
         const chunks = [];
@@ -651,7 +721,9 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         if (typeof question !== 'string' || !question.trim() || question.length > 1200) {
           return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
         }
-        const result = await askArtifact(localAi, index, id, question.trim(), AbortSignal.timeout(45000));
+        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
+        const result = await askArtifact(settings, index, id, question.trim(), AbortSignal.timeout(45000));
+        if (revision !== modelRevision) return json(res, 409, { error: 'The selected model changed. Review the new selection and ask again.' });
         if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
         return json(res, 200, result);
       } catch {
@@ -688,6 +760,17 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         });
       }
       payload = { total: matches.length, items };
+    }
+    if (route === '/api/blueprint-files' && integer(options.generation) === generation) payload = blueprintFiles(index, options);
+    if (route === '/api/blueprint-identity' && indexed()) payload = blueprintSource(index, index.files[id]);
+    if ((route === '/api/blueprint-source' || route === '/api/blueprint-related-tests') && integer(options.generation) === generation) {
+      try {
+        const link = sourceIdentity(JSON.parse(options.link));
+        payload = await resolveBlueprintSource(indexes, link, indexedSource);
+        if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the blueprint.' });
+        if (route === '/api/blueprint-related-tests') payload = payload.state === 'matched' && payload.release === release ?
+          relatedBlueprintTests(index, payload.id) : { total: 0, items: [] };
+      } catch { return json(res, 400, { error: 'Invalid blueprint source.' }); }
     }
     if (route === '/api/search') payload = searchArtifacts(index, options);
     if (route === '/api/file-neighbors' && indexed()) payload = fileNeighbors(index, id, options);

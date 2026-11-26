@@ -80,7 +80,7 @@ export function decode(bytes) {
   try { return utf8.decode(bytes); } catch { return legacy.decode(bytes); }
 }
 
-function mask(text, sql, literal, keepLiterals = false) {
+function mask(text, sql, literal, keepLiterals = false, comment) {
   const tokens = sql ? /--|\/\*|(?<![\w$#])n?q'|["']/gi : /--|\/\/|\/\*|["']/g;
   const parts = [];
   let previous = 0;
@@ -113,12 +113,28 @@ function mask(text, sql, literal, keepLiterals = false) {
       }
       if (literal && token === '"' && end > start + 1) literal(start, text.slice(start + 1, end - 1));
     }
+    if (comment) {
+      if (token === '--' || token === '//' || token === '/*') comment(start, end, token);
+      tokens.lastIndex = end;
+      continue;
+    }
     const fragment = text.slice(start, end);
     const preserve = keepLiterals && !['--', '//', '/*'].includes(token);
     parts.push(text.slice(previous, start), preserve ? fragment : fragment.replace(/[^\r\n]/g, ' '));
     previous = tokens.lastIndex = end;
   }
   return parts.length ? parts.join('') + text.slice(previous) : text;
+}
+
+// Use the same string and comment boundaries as the index, including Oracle q-quotes.
+export function visitSourceComments(text, kind, visit) {
+  if (modelKinds.has(kind) && /^\s*</.test(text)) {
+    for (const match of text.matchAll(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!--[\s\S]*?(?:-->|$)/g)) {
+      if (match[0].startsWith('<!--')) visit(match.index, match.index + match[0].length, '<!--');
+    }
+  } else if (modelKinds.has(kind) || sqlKinds.has(kind)) {
+    mask(text, sqlKinds.has(kind), undefined, false, visit);
+  }
 }
 
 function locations(text) {

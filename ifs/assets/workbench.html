@@ -11,9 +11,12 @@
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/engine-dialog.css">
   <script defer src="/engine-dialog.js"></script>
+  <script defer src="/index-picker.js"></script>
+  <script defer src="/local-assistant.js"></script>
   <script defer src="/advanced.js"></script>
   <script defer src="/component-details.js"></script>
   <script defer src="/source-comparison.js"></script>
+  <script defer src="/change-history.js"></script>
   <script defer src="/oracle-panel.js"></script>
   <script defer src="/finding-context.js"></script>
   <script defer src="/finding-guidance.js"></script>
@@ -58,6 +61,7 @@
             <button id="freshness" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-check"></use></svg>Check sources</button>
             <button id="refresh" class="btn" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg>Reindex</button>
             <a class="btn" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
+            <button id="find-change-comments" class="btn" type="button" aria-haspopup="dialog">Find Cust change comments</button>
             <button id="reveal-cache" class="btn" type="button" hidden>Show index folder</button>
           </div>
         </details>
@@ -82,6 +86,7 @@
           <button class="btn" type="button" data-view="issues" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-find"></use></svg>Findings</button>
           <button class="btn" type="button" data-view="trace" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-path"></use></svg>Dependency paths</button>
           <button class="btn" type="button" data-view="routine" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-trace"></use></svg>PL/SQL trace</button>
+          <button class="btn" type="button" data-view="assistant" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>Ask &amp; AI</button>
         </div>
         <div class="nav-group" role="group" aria-label="Change">
           <div class="nav-label" aria-hidden="true">Plan &amp; verify</div>
