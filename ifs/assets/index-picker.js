@@ -1,7 +1,7 @@
 'use strict';
 
 // Keep the search separate from the selected item. A file name can occur in both layers.
-function indexPicker({ title, routine = false, release = state.release, selected, pick }) {
+function indexPicker({ title, routine = false, release = state.release, selected, browseLabel, pick }) {
   const section = el('section', undefined, 'index-picker');
   const label = el('label', title);
   const input = el('input');
@@ -26,8 +26,9 @@ function indexPicker({ title, routine = false, release = state.release, selected
   filters.append(scope.label, layer.label);
   results.append(filters, status, rows, pages);
   let offset = 0, serial = 0, timer;
-  const revision = state.generation;
-  const current = n => serial === n && section.isConnected && state.generation === revision && results.hidden === false;
+  const revision = state.generation, selectedRelease = state.release;
+  const current = n => serial === n && section.isConnected && state.generation === revision &&
+    state.release === selectedRelease && !results.hidden;
   function search(delay = 0) {
     clearTimeout(timer);
     const n = ++serial;
@@ -61,12 +62,14 @@ function indexPicker({ title, routine = false, release = state.release, selected
   function close() {
     ++serial; clearTimeout(timer); results.hidden = true; browse.setAttribute('aria-expanded', 'false');
   }
-  const browse = button(routine ? 'Browse routines' : 'Browse files', () => {
+  const browse = button(browseLabel ?? (routine ? 'Browse routines' : 'Browse files'), () => {
     if (results.hidden) { offset = 0; search(); } else close();
-  });
+  }, browseLabel && !selected ? 'primary' : undefined);
   browse.setAttribute('aria-expanded', 'false');
   const controls = el('div', undefined, 'index-picker-input');
-  controls.append(label, browse); section.append(controls);
+  if (browseLabel) controls.append(browse, label);
+  else controls.append(label, browse);
+  section.append(controls);
   if (selected) section.append(el('p', 'Selected · ' + selected, 'index-picker-selected'));
   section.append(results);
   input.addEventListener('input', () => { offset = 0; search(180); });
@@ -75,4 +78,17 @@ function indexPicker({ title, routine = false, release = state.release, selected
     if (event.key === 'Escape' && !results.hidden) { event.stopPropagation(); close(); input.focus(); }
   });
   return section;
+}
+
+function indexedTraceExample({ kind, release = state.release, execution, describe, pick }) {
+  const row = el('div', undefined, 'row-actions');
+  row.hidden = true;
+  const generation = state.generation, selectedRelease = state.release;
+  const current = () => row.isConnected && generation === state.generation && selectedRelease === state.release;
+  request(url('/api/trace-example', { kind, execution }, release)).then(({ example }) => {
+    if (!example || !current()) return;
+    row.append(button('Try example · ' + describe(example), () => { if (current()) pick(example, release); }, 'trace-example'));
+    row.hidden = false;
+  }).catch(() => {});
+  return row;
 }

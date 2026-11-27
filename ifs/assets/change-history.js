@@ -1,5 +1,48 @@
 'use strict';
 
+const historyCount = (value, noun) => fmt(value) + ' ' + noun + (value === 1 ? '' : 's');
+const historyNames = values => [...values].sort((a, b) => a.localeCompare(b)).join(', ') || '—';
+
+function historyTable(label, plural, columns, cells) {
+  const element = el('div', undefined, 'history-directory');
+  const lookup = el('label', label), search = el('input');
+  search.type = 'search'; lookup.append(search);
+  const listing = el('div'), paging = el('div', undefined, 'row-actions history-paging'), range = el('span');
+  let rows = [], offset = 0;
+  const limit = 25;
+  const previous = button('Previous ' + plural, () => { offset -= limit; render(); });
+  const next = button('Next ' + plural, () => { offset += limit; render(); });
+  paging.append(previous, range, next);
+  element.append(lookup, listing, paging);
+  function render() {
+    const needle = search.value.trim().toLowerCase();
+    const matching = rows.filter(row => row.name.toLowerCase().includes(needle));
+    const lastOffset = Math.max(0, Math.floor((matching.length - 1) / limit) * limit);
+    offset = Math.min(offset, lastOffset);
+    lookup.hidden = !rows.length;
+    paging.hidden = matching.length <= limit;
+    previous.disabled = offset === 0; next.disabled = offset + limit >= matching.length;
+    range.textContent = fmt(offset + 1) + '–' + fmt(Math.min(offset + limit, matching.length)) + ' of ' + fmt(matching.length);
+    if (!matching.length) {
+      listing.textContent = needle ? 'No matching ' + plural + '.' : '';
+      return;
+    }
+    const focused = listing.contains(document.activeElement) ? document.activeElement.closest('tr')?.dataset.historyName : undefined;
+    const visible = matching.slice(offset, offset + limit);
+    const table = fillTable(columns, visible.map(cells));
+    const displayed = table.querySelectorAll('tbody tr');
+    for (const [index, row] of visible.entries()) displayed[index].dataset.historyName = row.name;
+    listing.replaceChildren(table);
+    if (focused) (displayed[visible.findIndex(row => row.name === focused)]?.querySelector('button') ?? search).focus({ preventScroll: true });
+  }
+  search.addEventListener('input', () => { offset = 0; render(); });
+  render();
+  return { element, update(entries) {
+    rows = [...entries].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    render();
+  } };
+}
+
 function openChangeHistory(file, release = state.release, tab = 'Git commits') {
   if (state.release < 0) return;
   state.historyArtifact = { file, release, generation: state.generation, tab };
@@ -30,29 +73,37 @@ function renderChangeHistory() {
       }
     }
   }
-  const active = () => main.isConnected && state.generation === generation;
+  const active = () => !controller.signal.aborted && main.isConnected && state.generation === generation;
   const label = state.info.releases[release].label;
   const remembered = state.contributorScope;
   const saved = remembered?.release === release && remembered.generation === generation ? remembered :
     { layer: state.info.releases[release].layers.includes('Cust') ? 'Cust' : 'Core', component: '' };
   const filters = file ? {} : { layer: saved.layer, component: saved.component };
-  const frame = file ? selection : (state.contributorTabs ??= { tab: 'Comment authors' });
+  const frame = file ? selection : (state.contributorTabs ??= { tab: 'Tickets' });
+  if (state.changeDirectory?.generation !== generation) state.changeDirectory = { generation, scopes: new Map() };
+  const scopeKey = JSON.stringify([release, saved.layer, saved.component]);
+  const scopes = state.changeDirectory.scopes;
+  const directory = file ? null : scopes.get(scopeKey) ?? { authors: new Map(), tickets: new Map(), cursor: {}, pages: 0,
+    unavailable: 0, oversized: 0, unattributed: 0, withoutTicket: 0, paused: false };
+  if (directory) {
+    scopes.delete(scopeKey);
+    scopes.set(scopeKey, directory);
+    if (scopes.size > 8) scopes.delete(scopes.keys().next().value);
+  }
   function status(text) {
-    const note = el('p', text); note.setAttribute('role', 'status'); return note;
+    const note = el('p', text, 'history-status'); note.setAttribute('role', 'status'); return note;
   }
-  const countLabel = (value, singular) => fmt(value) + ' ' + singular + (value === 1 ? '' : 's');
-  function coverage(page, skipped, oversized) {
-    return fmt(page.completedFiles) + '/' + fmt(page.totalFiles) + ' files checked' +
-      (skipped ? ' · ' + fmt(skipped) + ' changed or unavailable' : '') +
-      (oversized ? ' · ' + fmt(oversized) + ' exceeded the 2 MiB file limit' : '');
+  function coverage(page, unavailable, oversized) {
+    return fmt(page.completedFiles) + ' of ' + fmt(page.totalFiles) + ' files checked' +
+      (unavailable ? ' · ' + fmt(unavailable) + ' changed or unavailable' : '') +
+      (oversized ? ' · ' + fmt(oversized) + ' exceeded 2 MiB' : '');
   }
-  const scope = el('p', file ? [label, file.layer, file.path].join(' · ') : 'Release · ' + label);
-  main.append(scope);
-  if (file) main.append(button('Back to contributors', () => openChangeHistory(null, release), 'link'));
+  main.append(el('p', file ? [label, file.layer, file.path].join(' · ') : 'Release · ' + label, 'history-scope-summary'));
+  if (file) main.append(button('Back to change history', () => openChangeHistory(null, release), 'link'));
   else {
-    const layer = choose('Contributor layer', [['all', 'All layers'], ...state.info.releases[release].layers.map(l => [l, l])], filters.layer);
-    const component = choose('Contributor component', [['', 'All components']], '');
-    const controls = el('div', undefined, 'controls contributor-scope');
+    const layer = choose('History layer', [['all', 'All layers'], ...state.info.releases[release].layers.map(l => [l, l])], filters.layer);
+    const component = choose('History component', [['', 'All components']], '');
+    const controls = el('div', undefined, 'controls history-scope');
     controls.append(layer.label, component.label); main.append(controls);
     function populate(names) {
       component.input.replaceChildren(option('', 'All components'), ...names.map(name => option(name)));
@@ -69,175 +120,262 @@ function renderChangeHistory() {
   picker.append(el('summary', 'Look up a file'), indexPicker({ title: 'File history', release, selected: file?.path,
     pick: (item, release) => openChangeHistory(item, release, ['Find a comment', 'File comments'].includes(frame.tab) ? 'File comments' : 'Git commits') }));
   main.append(picker);
-  const authors = el('section'), git = el('section'), comments = el('section');
-  const groups = [...(file ? [] : [{ name: 'Comment authors', panel: authors }]), { name: 'Git commits', panel: git },
-    { name: file ? 'File comments' : 'Find a comment', panel: comments }];
-  main.append(inspectionTabs(groups, frame, 'Contributor evidence', 'contributor'));
-  $('results').replaceChildren(main);
+  const tickets = el('section'), authors = el('section'), git = el('section'), comments = el('section');
+  let gitStarted = false, gitCount, matchingComments;
+  function selectedTab() {
+    if (!active()) return;
+    let count, noun;
+    switch (frame.tab) {
+      case 'Tickets': count = directory.page ? directory.tickets.size : undefined; noun = 'ticket'; break;
+      case 'Comment authors': count = directory.page ? directory.authors.size : undefined; noun = 'comment author'; break;
+      case 'Git commits':
+        count = gitCount; noun = 'commit';
+        if (!gitStarted) { gitStarted = true; loadGit(); }
+        break;
+      default: count = matchingComments; noun = 'matching comment';
+    }
+    updateViewCount(count, noun + (count === 1 ? '' : 's'));
+  }
+  const groups = [...(file ? [] : [{ name: 'Tickets', panel: tickets }, { name: 'Comment authors', panel: authors }]),
+    { name: 'Git commits', panel: git }, { name: file ? 'File comments' : 'Find a comment', panel: comments }];
+  let showDirectory;
+  main.append(inspectionTabs(groups.map(group => ({ ...group, load: () => { selectedTab(); showDirectory?.(); } })), frame, 'Change history views', 'contributor'));
 
-  const form = el('form', undefined, 'controls');
+  const form = el('form', undefined, 'history-search');
   const queryLabel = el('label', 'Ticket or author'), input = el('input');
   input.type = 'search'; input.minLength = 2; input.maxLength = 80; input.required = true;
   const submit = el('button', 'Search comments', 'btn primary'); submit.type = 'submit';
   queryLabel.append(input); form.append(queryLabel, submit);
-  const results = el('ol'), resultStatus = status('Search by ticket or author, or select a name in Comment authors.');
-  const nextResults = button('Continue comment search', () => scan());
+  const results = el('ol', undefined, 'history-matches'), resultStatus = status('Search by ticket or author.');
+  const nextResults = button('Continue comment search', () => scanComments());
   nextResults.hidden = true;
-  comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment evidence'));
+  comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment matches'));
   if (!file) comments.append(form);
   comments.append(resultStatus, results, nextResults);
-  let number = 0, next, skipped, oversized, filter = {};
+  let number = 0, nextComment, skipped, oversized, filter = {};
   function start(criteria) {
-    filter = criteria; next = null; skipped = oversized = 0; results.replaceChildren(); scan();
+    filter = criteria; nextComment = null; skipped = oversized = 0; matchingComments = undefined;
+    results.replaceChildren(); selectedTab(); scanComments();
   }
-  async function scan() {
+  function chooseComment(criteria, value) {
+    $(comments.getAttribute('aria-labelledby')).click();
+    input.value = value; start(criteria); input.focus();
+  }
+  function commentRow(hit) {
+    const item = el('li', undefined, 'history-match');
+    const evidence = el('p', hit.text, 'history-comment-text');
+    const facts = el('dl', undefined, 'history-facts');
+    function fact(name, value, className) {
+      const field = el('div', undefined, className), detail = el('dd');
+      detail.append(value); field.append(el('dt', name), detail); facts.append(field);
+    }
+    const ticketValues = el('div', undefined, 'history-ticket-list');
+    ticketValues.append(...(hit.tickets.length ? hit.tickets.map(ticket => el('code', ticket, 'history-ticket')) : ['—']));
+    fact(hit.tickets.length > 1 ? 'Tickets' : 'Ticket', ticketValues);
+    fact('Author as written', hit.claimedAuthor || '—');
+    fact('Date as written', hit.claimedDate || '—');
+    fact('Layer', statusLayer(hit.layer));
+    if (!file && hit.component) fact('Component', hit.component);
+    fact('File and line', button(hit.path + ' · L' + hit.line, () => showSource(hit.id, hit.line, release, generation), 'link'), 'history-source-location');
+    item.append(evidence, facts);
+    return item;
+  }
+  async function scanComments() {
     const serial = ++number, before = results.childElementCount;
+    nextResults.textContent = 'Continue comment search';
     nextResults.hidden = true; resultStatus.textContent = 'Reading indexed source comments…';
     try {
       for (let batch = 0; batch < 4; batch++) {
-        const page = await get('/api/change-annotations', { id: file?.id, ...filters, ...filter, ...next });
+        const page = await get('/api/change-annotations', { id: file?.id, ...filters, ...filter, ...nextComment });
         if (!active() || serial !== number) return;
         skipped += page.unavailable; oversized += page.oversized;
-        for (const hit of page.hits) {
-          const item = el('li'), where = (file ? '' : hit.layer + ' · ' + hit.component + ' · ' + hit.path + ' · ') + 'L' + hit.line;
-          item.append(button(where, () => showSource(hit.id, hit.line, release, generation), 'link'), el('p', hit.text));
-          const claims = [hit.ticket && 'Ticket ' + hit.ticket, hit.claimedAuthor && 'Author as written ' + hit.claimedAuthor,
-            hit.claimedDate && 'Date as written ' + hit.claimedDate].filter(Boolean);
-          if (claims.length) item.append(el('small', claims.join(' · ')));
-          results.append(item);
-        }
-        next = page.next;
-        resultStatus.textContent = countLabel(results.childElementCount, 'matching comment') + (filter.author ? ' by ' + filter.author : '') +
-          ' · ' + coverage(page, skipped, oversized) + '.';
-        if (!next || results.childElementCount - before >= 60) break;
+        results.append(...page.hits.map(commentRow));
+        nextComment = page.next;
+        matchingComments = results.childElementCount;
+        const criteria = filter.author ? ' by ' + filter.author : filter.ticket ? ' for ' + filter.ticket : '';
+        resultStatus.textContent = historyCount(matchingComments, 'matching comment') + criteria +
+          ' · ' + coverage(page, skipped, oversized) + (nextComment ? ' · More files or lines to check.' : '.');
+        selectedTab();
+        if (!nextComment || matchingComments - before >= 60) break;
       }
-      nextResults.hidden = !next;
-    } catch (error) { if (active() && serial === number) resultStatus.textContent = error.message; }
+      nextResults.hidden = !nextComment;
+    } catch (error) {
+      if (!active() || serial !== number) return;
+      resultStatus.textContent = error.message;
+      nextResults.textContent = 'Retry comment search'; nextResults.hidden = false;
+    }
   }
   form.addEventListener('submit', event => { event.preventDefault(); start({ q: input.value.trim() }); });
-  if (file) start({});
-  else {
-    authors.append(el('h2', 'Source comment authors'),
-      el('p', 'Names as written in change comments. A Cust file may retain comments inherited from Core. Select a name to inspect the source lines.'));
-    const authorStatus = status(), names = el('div', undefined, 'history-authors');
-    const counts = new Map();
-    const lookup = el('label', 'Find a listed author', 'author-lookup'), search = el('input');
-    search.type = 'search'; lookup.append(search);
-    const paging = el('div', undefined, 'row-actions'), range = el('span');
-    let offset = 0;
-    const previous = button('Previous authors', () => { offset -= 25; renderNames(); });
-    const nextPage = button('Next authors', () => { offset += 25; renderNames(); });
-    paging.append(previous, range, nextPage);
-    function renderNames() {
-      const needle = search.value.trim().toLowerCase();
-      const matching = [...counts.values()].filter(row => row.name.toLowerCase().includes(needle))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-      lookup.hidden = !counts.size; paging.hidden = matching.length <= 25;
-      previous.disabled = !offset; nextPage.disabled = offset + 25 >= matching.length;
-      range.textContent = fmt(offset + 1) + '–' + fmt(Math.min(offset + 25, matching.length)) + ' of ' + fmt(matching.length);
-      if (!matching.length) { names.textContent = needle ? 'No matching name in the scanned files.' : ''; return; }
-      names.replaceChildren(fillTable(['Author', 'Layer', 'Components', 'Files', 'Comments'],
-        matching.slice(offset, offset + 25).map(row => ({
-          cells: [button(row.name, () => {
-            $(comments.getAttribute('aria-labelledby')).click();
-            input.value = row.name; start({ author: row.name }); input.focus();
-          }, 'link'), [...row.layers].sort().join(', '), [...row.components].sort().join(', '), fmt(row.files.size), fmt(row.count)]
-        }))));
-    }
-    search.addEventListener('input', () => { offset = 0; renderNames(); });
-    renderNames();
-    let cursor, unavailable = 0, overLimit = 0, unnamed = 0, continuous = false, started = false;
-    const more = button('Scan remaining files', () => {
-      if (continuous) {
-        continuous = false; more.disabled = true; more.textContent = 'Pausing after this batch…';
-      } else {
-        started = continuous = true; more.textContent = 'Pause scan'; loadAuthors();
-      }
-    });
-    authors.append(authorStatus, more, lookup, names, paging);
-    async function loadAuthors() {
-      more.disabled = !continuous;
-      if (!cursor) authorStatus.textContent = 'Reading source comments…';
-      try {
-        do {
-          const page = await get('/api/contributors', { ...filters, ...cursor });
-          if (!active()) return;
-          for (const row of page.authors) {
-            const entry = counts.get(row.author) ?? { name: row.author, count: 0, files: new Set(), components: new Set(), layers: new Set() };
-            entry.count += row.count;
-            for (const key of ['files', 'components', 'layers']) for (const value of row[key]) entry[key].add(value);
-            counts.set(row.author, entry);
-          }
-          unavailable += page.unavailable; overLimit += page.oversized; unnamed += page.unattributed;
-          cursor = page.next; more.hidden = !cursor;
-          authorStatus.textContent = countLabel(counts.size, 'distinct name') + ' · ' + coverage(page, unavailable, overLimit) +
-            (unnamed ? ' · ' + countLabel(unnamed, 'comment') + ' without a named author' : '') +
-            (cursor ? continuous ? ' · Scanning…' : ' · Partial results.' : '.');
-          renderNames();
-        } while (continuous && cursor && active());
-      } catch (error) { if (active()) authorStatus.textContent = error.message; }
-      finally { more.disabled = false; more.textContent = started ? 'Resume scan' : 'Scan remaining files'; continuous = false; }
-    }
-    loadAuthors();
-  }
 
   const gitStatus = status('Reading local Git history…');
   git.append(el('h2', file ? 'Git commits for this file' : 'Git authors and commits'), gitStatus);
-  if (!file) git.append(el('p', 'Up to 100 commits on local HEAD per repository at a source root. Component filters match current indexed paths. Deleted or renamed paths may only appear under All components. Use file lookup for nested repositories.'));
-  const endpoint = file ? get('/api/file-history', { id: file.id }) : get('/api/release-history', filters);
-  endpoint.then(data => {
-    if (!active()) return;
-    gitStatus.remove();
-    for (const repo of file ? [data] : data.roots) {
-      const section = el('div', undefined, 'history-repo');
-      if (repo.layer) section.append(el('h3', repo.layer + ' source root'));
-      const states = { 'no-repository': file ? 'No self-contained Git repository found within this source root.' :
-          'No self-contained Git repository at this source root.', unavailable: 'Local Git or its metadata is unavailable.',
-        unreadable: 'Local HEAD could not be read. It may be empty, inaccessible, or exceed the read limit.' };
-      const scope = file ? ' for this path on local HEAD. Earlier names of this path are outside this view.' : ' on local HEAD.';
-      section.append(el('p', states[repo.status] || (filters.component ? countLabel(repo.commits.length, 'matching commit') +
-        ' in a sample of ' + repo.sampled : (repo.more ? 'Latest ' : '') + countLabel(repo.commits.length, 'commit')) + scope));
-      if (repo.pathCoverage === false) section.append(el('p', 'Changed paths exceeded the time or output limit. Component coverage is unavailable for this sample.'));
-      git.append(section);
-      if (!repo.commits.length) continue;
-      const commits = el('ol');
-      const distinct = [...new Set(repo.commits.map(c => c.author).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-      const author = choose('Git author', [['', 'All authors (' + distinct.length + ')'], ...distinct.map(name => [name, name])], '');
-      const disclosure = el('details');
-      const summary = el('summary');
-      function list() {
-        const matching = repo.commits.filter(c => !author.input.value || c.author === author.input.value);
-        summary.textContent = 'Show commits (' + matching.length + ')';
-        if (!disclosure.open) { commits.replaceChildren(); return; }
-        commits.replaceChildren(...matching.map(commit => {
-          const row = el('li'), hash = el('code', commit.commit.slice(0, 12));
-          hash.title = commit.commit;
-          row.append(hash, ' · ' + commit.subject, el('small', 'Git author ' + (commit.author || 'unavailable') + ' · ' + commit.authorDate));
-          if (repo.pathCoverage) {
-            const details = el('details'), paths = el('ul');
-            details.append(el('summary', 'Changed paths (' + commit.paths + ')'));
-            const description = commit.indexedCount + ' indexed' + (filters.component ? ' · ' + commit.matched + ' in ' + filters.component : '') +
-              (commit.components.length ? ' · ' + commit.components.join(', ') : '');
-            details.append(el('p', description + '. Up to 25 paths shown.'));
-            details.addEventListener('toggle', () => {
-              if (!details.open || paths.childElementCount) return;
-              for (const entry of commit.files) {
-                const item = el('li');
-                if (entry.id === undefined) item.append(entry.path + ' · outside current index');
-                else item.append(entry.component + ' · ', button(entry.path,
-                  () => openChangeHistory({ ...entry, layer: repo.layer || file.layer }, release), 'link'),
-                  ' · ', button('View current source', () => showSource(entry.id, 1, release, generation), 'link'));
-                paths.append(item);
-              }
-            });
-            details.append(paths); row.append(details);
-          }
-          return row;
-        }));
-      }
-      disclosure.addEventListener('toggle', list);
-      author.input.addEventListener('change', () => { disclosure.open = true; list(); });
-      list(); disclosure.append(summary, commits); section.append(author.label, disclosure);
+  if (!file) git.append(el('p', 'The latest 100 commits reachable from local HEAD are sampled at each selected source root. A component filter matches changed paths in the current index. Use All components to see other paths, or file lookup for nested repositories.', 'history-intro'));
+  async function loadGit() {
+    try {
+      const data = file ? await get('/api/file-history', { id: file.id }) : await get('/api/release-history', filters);
+      if (!active()) return;
+      const repos = file ? [data] : data.roots;
+      const ready = repos.filter(repo => repo.status === 'ready' && (!filters.component || repo.pathCoverage));
+      gitCount = ready.length ? ready.reduce((total, repo) => total + repo.commits.length, 0) : undefined;
+      gitStatus.remove();
+      for (const repo of repos) renderGitRepository(repo);
+      selectedTab();
+    } catch (error) { if (active()) gitStatus.textContent = error.message; }
+  }
+  function renderGitRepository(repo) {
+    const section = el('div', undefined, 'history-repo');
+    if (repo.layer) section.append(el('h3', repo.layer + ' source root'));
+    const states = { 'no-repository': file ? 'No self-contained Git repository found within this source root.' :
+        'No self-contained Git repository at this source root.', unavailable: 'Local Git or its metadata is unavailable.',
+      unreadable: 'Local HEAD could not be read. It may be empty, inaccessible, or exceed the read limit.' };
+    const summary = el('p', states[repo.status] || (filters.component && repo.pathCoverage ? historyCount(repo.commits.length, 'matching commit') +
+      ' · ' : '') + historyCount(repo.sampled, 'commit') + ' sampled on local HEAD.', 'history-status');
+    section.append(summary);
+    if (file && repo.status === 'ready') section.append(el('p', 'This view follows the current path only, with up to 25 commits from local HEAD.', 'history-intro'));
+    if (repo.pathCoverage === false) section.append(el('p', 'Changed paths exceeded the time or output limit.' +
+      (filters.component ? ' Matching commits for this component could not be determined.' : ' Folder and path details are unavailable.'), 'history-intro'));
+    git.append(section);
+    if (!repo.commits.length) return;
+    const grouped = new Map();
+    for (const commit of repo.commits) {
+      const name = commit.author;
+      if (!grouped.has(name)) grouped.set(name, { id: name, name: name || 'Unavailable author', commits: [], count: 0, components: new Set(), folders: new Map() });
+      const entry = grouped.get(name);
+      entry.commits.push(commit); entry.count++;
+      for (const component of commit.components) entry.components.add(component);
+      for (const folder of commit.folders) entry.folders.set(folder, (entry.folders.get(folder) ?? 0) + 1);
     }
-  }).catch(error => { if (active()) gitStatus.textContent = error.message; });
+    const details = el('section', undefined, 'history-git-author');
+    const authorTable = historyTable('Find a Git author', 'authors', ['Git author', 'Commits', 'Components', 'Folders'], row => ({
+      cells: [button(row.name, () => showGitDetails(row), 'link'), fmt(row.count), historyNames(row.components),
+        repo.pathCoverage ? fmt(row.folders.size) : '—']
+    }));
+    authorTable.update(grouped.values());
+    section.append(authorTable.element, button('View all commits', () => showGitDetails(), 'link'), details);
+    function showGitDetails(row) {
+      const title = el('h4', row ? row.name : 'All commits');
+      title.tabIndex = -1;
+      const items = el('ol', undefined, 'history-commits');
+      items.append(...(row?.commits ?? repo.commits).map(commitRow));
+      details.replaceChildren(title);
+      if (row && repo.pathCoverage && row.folders.size) {
+        const folders = el('details'), folderList = el('div', undefined, 'history-folder-list');
+        folders.append(el('summary', 'Changed folders (' + fmt(row.folders.size) + ')'), folderList);
+        folders.addEventListener('toggle', () => {
+          if (!folders.open || folderList.childElementCount) return;
+          const table = historyTable('Find a changed folder', 'folders', ['Folder', 'Commits'], folder => ({ cells: [folder.name, fmt(folder.count)] }));
+          table.update([...row.folders].map(([name, count]) => ({ name: name === '.' ? '(Source root)' : name, count })));
+          folderList.append(table.element);
+        });
+        details.append(folders);
+      }
+      details.append(items);
+      title.focus();
+    }
+    function commitRow(commit) {
+      const row = el('li'), hash = el('code', commit.commit.slice(0, 12)), title = el('p', commit.subject || 'Untitled commit', 'history-commit-title');
+      hash.title = commit.commit;
+      row.append(title, el('small', [commit.author || 'Unavailable author', commit.authorDate].join(' · ')), hash);
+      if (!repo.pathCoverage || !commit.paths) return row;
+      const paths = el('details'), list = el('ul');
+      const displayed = commit.files.length, candidates = filters.component ? commit.matched : commit.paths;
+      paths.append(el('summary', 'Changed paths (' + fmt(candidates) + ')'));
+      paths.append(el('p', (filters.component ? filters.component + ' · ' + historyCount(commit.paths, 'path') + ' in this commit' :
+        fmt(commit.indexedCount) + ' indexed') + (displayed < candidates ? ' · Showing ' + fmt(displayed) + ' of ' + fmt(candidates) : '') + '.'));
+      paths.addEventListener('toggle', () => {
+        if (!paths.open || list.childElementCount) return;
+        for (const entry of commit.files) {
+          const item = el('li');
+          if (entry.id === undefined) item.append(entry.path + ' · outside current index');
+          else item.append(entry.component + ' · ', button(entry.path,
+            () => openChangeHistory({ ...entry, layer: repo.layer || file.layer }, release), 'link'),
+            ' · ', button('View current source', () => showSource(entry.id, 1, release, generation), 'link'));
+          list.append(item);
+        }
+      });
+      paths.append(list); row.append(paths);
+      return row;
+    }
+  }
+
+  let loadDirectory;
+  if (directory) {
+    let directoryRunning = false, directoryError;
+    const definitions = [
+      { panel: tickets, key: 'ticket', name: 'tickets', title: 'Tickets in source comments', label: 'Ticket',
+        hint: 'Select a ticket to see the indexed comments that reference it.' },
+      { panel: authors, key: 'author', name: 'authors', title: 'Source comment authors', label: 'Author as written',
+        hint: 'A Cust file can retain change comments inherited from Core. Select a name to inspect the source lines.' },
+    ];
+    const panels = definitions.map(({ panel, key, name, title, label, hint }) => {
+      const summary = status(), details = el('p', undefined, 'history-directory-note');
+      const scanAction = button('Pause scan', () => {
+        if (directoryRunning) { directory.paused = true; showDirectory(); }
+        else loadDirectory();
+      });
+      const table = historyTable('Find a listed ' + key, name, [label, 'Layer', 'Components', 'Files', 'Comments'], row => ({
+        cells: [button(row.name, () => chooseComment({ [key]: row.name }, row.name), 'link'),
+          historyNames(row.layers), historyNames(row.components), fmt(row.files), fmt(row.count)]
+      }));
+      panel.append(el('h2', title), el('p', hint, 'history-intro'), summary, details, scanAction, table.element);
+      return { panel, summary, details, scanAction, table, key, name, pages: -1 };
+    });
+    showDirectory = () => {
+      const displayed = panels.find(({ panel }) => !panel.hidden);
+      if (!active() || !displayed) return;
+      const { summary, details, scanAction, table, key, name } = displayed;
+      let stage = 'Scanning indexed source comments…';
+      if (directoryError) stage = 'Scan interrupted.';
+      else if (!directory.cursor) stage = 'Scan complete.';
+      else if (directory.paused) stage = directoryRunning ? 'Pausing after this batch…' : 'Scan paused.';
+      const progress = directory.page ? coverage(directory.page, directory.unavailable, directory.oversized) + ' · ' + stage : stage;
+      if (summary.textContent !== progress) summary.textContent = progress;
+      scanAction.hidden = !directory.cursor;
+      scanAction.disabled = directoryRunning && directory.paused;
+      scanAction.textContent = directoryRunning ? directory.paused ? 'Pausing after this batch…' : 'Pause scan' : 'Resume scan';
+      const missing = key === 'author' ? directory.unattributed : directory.withoutTicket;
+      details.textContent = directoryError ? directoryError.message : missing ? historyCount(missing, 'comment') + ' without a ' +
+        (key === 'author' ? 'named author.' : 'detected ticket.') : !directory.cursor && !directory[name].size ?
+        'No ' + name + ' were detected in the checked files.' : '';
+      if (displayed.pages !== directory.pages) {
+        table.update(directory[name].values());
+        displayed.pages = directory.pages;
+      }
+      selectedTab();
+    };
+    function merge(groups, key, rows) {
+      for (const row of rows) {
+        const name = row[key];
+        if (!groups.has(name)) groups.set(name, { name, count: 0, files: 0, layers: new Set(), components: new Set() });
+        const entry = groups.get(name);
+        entry.count += row.count; entry.files += row.files.length;
+        for (const field of ['layers', 'components']) for (const value of row[field]) entry[field].add(value);
+      }
+    }
+    loadDirectory = async function () {
+      if (directoryRunning || !directory.cursor) { showDirectory(); return; }
+      directoryRunning = true; directory.paused = false; directoryError = undefined;
+      showDirectory();
+      let lastDraw = performance.now();
+      try {
+        while (directory.cursor && !directory.paused && active()) {
+          const page = await get('/api/change-directory', { ...filters, ...directory.cursor });
+          if (!active()) return;
+          merge(directory.tickets, 'ticket', page.tickets); merge(directory.authors, 'author', page.authors);
+          directory.unavailable += page.unavailable; directory.oversized += page.oversized;
+          directory.unattributed += page.unattributed; directory.withoutTicket += page.withoutTicket;
+          directory.page = { completedFiles: page.completedFiles, totalFiles: page.totalFiles };
+          directory.cursor = page.next;
+          directory.pages++;
+          if (performance.now() - lastDraw >= 200) { showDirectory(); lastDraw = performance.now(); }
+        }
+      } catch (error) { directoryError = error; }
+      finally { directoryRunning = false; showDirectory(); }
+    };
+  }
+  $('results').replaceChildren(main);
+  selectedTab();
+  if (file) start({});
+  else if (directory.paused) showDirectory();
+  else loadDirectory();
 }

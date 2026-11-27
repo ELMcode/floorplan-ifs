@@ -15,32 +15,41 @@ const pathsByIndex = new WeakMap();
 const clean = value => value.replace(/[^\s<>()\[\],;]*@[^\s<>()\[\],;]+/gu, '[address removed]')
   .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
 const ticketShape = /^(?=[\w.-]*\d)(?=[\w.-]*[a-z])[a-z\d][\w.-]{1,70}$/i;
+export const ticketQueryShape = /^[\w.-]{1,71}$/;
 const authorShape = /^[\p{L}][\p{L}\p{M}\d.'_-]{0,55}$/u;
 const dateShape = /^(?:\d{6,8}|\d{1,4}[-./]\d{1,2}[-./]\d{1,4})$/;
 
 function annotation(value) {
   const text = clean(value.slice(0, 512)).replace(/^\*\s*/, '').trim();
+  if (!text) return null;
   const marker = /^\(\s*[-+](?:\s*[/]\s*[-+])?\s*\)\s*/.exec(text);
   const fields = text.slice(marker?.[0].length ?? 0).split(/\s+/, 3);
   const date = fields[0];
-  const ticket = (fields[2] ?? '').split('(')[0].replace(/[,;:]$/, '');
+  const ticket = (fields[2] ?? '').split('(')[0].replace(/[.,;:]+$/, '');
   const positional = dateShape.test(date) && authorShape.test(fields[1] ?? '') && Boolean(fields[2]);
-  const explicitTicket = /\b(?:ticket|issue|case)\s*[:=#]\s*([\w.-]{1,70})/i.exec(text)?.[1];
   const explicitAuthor = /\bauthor\s*[:=]\s*([\p{L}\p{M}\d.'_-]+(?: [\p{L}\p{M}.'_-]+){0,2})(?=\s*[,;|]|\s*$)/iu.exec(text)?.[1];
-  const standardTicket = /\b[A-Z][A-Z\d]{1,15}-\d{1,10}\b/.exec(text)?.[0];
-  if (!marker && !positional && !explicitTicket && !explicitAuthor && !standardTicket) return null;
+  const positionalTicket = (positional || marker) && ticketShape.test(ticket) ? ticket : undefined;
+  const explicitTickets = [...text.matchAll(/\b(?:ticket|issue|case)\s*[:=#]\s*([\w.-]{1,70})/gi)]
+    .map(match => match[1].replace(/\.+$/, '')).filter(Boolean);
+  const standardTickets = [...text.matchAll(/(?<![\w.-])[A-Z][A-Z\d]{1,15}-\d{1,10}(?![\w-]|\.[\w])/g)].map(match => match[0]);
+  if (!marker && !positional && !explicitAuthor && !explicitTickets.length && !standardTickets.length) return null;
+  const tickets = new Map();
+  for (const value of [positionalTicket, ...explicitTickets, ...standardTickets]) {
+    if (value && !tickets.has(value.toUpperCase())) tickets.set(value.toUpperCase(), value);
+  }
   return {
     text: text.slice(0, 260),
     claimedDate: (positional || marker) && /^\d/.test(date) ? date.slice(0, 24) : undefined,
     claimedAuthor: ((positional || (marker && ticketShape.test(ticket))) && authorShape.test(fields[1] ?? '') ? fields[1] : explicitAuthor),
-    ticket: ((positional || marker) && ticketShape.test(ticket) ? ticket : explicitTicket ?? standardTicket),
+    ticket: tickets.values().next().value,
+    tickets: [...tickets.values()],
   };
 }
 
-export function changeComments(source, kind, { fromLine = 1, query = '', author, limit = resultLimit } = {}) {
+function visitAnnotations(source, kind, { fromLine = 1, query = '', author, ticket } = {}, onMatch) {
   let previous = 0, line = 1, lastMatch = 0, nextLine = null;
-  const hits = [];
   const needle = query.toLowerCase();
+  const exactTicket = ticket?.toUpperCase();
   visitSourceComments(source, kind, (start, end, token) => {
     if (nextLine !== null) return;
     for (let i = previous; i < start; i++) if (source.charCodeAt(i) === 10) line++;
@@ -52,9 +61,9 @@ export function changeComments(source, kind, { fromLine = 1, query = '', author,
       while (lineEnd < stop && source.charCodeAt(lineEnd) !== 10) lineEnd++;
       if (line >= fromLine && line !== lastMatch) {
         const row = annotation(source.slice(position, Math.min(position + 640, lineEnd)).trim());
-        if (row && (!author || row.claimedAuthor === author) && (!needle || row.text.toLowerCase().includes(needle))) {
-          if (hits.length === limit) { nextLine = line; break; }
-          hits.push({ line, ...row });
+        if (row && (!author || row.claimedAuthor === author) && (!needle || row.text.toLowerCase().includes(needle)) &&
+            (!exactTicket || row.tickets.some(value => value.toUpperCase() === exactTicket))) {
+          if (onMatch({ line, ...row }) === false) { nextLine = line; break; }
           lastMatch = line;
         }
       }
@@ -63,6 +72,15 @@ export function changeComments(source, kind, { fromLine = 1, query = '', author,
       line++;
     }
     previous = end;
+  });
+  return nextLine;
+}
+
+export function changeComments(source, kind, { limit = resultLimit, ...filter } = {}) {
+  const hits = [];
+  const nextLine = visitAnnotations(source, kind, filter, row => {
+    if (hits.length === limit) return false;
+    hits.push(row);
   });
   return { hits, nextLine };
 }
@@ -78,9 +96,8 @@ function scopedFiles(index, layer, component) {
 }
 
 // Cursors identify positions in the selected generation, never filesystem paths.
-export async function changePage(index, { id, cursor = 0, line = 1, query = '', author, layer = 'Cust', component }, readVerified, current) {
+async function scanFiles(index, { id, cursor = 0, line = 1, layer = 'Cust', component }, readVerified, current, visit) {
   const files = id === undefined ? scopedFiles(index, layer, component) : [index.files[id]];
-  const hits = [];
   let visited = 0, unavailable = 0, oversized = 0, bytes = 0;
   const deadline = Date.now() + 1200;
   while (cursor < files.length && visited < 48 && (!visited || Date.now() < deadline) && current()) {
@@ -95,30 +112,68 @@ export async function changePage(index, { id, cursor = 0, line = 1, query = '', 
       if (source === null) unavailable++;
       else if (source.length > maxFileBytes) oversized++;
       else {
-        const page = changeComments(source, file.kind, { fromLine: line, query, author, limit: resultLimit - hits.length });
-        hits.push(...page.hits.map(row => ({ id: file.id, path: clean(file.path), component: file.component, layer: file.layer, ...row })));
-        if (page.nextLine) { line = page.nextLine; break; }
+        const { nextLine, done } = visit(source, file, line);
+        if (nextLine) { line = nextLine; break; }
+        if (done) { cursor++; line = 1; break; }
       }
     }
     cursor++;
     line = 1;
-    if (hits.length >= resultLimit) break;
   }
-  return { hits, totalFiles: files.length, completedFiles: Math.min(cursor, files.length), unavailable, oversized,
+  return { totalFiles: files.length, completedFiles: Math.min(cursor, files.length), unavailable, oversized,
     next: cursor < files.length ? { cursor, line } : null };
+}
+
+export async function changePage(index, options, readVerified, current) {
+  const hits = [];
+  const { query, author, ticket } = options;
+  const coverage = await scanFiles(index, options, readVerified, current, (source, file, line) => {
+    const page = changeComments(source, file.kind, { fromLine: line, query, author, ticket, limit: resultLimit - hits.length });
+    hits.push(...page.hits.map(row => ({ id: file.id, path: clean(file.path), component: file.component, layer: file.layer, ...row })));
+    return { nextLine: page.nextLine, done: hits.length >= resultLimit };
+  });
+  return { hits, ...coverage };
+}
+
+function directoryStats() {
+  const authors = new Map(), tickets = new Map();
+  let comments = 0, unattributed = 0, withoutTicket = 0;
+  function count(groups, name, file) {
+    if (!groups.has(name)) groups.set(name, { count: 0, files: new Set(), components: new Set(), layers: new Set() });
+    const entry = groups.get(name);
+    entry.count++;
+    entry.files.add(file.id);
+    if (file.component) entry.components.add(file.component);
+    entry.layers.add(file.layer);
+  }
+  const rows = (groups, key) => [...groups].map(([name, entry]) => ({ [key]: name, count: entry.count,
+    files: [...entry.files], components: [...entry.components], layers: [...entry.layers] }));
+  return {
+    add(hit, file) {
+      comments++;
+      if (hit.claimedAuthor) count(authors, hit.claimedAuthor, file);
+      else unattributed++;
+      if (!hit.tickets.length) withoutTicket++;
+      for (const ticket of hit.tickets) count(tickets, ticket.toUpperCase(), file);
+    },
+    report: () => ({ authors: rows(authors, 'author'), tickets: rows(tickets, 'ticket'), comments, unattributed, withoutTicket }),
+  };
 }
 
 export async function contributorPage(index, cursor, readVerified, current) {
   const { hits, ...coverage } = await changePage(index, cursor, readVerified, current);
-  const authors = new Map();
-  let unattributed = 0;
-  for (const { claimedAuthor, id, component, layer } of hits) {
-    if (!claimedAuthor) { unattributed++; continue; }
-    if (!authors.has(claimedAuthor)) authors.set(claimedAuthor, { author: claimedAuthor, count: 0, files: new Set(), components: new Set(), layers: new Set() });
-    const person = authors.get(claimedAuthor);
-    person.count++; person.files.add(id); person.components.add(component); person.layers.add(layer);
-  }
-  return { ...coverage, authors: [...authors.values()].map(row => ({ ...row, files: [...row.files], components: [...row.components], layers: [...row.layers] })), unattributed };
+  const stats = directoryStats();
+  for (const hit of hits) stats.add(hit, hit);
+  return { ...coverage, ...stats.report() };
+}
+
+export async function changeDirectoryPage(index, cursor, readVerified, current) {
+  const stats = directoryStats();
+  const coverage = await scanFiles(index, cursor, readVerified, current, (source, file, line) => {
+    visitAnnotations(source, file.kind, { fromLine: line }, hit => stats.add(hit, file));
+    return {};
+  });
+  return { ...coverage, ...stats.report() };
 }
 
 // Stop at the configured source root. Skip linked metadata and external object stores.
@@ -165,21 +220,25 @@ function indexedPaths(index, layer) {
 }
 
 function commitFiles(paths, prefix, byPath, component) {
-  const indexed = [], unindexed = [], components = new Set();
+  const indexed = [], unindexed = [], components = new Set(), folders = new Set();
   let matched = 0, indexedCount = 0;
   for (const relative of paths) {
     const name = prefix + relative, file = byPath.get(name);
     if (!file) {
-      if (!component && unindexed.length < 25) unindexed.push({ path: clean(name) });
+      if (!component) {
+        folders.add(clean(path.posix.dirname(name)));
+        if (unindexed.length < 25) unindexed.push({ path: clean(name) });
+      }
       continue;
     }
     indexedCount++;
     if (component && file.component !== component) continue;
     matched++;
+    folders.add(clean(path.posix.dirname(name)));
     if (file.component) components.add(file.component);
     if (indexed.length < 25) indexed.push({ id: file.id, component: file.component, path: clean(file.path) });
   }
-  return { paths: paths.length, indexedCount, matched, components: [...components].sort(),
+  return { paths: paths.length, indexedCount, matched, components: [...components].sort(), folders: [...folders].sort(),
     files: [...indexed, ...unindexed].slice(0, 25) };
 }
 

@@ -644,16 +644,18 @@ async function readRoutine(entry) {
 
 function renderRoutine(current) {
   const box = el('div', undefined, 'trace routine-view');
-  box.append(el('h2', 'PL/SQL execution trace'));
-  box.append(indexPicker({ title: state.routineColumnsOpen ? 'Add a routine column' : 'Find a PL/SQL routine',
-    routine: true, pick: (item, release) => openRoutine(item, release) }));
   const entries = state.routineStack ?? [];
   const active = entries.find(entry => entry.key === state.routineActive) ?? entries.at(-1);
-  $('results').replaceChildren(box);
+  box.append(el('h2', 'PL/SQL execution trace'));
   if (!active) {
-    box.append(el('p', 'Browse indexed procedures and functions, or search by package and routine name.'));
-    return;
+    box.append(el('p', 'Follow calls, reads and writes in the indexed source of a procedure or function. Change a branch choice to see which steps it can reach.'));
   }
+  box.append(indexPicker({ title: state.routineColumnsOpen ? 'Search for a routine to add' : 'Search for a procedure or function',
+    browseLabel: 'Browse routines', routine: true, selected: active?.name, pick: (item, release) => openRoutine(item, release) }));
+  box.append(indexedTraceExample({ kind: 'routine', execution: state.traceExecution ?? 'effective',
+    describe: ({ label }) => label, pick: ({ routine }, release) => openRoutine(routine, release) }));
+  $('results').replaceChildren(box);
+  if (!active) return;
   state.routineActive = active.key;
   const resolution = choose('Call targets', [['effective', 'Effective Cust'], ['source', 'Source layer']], state.traceExecution ?? 'effective');
   resolution.input.addEventListener('change', () => {

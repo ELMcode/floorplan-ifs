@@ -156,7 +156,8 @@
     settings.href = '/?' + params; settings.textContent = provider ? 'Provider settings' : 'Choose AI provider';
     reloadLink = document.createElement('a');
     reloadLink.href = location.href; reloadLink.textContent = 'Reload map'; reloadLink.hidden = true;
-    note.append(provider ? aiDisclosure(provider) + ' ' : 'Answers use the local index. ', settings, ' ', reloadLink);
+    note.append('Ask uses the current map. ', provider ? aiDisclosure(provider) + ' ' : 'Answers use the local index. ',
+      settings, ' ', reloadLink);
     form.before(note);
     document.getElementById('ask-input').setAttribute('aria-describedby', note.id);
   }

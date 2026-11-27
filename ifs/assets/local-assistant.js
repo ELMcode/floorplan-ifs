@@ -145,8 +145,9 @@ function renderAssistant() {
   const selection = current?.generation === state.generation ? current : undefined;
   const release = selection?.release ?? state.release;
   const info = state.info;
-  box.append(el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) :
-    'Using the local index. Browse a file to inspect its evidence, or choose a provider to ask a question.'),
+  box.append(el('p', 'Choose any indexed artifact in this release to inspect its evidence or ask a question about it. In the map, Ask starts from the graph you are viewing.'),
+    el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) :
+      'Using the local index. Choose a provider to generate an answer.'),
     modelSettings(info), indexPicker({ title: 'Source artifact', release,
       selected: selection && [info.releases[release]?.label, selection.file.layer, selection.file.path].join(' · '),
       pick: openArtifactAssistant }));

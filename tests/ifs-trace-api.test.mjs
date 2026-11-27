@@ -6,6 +6,52 @@ import path from 'node:path';
 import test from 'node:test';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 
+test('trace examples are scoped to an index and expand to a real path and a resolved call', async t => {
+  const core = await mkdtemp(path.join(os.tmpdir(), 'ifs-trace-example-'));
+  const empty = await mkdtemp(path.join(os.tmpdir(), 'ifs-trace-empty-'));
+  t.after(() => Promise.all([core, empty].map(folder => rm(folder, { recursive: true, force: true }))));
+  const procedure = (name, step) => `layer Core;\nPROCEDURE ${name} IS\nBEGIN\n  ${step};\nEND ${name};\n`;
+  await Promise.all([
+    writeFile(path.join(core, 'Caller.plsql'), procedure('Scan', 'Middle_API.Apply')),
+    writeFile(path.join(core, 'Middle.plsql'), procedure('Apply', 'Destination_API.Record_Step')),
+    writeFile(path.join(core, 'Destination.plsql'), procedure('Record_Step', 'NULL')),
+    writeFile(path.join(empty, 'Lonely.plsql'), procedure('Only_Call', 'Missing_API.Read_Code')),
+  ]);
+  const app = createWorkbench([{ label: 'Fixture chain', core }, { label: 'Fixture sparse', core: empty }]);
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  t.after(() => { app.server.close(); app.server.closeAllConnections(); });
+  const get = async (route, expected = 200) => {
+    const response = await fetch(`http://127.0.0.1:${app.server.address().port}${route}`);
+    assert.equal(response.status, expected, route);
+    return response.json();
+  };
+  await app.refresh();
+  const { generation } = await get('/api/state');
+  const release = `release=0&generation=${generation}`;
+  const chain = (await get(`/api/trace-example?${release}&kind=dependency`)).example;
+  assert.deepEqual([chain.from.path, chain.to.path, chain.steps], ['Caller.plsql', 'Destination.plsql', 2]);
+  const { names, links } = await get(`/api/trace?${release}&id=${chain.from.id}&target=${chain.to.id}`);
+  assert.deepEqual(names, ['Caller', 'Middle', 'Destination']);
+  assert.deepEqual(links.map(link => [link.kind, link.line, Boolean(link.inferred)]), [['call', 4, false], ['call', 4, false]]);
+  const execution = 'effective';
+  const { example } = await get(`/api/trace-example?${release}&kind=routine&execution=${execution}`);
+  assert.equal(example.routine.path, 'Caller.plsql');
+  const trace = await get(`/api/routine?${release}&id=${example.routine.id}&line=${example.routine.line}&execution=${execution}`);
+  const verifiedCall = trace.rows.find(row => row.kind === 'call' && row.reachable && row.line === example.call.line &&
+    row.label === example.call.label);
+  assert.equal(verifiedCall?.targets.length, 1);
+  assert.equal(verifiedCall.targets[0].path, 'Middle.plsql');
+  assert.equal(verifiedCall.targets[0].inferred, false);
+  for (const kind of ['dependency', 'routine']) {
+    const sparse = await get(`/api/trace-example?release=1&generation=${generation}&kind=${kind}`);
+    assert.equal(sparse.example, null);
+  }
+  await get(`/api/trace-example?${release}&kind=unknown`, 400);
+  await app.refresh();
+  await get(`/api/trace-example?${release}&kind=routine`, 409);
+});
+
 test('routine trace uses scoped overload links and opens generated or declaration-only sources', async t => {
   const core = await mkdtemp(path.join(os.tmpdir(), 'ifs-trace-routines-'));
   t.after(() => rm(core, { recursive: true, force: true }));

@@ -29,7 +29,7 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { index: 'Source index', explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
-  changes: 'Release comparison', contributors: 'Contributors', assistant: 'Ask & AI', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
+  changes: 'Release comparison', contributors: 'Change history', assistant: 'Ask & AI', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -371,8 +371,16 @@ function setView(view) {
   updateViewCount();
   for (const tab of $('views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.view === view));
   const mobile = $('mobile-view');
-  mobile.replaceChildren(...[...$('views').querySelectorAll('button:not([hidden])')].map(tab =>
-    option(tab.dataset.view, tab.textContent.trim())));
+  const viewGroups = [];
+  for (const group of $('views').querySelectorAll('.nav-group')) {
+    const choices = [...group.querySelectorAll('button:not([hidden])')];
+    if (!choices.length) continue;
+    const menu = el('optgroup');
+    menu.label = group.getAttribute('aria-label');
+    menu.append(...choices.map(tab => option(tab.dataset.view, tab.textContent.trim())));
+    viewGroups.push(menu);
+  }
+  mobile.replaceChildren(...viewGroups);
   mobile.value = view;
   $('filters').hidden = ['index', 'assistant', 'trace', 'routine', 'blueprint', 'evidence', 'contributors'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
   $('more-filters').open = false;
@@ -960,22 +968,32 @@ async function showSource(id, line, release = state.release, generation = state.
   }
 }
 
-function setTrace(end, file, release) {
+function setTrace(end, file, release, peer) {
   const field = end === 'from' ? 'traceFrom' : 'traceTo';
   const other = end === 'from' ? 'traceTo' : 'traceFrom';
-  state[field] = { id: file.id, name: [file.path?.split('/').at(-1) || file.name + '.' + file.kind, file.component, file.layer].filter(Boolean).join(' · '), release };
-  if (state[other]?.release !== release) state[other] = null;
+  const selection = artifact => ({ id: artifact.id, release,
+    name: [artifact.path?.split('/').at(-1) || artifact.name + '.' + artifact.kind, artifact.component, artifact.layer].filter(Boolean).join(' · ') });
+  state[field] = selection(file);
+  if (peer) state[other] = selection(peer);
+  else if (state[other]?.release !== release) state[other] = null;
   setView('trace');
 }
 
 async function renderTrace(current) {
   const box = el('div', undefined, 'trace');
   const from = state.traceFrom, to = state.traceTo;
-  box.append(el('h2', 'Find a dependency path'), el('p', 'Find the shortest directed path between two artifacts in a release.'),
-    indexPicker({ title: 'From', selected: from?.name, release: from?.release ?? to?.release ?? state.release,
+  const release = from?.release ?? to?.release ?? state.release;
+  box.append(el('h2', 'Find a dependency path'),
+    el('p', 'See how one artifact in the selected release depends on another. Start with the artifact that makes a reference and end with the artifact you want to reach.'),
+    indexPicker({ title: 'Search for the starting artifact', browseLabel: 'Browse starting artifacts', selected: from?.name, release,
       pick: (file, release) => setTrace('from', file, release) }),
-    indexPicker({ title: 'To', selected: to?.name, release: from?.release ?? to?.release ?? state.release,
+    indexPicker({ title: 'Search for the destination artifact', browseLabel: 'Browse destination artifacts', selected: to?.name, release,
       pick: (file, release) => setTrace('to', file, release) }));
+  if (!from && !to) {
+    box.append(indexedTraceExample({ kind: 'dependency', release,
+      describe: ({ from, to }) => from.path.split('/').at(-1) + ' → ' + to.path.split('/').at(-1),
+      pick: ({ from, to }, release) => setTrace('from', from, release, to) }));
+  }
   $('results').replaceChildren(box);
   if (!from || !to || from.release !== to.release) return;
   const loading = el('p', 'Searching the graph…');
@@ -983,7 +1001,7 @@ async function renderTrace(current) {
   const data = await request(url('/api/trace', { id: from.id, target: to.id }, from.release));
   if (current !== state.resultRequest) return;
   loading.remove();
-  if (!data.nodes) { box.append(el('p', 'No resolved directed path connects these artifacts.')); return; }
+  if (!data.nodes) { box.append(el('p', 'The index found no chain of references from the starting artifact to the destination.')); return; }
   const steps = el('ol');
   for (const [i, id] of data.nodes.entries()) {
     const step = el('li');
@@ -995,7 +1013,8 @@ async function renderTrace(current) {
     }
     steps.append(step);
   }
-  box.append(steps, anchor('Open path in Floorplan', url('/map', { id: from.id, target: to.id }, from.release), 'button primary'));
+  box.append(el('h3', 'Shortest path'), steps,
+    anchor('Open path in Floorplan', url('/map', { id: from.id, target: to.id }, from.release), 'button primary'));
 }
 
 async function setRelease(release) {
@@ -1037,7 +1056,7 @@ async function setRelease(release) {
   $('components-map').hidden = !components.length;
   updateMap();
   $('workspace').hidden = false;
-  if (['contributors', 'history'].includes(initial.get('view')) && (initial.has('component') || initial.has('layer'))) {
+  if (['contributors', 'history', 'change-history'].includes(initial.get('view')) && (initial.has('component') || initial.has('layer'))) {
     const layers = state.info.releases[release].layers;
     const layer = initial.get('layer');
     state.contributorScope = { release, generation: state.generation,
@@ -1052,7 +1071,7 @@ async function setRelease(release) {
     updateMap();
   }
   const opening = initial.has('id') ? 'explore' : state.info.upgradeStage === 'preparation' ? 'changes' : 'issues';
-  const requestedView = initial.get('view') === 'history' ? 'contributors' : initial.get('view') ?? (state.openedWorkspace ? state.view : opening);
+  const requestedView = ['history', 'change-history'].includes(initial.get('view')) ? 'contributors' : initial.get('view') ?? (state.openedWorkspace ? state.view : opening);
   state.openedWorkspace = true;
   const tab = [...$('views').querySelectorAll('button')].find(node => node.dataset.view === requestedView);
   setView(tab && !tab.hidden ? requestedView : 'explore');

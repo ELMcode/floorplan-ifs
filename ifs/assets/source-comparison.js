@@ -18,7 +18,9 @@ function beginSourceView(title, loading) {
 function sourceExcerptRows(data) {
   return data.lines.map((value, offset) => {
     const number = data.start + offset;
-    const row = el('div', undefined, 'source-line' + (number === data.line ? ' active' : ''));
+    const active = number === data.line;
+    const row = el('div', undefined, 'source-line' + (active ? ' active' : ''));
+    if (active) row.setAttribute('aria-current', 'location');
     row.append(el('span', number), el('code', value));
     return row;
   });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 
 test('the IFS workbench serves the native Floorplan theme and fonts locally', async t => {
@@ -26,4 +27,21 @@ test('the IFS workbench serves the native Floorplan theme and fonts locally', as
   const font = await fetch(base + '/floorplan/fonts/inter-latin-wght-normal.woff2');
   assert.equal(font.headers.get('content-type'), 'font/woff2');
   assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2');
+});
+
+test('source excerpts identify exactly one current location without changing the source text', async () => {
+  const source = await readFile(new URL('../ifs/assets/source-comparison.js', import.meta.url), 'utf8');
+  const context = {
+    el(tag, text, className) {
+      return { tag, text, className, attributes: {}, children: [],
+        setAttribute(key, value) { this.attributes[key] = value; },
+        append(...children) { this.children.push(...children); } };
+    },
+    data: { start: 8, line: 9, lines: ['begin', '  Null;', 'end;'] }
+  };
+  const rows = runInNewContext(source + '\nsourceExcerptRows(data);', context);
+  assert.equal(rows.filter(row => row.attributes['aria-current'] === 'location').length, 1);
+  assert.equal(rows[1].attributes['aria-current'], 'location');
+  assert.equal(rows[1].children[0].text, 9);
+  assert.equal(rows[1].children[1].text, '  Null;');
 });

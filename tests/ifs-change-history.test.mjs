@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { changeComments, changePage, contributorPage, localFileHistory, localReleaseHistory } from '../ifs/lib/change-history.mjs';
+import { changeComments, changeDirectoryPage, changePage, contributorPage, localFileHistory, localReleaseHistory } from '../ifs/lib/change-history.mjs';
 import { createWorkbench } from '../ifs/lib/server.mjs';
 
 test('change comments keep date spellings and distinguish literal text from source comments', () => {
@@ -57,6 +57,30 @@ test('page cursors resume within a file, preserve missing-file counts and exclud
   assert.deepEqual(canceled.hits, []);
 });
 
+test('the shared directory scans each file once, retains inherited comments and groups exact tickets across case', async () => {
+  const files = ['Core', 'Cust', 'Cust'].map((layer, id) => ({ layer, id, component: 'SHPMNT', path: id + '.plsql', kind: 'plsql' }));
+  const index = { files, components: new Map([['SHPMNT', [0, 1, 2]]]) };
+  const inherited = '-- (+) 241215 Sample OPS-123 (see OPS-456 and OPS-1234)';
+  const source = [inherited, ...Array.from({ length: 63 }, () => '-- (+) 251212 Example ops-123')].join('\n');
+  const reads = [];
+  const read = async (_, id) => { reads.push(id); return [inherited, source, null][id]; };
+  const directory = await changeDirectoryPage(index, { layer: 'all', component: 'SHPMNT' }, read, () => true);
+  assert.deepEqual(reads, [0, 1, 2]);
+  assert.equal(directory.comments, 65);
+  assert.equal(directory.completedFiles, 3);
+  assert.equal(directory.unavailable, 1);
+  assert.equal(directory.next, null);
+  assert.deepEqual(directory.tickets.map(row => [row.ticket, row.count, row.files, row.layers]), [
+    ['OPS-123', 65, [0, 1], ['Core', 'Cust']], ['OPS-456', 2, [0, 1], ['Core', 'Cust']], ['OPS-1234', 2, [0, 1], ['Core', 'Cust']]
+  ]);
+  assert.deepEqual(directory.authors.map(row => [row.author, row.count]), [['Sample', 2], ['Example', 63]]);
+  const exact = await changePage(index, { layer: 'Cust', ticket: 'ops-456' }, read, () => true);
+  assert.deepEqual(exact.hits.map(row => [row.layer, row.line, row.claimedAuthor, row.claimedDate]), [['Cust', 1, 'Sample', '241215']]);
+  const caseInsensitive = changeComments(source, 'plsql', { ticket: 'OPS-123', limit: 100 });
+  assert.equal(caseInsensitive.hits.length, 64);
+  assert.deepEqual(changeComments('-- ticket: OPS-1234\n-- issue: OPS-123. field', 'plsql', { ticket: 'OPS-123' }).hits.map(row => row.line), [2]);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'floorplan-changes-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -88,6 +112,7 @@ test('local history is path-scoped, literal and bounded and omits email addresse
   assert.equal(release.roots[0].layer, 'Cust');
   assert.deepEqual(release.roots[0].commits.map(c => c.subject), ['Different path', 'Create test fixture for [address removed]']);
   assert.deepEqual(release.roots[0].commits[0].files, [{ path: other }]);
+  assert.deepEqual(release.roots[0].commits[0].folders, ['.']);
   const filtered = await localReleaseHistory(index, { layer: 'Cust', component: 'DEMO' });
   assert.equal(filtered.roots[0].commits.length, 1);
   assert.deepEqual(filtered.roots[0].commits[0].files, [{ id: 0, component: 'DEMO', path: file }]);
@@ -137,15 +162,24 @@ test('workbench requires generation and indexed IDs, checks content hashes and s
   assert.equal((await get('&generation=' + generation + '&id=999')).status, 400);
   assert.equal((await get('&generation=' + generation + '&q=x')).status, 400);
   assert.equal((await fetch(base + '/api/contributors?release=0')).status, 409);
+  assert.equal((await fetch(base + '/api/change-directory?release=0')).status, 409);
   assert.equal((await fetch(base + '/api/release-history?release=0&generation=' + generation + '&path=elsewhere')).status, 400);
   const listing = await (await directory('/api/contributors')).json();
   assert.deepEqual(listing.authors.map(a => [a.author, a.count, a.layers]), [['Fixture', 1, ['Cust']]]);
   assert.equal(listing.completedFiles, 1);
+  const current = await (await directory('/api/change-directory')).json();
+  assert.deepEqual(current.tickets.map(a => [a.ticket, a.count, a.layers]), [['REQ-231', 1, ['Cust']]]);
+  assert.deepEqual(current.authors, listing.authors);
   assert.equal((await (await directory('/api/release-history')).json()).roots[0].status, 'no-repository');
   const partialName = await (await get('&generation=' + generation + '&author=Fix')).json();
   assert.deepEqual(partialName.hits, []);
   const exactName = await (await get('&generation=' + generation + '&author=Fixture')).json();
   assert.equal(exactName.hits.length, 1);
+  assert.equal((await get('&generation=' + generation + '&ticket=REQ+231')).status, 400);
+  const exactTicket = await (await get('&generation=' + generation + '&ticket=req-231')).json();
+  assert.equal(exactTicket.hits.length, 1);
+  const partialTicket = await (await get('&generation=' + generation + '&ticket=req-23')).json();
+  assert.deepEqual(partialTicket.hits, []);
   const page = await (await get('&generation=' + generation + '&q=fixture')).json();
   assert.equal(page.hits[0].ticket, 'REQ-231');
   assert.equal(page.hits[0].line, 1);

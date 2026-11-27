@@ -17,6 +17,7 @@ import { createAskSession } from './ask-providers.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
+import { dependencyPathExample, routineTraceExample } from './trace-examples.mjs';
 import { inspectPatchAnchors } from './patch-impact.mjs';
 import { upgradeStage, withBaselineCust } from './upgrade-inputs.mjs';
 import { browseWindowsFolder } from './setup.mjs';
@@ -37,7 +38,7 @@ import { continuousFileGraph } from './component-file-map.mjs';
 import { fileObjectMap } from './file-object-map.mjs';
 import { findingContext } from './finding-context.mjs';
 import { findReportedSources } from './evidence-source.mjs';
-import { changePage, contributorPage, localFileHistory, localReleaseHistory } from './change-history.mjs';
+import { changeDirectoryPage, changePage, contributorPage, localFileHistory, localReleaseHistory, ticketQueryShape } from './change-history.mjs';
 
 const floorplanAssets = new URL('../../skills/floorplan/assets/', import.meta.url);
 const assets = new Map([
@@ -164,6 +165,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let initialized = false, snapshot;
   const plans = new Map();
   const directories = new WeakMap();
+  const traceExamples = new WeakMap();
   let reviews;
 
   function refreshStudio() {
@@ -573,12 +575,13 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
-    if (['/api/change-annotations', '/api/file-history', '/api/contributors', '/api/release-history'].includes(route)) {
+    if (['/api/change-annotations', '/api/file-history', '/api/change-directory', '/api/contributors', '/api/release-history'].includes(route)) {
       const current = () => !res.destroyed && integer(options.generation) === generation && index === indexes[release];
       if (!current()) return json(res, 409, { error: 'Reopen change history in the current index.' });
-      const fileGit = route === '/api/file-history', releaseGit = route === '/api/release-history', authors = route === '/api/contributors';
-      const allowed = ['release', 'generation', ...(fileGit ? [] : ['layer', 'component']), ...(releaseGit ? [] : fileGit ? ['id'] : authors ? ['cursor', 'line'] :
-        ['id', 'q', 'author', 'cursor', 'line'])];
+      const fileGit = route === '/api/file-history', releaseGit = route === '/api/release-history', legacy = route === '/api/contributors';
+      const directory = legacy || route === '/api/change-directory';
+      const allowed = ['release', 'generation', ...(fileGit ? [] : ['layer', 'component']), ...(releaseGit ? [] : fileGit ? ['id'] : directory ? ['cursor', 'line'] :
+        ['id', 'q', 'author', 'ticket', 'cursor', 'line'])];
       if (integer(options.release) === undefined || Object.keys(options).some(key => !allowed.includes(key)) ||
           ((fileGit || options.id !== undefined) && !index.files[id]) ||
           (options.cursor !== undefined && integer(options.cursor) === undefined) ||
@@ -586,7 +589,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
           (options.layer !== undefined && !['all', 'Core', 'Cust'].includes(options.layer)) ||
           (options.component !== undefined && !index.components.has(options.component)) ||
           (options.q ?? '').length > 80 || (options.author ?? '').length > 512 ||
-          (route === '/api/change-annotations' && id === undefined && !options.author && (options.q ?? '').trim().length < 2)) {
+          (options.ticket !== undefined && !ticketQueryShape.test(options.ticket)) ||
+          (route === '/api/change-annotations' && id === undefined && !options.author && !options.ticket && (options.q ?? '').trim().length < 2)) {
         return json(res, 400, { error: 'Select an indexed artifact or enter a ticket or author of 2–80 characters.' });
       }
       if (historyRequests >= 3) return json(res, 429, { error: 'Another history request is running. Try again shortly.' });
@@ -601,8 +605,10 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
           if (await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
           result = await localFileHistory(index, id, controller.signal);
         } else if (releaseGit) result = await localReleaseHistory(index, scope, controller.signal);
-        else if (authors) result = await contributorPage(index, { ...cursor, layer: options.layer ?? 'all' }, indexedSource, current);
-        else result = await changePage(index, { ...cursor, id, query: options.q?.trim(), author: options.author }, indexedSource, current);
+        else if (directory) {
+          const list = legacy ? contributorPage : changeDirectoryPage;
+          result = await list(index, { ...cursor, layer: options.layer ?? 'all' }, indexedSource, current);
+        } else result = await changePage(index, { ...cursor, id, query: options.q?.trim(), author: options.author, ticket: options.ticket }, indexedSource, current);
         if (res.destroyed) return;
         if (!current() || (id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
         return json(res, 200, result);
@@ -848,6 +854,22 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       });
     }
     if (route === '/api/impact' && indexed()) payload = impact(index, id, options);
+    if (route === '/api/trace-example' && integer(options.generation) === generation) {
+      const { kind } = options;
+      if (kind !== 'dependency' && kind !== 'routine') return json(res, 400, { error: 'Unknown trace example.' });
+      const execution = options.execution === 'source' ? 'source' : 'effective';
+      const key = kind === 'routine' ? execution : kind;
+      if (!traceExamples.has(index)) traceExamples.set(index, new Map());
+      const examples = traceExamples.get(index);
+      if (!examples.has(key)) {
+        examples.set(key, kind === 'routine' ? routineTraceExample(index, indexedSource, execution) : dependencyPathExample(index));
+      }
+      const example = await examples.get(key);
+      if (integer(options.generation) !== generation || index !== indexes[release]) {
+        return json(res, 409, { error: 'The index changed. Reopen the trace.' });
+      }
+      payload = { example };
+    }
     if (route === '/api/trace' && indexed() && target !== undefined) {
       const trace = shortestPath(index, id, target);
       payload = trace ? { ...trace, names: trace.nodes.map(node => index.files[node].name) } : { found: false };
