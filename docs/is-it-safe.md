@@ -5,7 +5,7 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 ## What Floorplan never does
 
 - **No hooks.** Hooks run code automatically on events in every session, which makes them a common hiding place. Floorplan has none.
-- **No MCP servers.** Floorplan has none, so it never starts a server that downloads its newest version with `npx`.
+- **MCP is opt-in.** The base plugin registers no MCP servers. The IFS Workbench ships a read-only bridge that you can register in your own CLI. It runs a local script and connects to an existing loopback Workbench. [Assistant bridge](ifs-workbench.md#continue-in-codex-or-claude-code)
 - **No dependencies, no install scripts.** It uses the Node.js runtime and bundled viewer assets. The package scripts run the tests and launch the standalone IFS workbench explicitly.
 - **Never downloads anything, and never runs code from the internet.** No `eval`, no loading code at run time, no encoded payloads.
 - **Never changes your code.** It writes only its own `floorplan/` folder and, in Claude Code and only if you say yes, a marked section of `CLAUDE.local.md`. See [What's in your project](project-files.md).

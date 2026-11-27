@@ -6,7 +6,7 @@ Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenario
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
 
-See the setup guide for release arguments, local caching, the CLI and AI provider selection. Existing Dependency Map JSON files open under **Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+Ask from a ticket, object or map to search the selected release and inspect cited source lines. Choose local inference, a custom model server, Codex or Claude Code. See the setup guide for configuration and assistant handoff. Existing Dependency Map JSON files open under **Open saved graph**. [IFS workbench guide](docs/ifs-workbench.md) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
 For Windows, the guided workspace picker supports one release, a three-folder pre-upgrade assessment, and post-delivery replay. The MSI installs the workbench for the current user. A standalone query executable can answer local CLI and assistant requests without installing the workbench. [Windows packages and rebuild instructions](docs/ifs-windows-distribution.md)
 
@@ -284,7 +284,7 @@ More in [Privacy and security](docs/privacy-and-security.md). Wondering whether 
 | [How it works](docs/how-it-works.md) | The pipeline, connection matching, refreshes |
 | [What's in your project](docs/project-files.md) | Every file Floorplan creates, and how to edit it |
 | [Privacy and security](docs/privacy-and-security.md) | What runs where, and what leaves your machine |
-| [Is it safe to install?](docs/is-it-safe.md) | No hooks, MCP servers, dependencies or downloads; every program it runs; checking your installed copy |
+| [Is it safe to install?](docs/is-it-safe.md) | Plugin permissions, optional Workbench assistant bridge, every program it runs, checking your installed copy |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and fixes |
 | [Running without an agent session](docs/unattended.md) | In CI, in scripts or from your own tooling, with any model |
 | [Developing Floorplan](docs/development.md) | Repo layout, local installs, releases |
@@ -294,7 +294,7 @@ More in [Privacy and security](docs/privacy-and-security.md). Wondering whether 
 <details>
 <summary><b>Is it safe to install?</b></summary>
 
-Floorplan has no hooks, no MCP servers and no dependencies, downloads nothing, and never runs code from the internet. Its only outside request is the opt-in waitlist. A test checks all of that on every change, and every release lists a fingerprint of each file so you can confirm your installed copy is the real thing. Everything is in [Is it safe to install?](docs/is-it-safe.md).
+The base Floorplan plugin has no hooks, automatically registered MCP servers or dependencies. The IFS Workbench includes a local read-only MCP bridge that developers can register explicitly. Its only outside request is the opt-in waitlist. A test checks all of that on every change, and every release lists a fingerprint of each file so you can confirm your installed copy is the real thing. Everything is in [Is it safe to install?](docs/is-it-safe.md).
 </details>
 
 <details>
