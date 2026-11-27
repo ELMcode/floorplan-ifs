@@ -116,7 +116,7 @@ Evidence IDs apply to one answer. Select a citation to inspect its indexed line.
 
 ### Continue in Codex or Claude Code
 
-Expand **Continue in Codex or Claude** to prepare and review a compact text summary. Copy it into your own coding session to continue from the release, selection and source locations. The clipboard changes only when you select **Copy reviewed context**. You control the repository, permissions and provider in the receiving session.
+Expand **Continue in Codex or Claude** to prepare and review a compact text summary. Copy it into your own coding session to continue from the release, selection, four most recent questions and cited source locations. Review any text you entered before sharing the summary. The clipboard changes only when you select **Copy reviewed context**. You control the repository, permissions and provider in the receiving session.
 
 For workspaces that allow external assistants, an optional read-only MCP bridge lets a client request fresh evidence. Start the Workbench on a known port and register the local script in the client you intend to use. Replace the example script path and port with yours. Run each command only for the client you want to configure.
 

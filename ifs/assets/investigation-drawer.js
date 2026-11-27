@@ -83,7 +83,7 @@
           <p data-inv="coverage"></p><div data-inv="facts"></div></details>
         <div data-inv="turns" class="inv-turns" aria-label="Conversation"></div>
         <details data-inv="handoff" class="inv-handoff"><summary>Continue in Codex or Claude</summary>
-          <p>The draft contains the selection, relative file references and any question you enter. Review it before copying it into your own session with this repository open.</p>
+          <p>The draft includes your selection, recent questions and cited file locations. Review it before copying it into your own session with this repository open.</p>
           <p data-inv="bridge"></p>
           <button type="button" class="btn soft" data-inv="prepare">Prepare context</button>
           <div data-inv="review" hidden><label>Handoff context<textarea rows="7" spellcheck="false" data-inv="context"></textarea></label>
@@ -208,10 +208,16 @@
         const path = relativePath(item);
         if (path) refs.add('- [' + item.ref + '] ' + item.layer + ' · ' + path + ':' + item.line);
       }
+      const earlier = [];
+      for (let i = 0; i < history.length; i += 2) {
+        if (i === history.length - 2 && history[i].content === question) continue;
+        earlier.push('- ' + history[i].content, ...history[i + 1].locations);
+      }
       return ['Investigate this IFS repository.', 'Release: ' + info.releases[scope.release].label,
         'Selection: ' + ui.label.textContent, discussed.size ? 'Tickets: ' + [...discussed].join(', ') : undefined,
         scope.ref && 'Object reference: ' + scope.ref, scope.execution && 'Resolution: ' + scope.execution,
         scope.component && 'Component: ' + scope.component, scope.layer && 'Layer: ' + scope.layer,
+        ...(earlier.length ? ['', 'Previously investigated', ...earlier] : []),
         '', question ? 'Question: ' + question : undefined, '', 'Indexed references', ...refs,
         refs.size ? '' : 'No matching references.', 'Check the referenced files in this release and cite paths and lines in your answer.']
         .filter(line => line !== undefined && line !== null && line !== false).join('\n');
@@ -240,9 +246,12 @@
         }
         const result = await json(api('/api/investigate', scope), { method: 'POST', signal: action.signal,
           headers: { 'Content-Type': 'application/json', 'x-ifs-token': info.token },
-          body: JSON.stringify({ question, history: history.slice(-8), providerRevision: info.aiRevision }) });
+          body: JSON.stringify({ question, history: history.map(({ role, content }) => ({ role, content })), providerRevision: info.aiRevision }) });
         if (current !== session || action.signal.aborted) return;
-        history.push({ role: 'user', content: question }, { role: 'assistant', content: result.answer.slice(0, 4000) });
+        const locations = result.evidence.filter(row => result.citations.cited.includes(row.ref) && relativePath(row))
+          .slice(0, 8).map(row => '  ' + row.layer + ' · ' + relativePath(row) + ':' + row.line);
+        history.push({ role: 'user', content: question }, { role: 'assistant', content: result.answer.slice(0, 4000), locations });
+        if (history.length > 8) history.splice(0, 2);
         lastQuestion = question;
         ui.preview.open = false;
         showFacts(result);

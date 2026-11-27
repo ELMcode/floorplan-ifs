@@ -82,6 +82,8 @@ try {
   assert.match(draft, /Fixture release/);
   assert.match(draft, /demo\/InvestigateDemo\.plsql:\d+/);
   assert.match(draft, /Which declaration is in this file/);
+  assert.match(draft, /Previously investigated\n- Investigate ticket QA-431\n  Core · demo\/InvestigateDemo\.plsql:\d+/);
+  assert.ok(requests[1].history.every(message => !('locations' in message)));
   assert.ok(!draft.includes(privateText) && !draft.includes(root));
   await handoff.fill(draft + '\nReviewed.');
   await drawer.getByRole('button', { name: 'Copy reviewed context' }).click();
