@@ -38,7 +38,7 @@ test('model answers on the map include cited occurrences after the first page an
   let ask;
   const map = { graph, query, state: { selected: 'selected' }, addHeaderButton() {}, addPanelSection() {},
     refreshPanel() {}, setAskProvider(label, handler) { ask = handler; } };
-  let current = { token: 'fixture', aiProvider, aiRevision: 8 };
+  let current = { token: 'fixture', generation: 1, aiProvider, aiRevision: 8 };
   const sent = [];
   const fetch = async (url, options) => {
     if (url === '/api/state') return { ok: true, json: async () => current };
@@ -55,10 +55,37 @@ test('model answers on the map include cited occurrences after the first page an
   assert.match(answer.answer, /Unrecognized evidence references: E88/);
   assert.doesNotMatch(answer.answer, /\[E1\]/);
   assert.deepEqual(sent, [{ question: 'Which call?', providerRevision: 8 }]);
-  for (const update of [{ aiRevision: 9 }, { aiProvider: { ...aiProvider, baseUrl: 'https://changed.invalid/v1' } },
-    { aiProvider: null }]) {
-    current = { aiProvider, aiRevision: 8, token: 'fixture', ...update };
-    await assert.rejects(ask({ question: 'Which call?', context: [], progress() {} }), /Reload the map/);
+  for (const update of [{ aiRevision: 9 }, { aiRevision: 10, aiProvider: { ...aiProvider, baseUrl: 'https://changed.invalid/v1' } },
+    { aiRevision: 11, aiProvider: null }]) {
+    current = { ...current, ...update };
+    await assert.rejects(ask({ question: 'Which call?', context: [], progress() {} }), /Review the destination/);
     assert.equal(sent.length, 1);
   }
+  current.generation++;
+  await assert.rejects(ask({ question: 'Which call?', context: [], progress() {} }), /release index changed/);
+  assert.equal(sent.length, 1);
+});
+
+test('object map Ask pins the selected declaration and resolution ahead of adjacent graph context', async () => {
+  const selected = 'n:object-1', other = 'n:object-0';
+  const ref = '2/procedure:Verify_:8', provider = { kind: 'local', model: 'fixture', port: 12345 };
+  const graph = { ifs: { filesByNode: { [selected]: 2, [other]: 0 }, items: {
+    [selected]: '/?object=' + encodeURIComponent(ref) + '&execution=effective'
+  }, release: 1, generation: 3, aiProvider: provider, aiRevision: 7 } };
+  let send, requested;
+  const map = { graph, query: { exists: () => true, find: () => [], brief: () => ({}) },
+    state: { selected }, addHeaderButton() {}, addPanelSection() {}, refreshPanel() {},
+    setAskProvider(label, handler) { send = handler; } };
+  const origin = 'http://127.0.0.1:4000';
+  const fetch = async url => {
+    if (url === '/api/state') return { ok: true, json: () => ({ generation: 3, aiProvider: provider, aiRevision: 7 }) };
+    requested = new URL(url, origin).searchParams;
+    return { ok: true, json: () => ({ answer: 'Example', evidence: [], citations: { cited: [] } }) };
+  };
+  const scope = vm.createContext({ window: { Floorplan: map }, fetch, URL, URLSearchParams, location: { origin, search: '' } });
+  for (const asset of ['ai-destination.js', 'ifs-map.js']) {
+    vm.runInContext(fs.readFileSync(new URL('../ifs/assets/' + asset, import.meta.url), 'utf8'), scope);
+  }
+  await send({ question: 'Which declaration?', context: [other], progress() {} });
+  assert.deepEqual(Object.fromEntries(requested), { id: '2', ref, execution: 'effective', release: '1', generation: '3' });
 });

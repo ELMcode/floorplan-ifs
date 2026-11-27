@@ -1,5 +1,7 @@
 import { askHttp } from './ask-http.mjs';
 import { askCli } from './ask-cli.mjs';
+import { inspectObject } from './symbols.mjs';
+import { changeComments, ticketQueryShape } from './change-history.mjs';
 
 const SYSTEM = 'You explain an IFS Cloud static dependency index. Answer in the language of the question. ' +
   'Use only the supplied evidence. Cite each factual claim with its evidence ID in brackets, such as [E1]. ' +
@@ -48,6 +50,61 @@ export function artifactEvidence(index, id, question = '') {
   return selected.map(({ score, ...row }) => row);
 }
 
+function contextError(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
+export async function selectedEvidence(index, id, options, readSource, question = '') {
+  const rows = [];
+  function add(artifact, line, text) {
+    const file = index.files[artifact];
+    rows.push({ ref: 'E' + (rows.length + 1), artifact, line, text, layer: file.layer, file: file.path.split('/').at(-1) });
+  }
+  if (options.locations !== undefined) {
+    const locators = options.locations.split(',');
+    if (options.ref !== undefined || locators.length > 12 || !locators.every(s => /^\d{1,9}:[1-9]\d{0,8}$/.test(s)) ||
+        (options.ticket !== undefined && !ticketQueryShape.test(options.ticket))) throw contextError('Select up to 12 change comment locations.');
+    const grouped = new Map();
+    for (const locator of locators) {
+      const [artifact, line] = locator.split(':').map(Number);
+      if (!index.files[artifact] || (!grouped.size && artifact !== id)) throw contextError('Reopen the selected history locations.');
+      if (!grouped.has(artifact)) grouped.set(artifact, new Set());
+      grouped.get(artifact).add(line);
+    }
+    for (const [artifact, lines] of grouped) {
+      const file = index.files[artifact];
+      const source = file.stamp?.size > 2 * 1024 * 1024 ? null : await readSource(index, artifact);
+      if (source === null) throw contextError('The selected source changed or is unavailable. Reopen change history.', 409);
+      const { hits } = changeComments(source, file.kind, { lines, ticket: options.ticket, limit: lines.size });
+      if (hits.length !== lines.size || hits.some(hit => !lines.has(hit.line))) {
+        throw contextError('The selected history lines do not match these change annotations.', 409);
+      }
+      for (const hit of hits) add(artifact, hit.line, [index.label, file.component, 'Selected source comment',
+        hit.tickets.length ? 'tickets as written ' + hit.tickets.join(', ') : '',
+        hit.claimedAuthor && 'author as written ' + hit.claimedAuthor, hit.claimedDate && 'date as written ' + hit.claimedDate]
+        .filter(Boolean).join(' · '));
+    }
+    return rows;
+  }
+  if (options.ticket !== undefined) throw contextError('Select the source locations for this ticket.');
+  if (options.ref === undefined) return artifactEvidence(index, id, question);
+  const execution = options.execution || 'source';
+  if (!['source', 'effective'].includes(execution) || options.ref.length > 1024) throw contextError('Select a valid object and layer resolution.');
+  const object = inspectObject(index, options.ref, { execution, limit: 12 });
+  if (!object?.item.member || object.item.id !== id) throw contextError('Reopen the selected declaration in this release.', 404);
+  const { item } = object;
+  add(id, item.line, [index.label, item.component, item.kind + ' ' + item.name, item.signature?.slice(0, 200),
+    item.annotation && '@' + item.annotation, execution === 'effective' ? 'Effective with Cust' : 'Source layer',
+    object.total + ' indexed relationships'].filter(Boolean).join(' · '));
+  const label = node => (node.member ? node.artifact + '.' + node.name : node.artifact) + ' (' + node.layer + ')';
+  for (const edge of object.items) {
+    const [from, to] = edge.direction === 'incoming' ? [edge.other, item] : [item, edge.other];
+    add(edge.source, edge.line, label(from) + ' → ' + edge.kind + ' → ' + label(to) +
+      (edge.ambiguous ? ' [possible overload]' : edge.inferred ? ' [inferred]' : ''));
+  }
+  return rows;
+}
+
 export function reviewCitations(answer, evidence) {
   const supplied = new Set(evidence.map(item => item.ref));
   const cited = new Set(), unknown = new Set();
@@ -72,8 +129,7 @@ function missingCriterion(question, cited) {
   return !terms.some(w => source.has(w));
 }
 
-export async function askArtifact(provider, index, id, question, signal) {
-  const evidence = artifactEvidence(index, id, question);
+export async function askArtifact(provider, index, id, question, signal, evidence = artifactEvidence(index, id, question)) {
   const live = /\b(prod(?:uction)?|uat|cfg|runtime|live|currently|today|aujourd.hui|actuellement)\b/i.test(question);
   const measurement = /\b(how many|how long|combien|row count|nombre de lignes|execution time|temps d.exécution|latency|latence)\b/i.test(question);
   if (live && measurement) return { answer: 'This static source index has no measurements from the running environment.',

@@ -295,6 +295,10 @@ function renderDetails() {
   $('path').textContent = file.path + (file.line ? ' · L' + file.line : '');
   const local = { release: graph.release, generation: graph.generation };
   const artifact = objectMode ? file.artifactId : selected;
+  const objectScope = objectMode && file.ref && !file.ref.endsWith('/');
+  $('ask-selection').textContent = objectScope ? 'Ask about this object' : 'Ask about this file';
+  $('ask-selection').href = '/?' + new URLSearchParams({ ...local, view: 'assistant', id: artifact,
+    ...(objectScope && { ref: file.ref, execution: 'source' }) });
   $('impact').href = nav.child(local, { id: artifact, direction: 'both' }, { s: 'n:artifact-' + artifact });
   nav.bindSource($('selection'), local, artifact, file.line || 1);
   if (objectMode) {

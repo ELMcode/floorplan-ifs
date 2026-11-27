@@ -144,24 +144,84 @@
         }
       } };
   });
-  const provider = cfg.aiProvider;
-  let reloadLink;
+  let provider = cfg.aiProvider, revision = cfg.aiRevision;
+  const hasSourceNodes = Object.keys(cfg.filesByNode).length > 0;
+  function askScope(target) {
+    const id = cfg.filesByNode[target];
+    if (id === undefined) return {};
+    if (target.startsWith('n:object-') && cfg.items[target]) {
+      const params = new URL(cfg.items[target], location.origin).searchParams;
+      const ref = params.get('object');
+      if (ref && !ref.endsWith('/')) return { id, ref, execution: params.get('execution') || 'source' };
+    }
+    return { id };
+  }
+  let reloadLink, renderDisclosure;
+  function matches(current, destination, version) {
+    return current.aiRevision === version && ['kind', 'baseUrl', 'port', 'model'].every(key =>
+      destination?.[key] === current.aiProvider?.[key]);
+  }
+  async function readSession(signal) {
+    const response = await fetch('/api/state', { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('The workbench session is unavailable. Reopen this map.');
+    const current = await response.json();
+    if (current.generation !== cfg.generation) {
+      if (reloadLink) reloadLink.hidden = false;
+      throw new Error('The release index changed. Reopen this map from the Workbench.');
+    }
+    if (Number.isInteger(current.aiRevision) && current.aiRevision >= revision && !matches(current, provider, revision)) {
+      revision = current.aiRevision;
+      provider = current.aiProvider;
+      renderDisclosure?.();
+      registerProvider();
+    }
+    return current;
+  }
   if (typeof document !== 'undefined') {
     const form = document.getElementById('ask-form');
     const note = document.createElement('div');
     note.className = 'ifs-ask-destination glass'; note.id = 'ifs-ask-destination';
     const settings = document.createElement('a');
     const params = new URLSearchParams({ view: 'assistant', settings: 'provider', release: cfg.release, generation: cfg.generation });
-    if (cfg.focus) params.set('id', cfg.focus.id);
-    settings.href = '/?' + params; settings.textContent = provider ? 'Provider settings' : 'Choose AI provider';
+    function settingsUrl() {
+      const scope = askScope(map.state.selected);
+      return '/?' + new URLSearchParams({ ...Object.fromEntries(params),
+        ...(cfg.focus && { id: cfg.focus.id }), ...scope });
+    }
+    settings.href = settingsUrl(); settings.onclick = () => { settings.href = settingsUrl(); };
     reloadLink = document.createElement('a');
-    reloadLink.href = location.href; reloadLink.textContent = 'Reload map'; reloadLink.hidden = true;
-    note.append('Ask uses the current map. ', provider ? aiDisclosure(provider) + ' ' : 'Answers use the local index. ',
-      settings, ' ', reloadLink);
+    reloadLink.href = cfg.home; reloadLink.textContent = 'Reopen Workbench'; reloadLink.hidden = true;
+    const disclosure = document.createElement('span');
+    disclosure.setAttribute('aria-live', 'polite');
+    renderDisclosure = () => {
+      settings.textContent = provider ? 'Provider settings' : 'Choose AI provider';
+      const scope = hasSourceNodes ? provider ? aiDisclosure(provider) : 'Using the local graph.' :
+        'Questions on this component map use the local graph. Open a source node on a file or object map for a model answer.';
+      disclosure.textContent = 'Map Ask shares the Workbench provider. ' + scope;
+    };
+    renderDisclosure();
+    note.append(disclosure, ' ', settings, ' ', reloadLink);
     form.before(note);
     document.getElementById('ask-input').setAttribute('aria-describedby', note.id);
+    const refresh = () => { readSession().catch(() => {}); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    if (typeof BroadcastChannel === 'function') {
+      const changes = new BroadcastChannel('ifs-ai-provider');
+      changes.onmessage = refresh;
+    }
   }
-  map.setAskProvider(provider ? aiProviderNames[provider.kind] : 'IFS index', async ({ question, context, mode, progress, signal }) => {
+  function registerProvider() {
+    map.setAskProvider(provider && hasSourceNodes ? aiProviderNames[provider.kind] : 'IFS index', ask);
+  }
+  async function ask({ question, context, mode, progress, signal }) {
+    const destination = provider, version = revision;
+    function restoreDraft() {
+      if (typeof document === 'undefined') return;
+      const input = document.getElementById('ask-input');
+      if (!input.value) input.value = question;
+      for (const id of context) map.addAskContext(id);
+    }
     const index = map.query;
     const selected = typeof map.state.selected === 'string' ? [map.state.selected] : [];
     if (mode === 'flow') {
@@ -182,25 +242,29 @@
       }
       return { title: source.name + ' dependencies', steps };
     }
-    const items = [...new Set([...context, ...selected, ...index.find(question).map(i => i.id)])].filter(index.exists).slice(0, 12);
-    const file = items.map(id => cfg.filesByNode[id]).find(id => id !== undefined);
-    if (provider && file !== undefined) {
+    const items = [...new Set([...selected, ...context, ...index.find(question).map(i => i.id)])].filter(index.exists).slice(0, 12);
+    if (!items.length && cfg.focus) {
+      const focus = Object.keys(cfg.filesByNode).find(key => cfg.filesByNode[key] === cfg.focus.id);
+      if (focus) items.push(focus);
+    }
+    const target = items.find(id => cfg.filesByNode[id] !== undefined);
+    let current;
+    if (target !== undefined) {
       progress('Reading local index evidence');
-      const session = await fetch('/api/state', { signal, cache: 'no-store' });
-      if (!session.ok) throw new Error('The workbench session is unavailable. Reopen this map.');
-      const current = await session.json();
-      if (!Number.isInteger(cfg.aiRevision) || current.aiRevision !== cfg.aiRevision ||
-          ['kind', 'baseUrl', 'port', 'model'].some(key => provider[key] !== current.aiProvider?.[key])) {
-        if (reloadLink) reloadLink.hidden = false;
-        throw new Error('The session provider changed. Reload the map to review the destination before asking again.');
+      current = await readSession(signal);
+      if (!Number.isInteger(version) || revision !== version || !matches(current, destination, version)) {
+        restoreDraft();
+        throw new Error('The session provider changed. Review the destination above and select Ask again.');
       }
-      const options = new URLSearchParams({ id: file, release: cfg.release, generation: cfg.generation });
+    }
+    if (destination && target !== undefined) {
+      const options = new URLSearchParams({ ...askScope(target), release: cfg.release, generation: cfg.generation });
       const response = await fetch('/api/ask?' + options, { method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', 'x-ifs-token': current.token },
-        body: JSON.stringify({ question: question.slice(0, 1200), providerRevision: cfg.aiRevision }) });
+        body: JSON.stringify({ question: question.slice(0, 1200), providerRevision: version }) });
       const model = await response.json();
       if (!response.ok) {
-        if (response.status === 409 && reloadLink) reloadLink.hidden = false;
+        if (response.status === 409) { restoreDraft(); await readSession(signal); }
         throw new Error(model.error ?? 'The selected provider is unavailable.');
       }
       const refs = new Set(model.citations.cited);
@@ -209,7 +273,7 @@
         '- [' + e.ref + '] ' + e.layer + ' · ' + e.file + ' · L' + e.line + ' · ' + e.text);
       const heading = fallback ? 'Facts supplied for this question' : 'Cited evidence';
       const sections = [model.answer, model.citations.note, evidence.length ? heading + '\n' + evidence.join('\n') : ''];
-      return { title: fallback ? 'Indexed evidence' : aiProviderNames[provider.kind] + ' answer', answer: sections.filter(Boolean).join('\n\n'),
+      return { title: fallback ? 'Indexed evidence' : aiProviderNames[destination.kind] + ' answer', answer: sections.filter(Boolean).join('\n\n'),
         items: items.map(id => ({ id, note: index.brief(id).description })) };
     }
     const evidence = [];
@@ -224,6 +288,7 @@
     return { title: 'Indexed evidence', answer: evidence.length ? evidence.join('\n') :
       'Select a card or ask using a component, artifact or declaration name from this view.',
     items: items.map(id => ({ id, note: index.brief(id).description })) };
-  });
+  }
+  registerProvider();
   map.refreshPanel();
 })();

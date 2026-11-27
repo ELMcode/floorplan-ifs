@@ -1,8 +1,40 @@
 'use strict';
 
-function openArtifactAssistant(file, release) {
-  state.assistantArtifact = { file, release, generation: state.generation };
+function openAssistantSelection(selection, release) {
+  state.assistantArtifact = { ...selection, originView: state.view, release, generation: state.generation };
   setView('assistant');
+}
+
+function openArtifactAssistant(file, release) {
+  openAssistantSelection({ id: file.id, label: file.layer + ' · ' + file.path, scope: {} }, release);
+}
+
+function openObjectAssistant(item, release, execution = 'source') {
+  if (!item.ref || item.ref.endsWith('/')) return openArtifactAssistant(item, release);
+  openAssistantSelection({ id: item.id, label: item.kind + ' ' + item.name + ' · ' + item.layer + ' · ' + item.path + ' · L' + item.line,
+    scope: { ref: item.ref, execution } }, release);
+}
+
+function openHistoryAssistant({ ticket, hits, total, release, generation, filters }) {
+  if (generation !== state.generation || !hits.length) return;
+  const locations = [...new Set(hits.slice(0, 12).map(hit => hit.id + ':' + hit.line))].join(',');
+  openAssistantSelection({ id: hits[0].id, historyScope: { ...filters }, total, label: ticket ? 'Ticket ' + ticket : 'Selected change comments',
+    scope: { locations, ticket } }, release);
+}
+
+async function restoreAssistant(id, release, generation) {
+  const ref = initial.get('ref'), execution = initial.get('execution') || 'source', locations = initial.get('locations');
+  const current = () => state.view === 'assistant' && state.generation === generation && state.release === release;
+  if (locations) {
+    const ticket = initial.get('ticket') || undefined;
+    if (current()) openAssistantSelection({ id, label: ticket ? 'Ticket ' + ticket : 'Selected change comments', scope: { locations, ticket } }, release);
+  } else if (ref) {
+    const { item } = await request(url('/api/object', { ref, execution, limit: 0 }, release));
+    if (current() && item.id === id) openObjectAssistant(item, release, execution);
+  } else {
+    const { file } = await request(url('/api/artifact', { id, limit: 1 }, release));
+    if (current()) openArtifactAssistant(file, release);
+  }
 }
 
 function modelSettings({ aiProvider: active, aiRevision: revision, aiLocalOnly, token }) {
@@ -83,11 +115,16 @@ function modelSettings({ aiProvider: active, aiRevision: revision, aiLocalOnly, 
       const update = await post(action, action === 'connect' ? { ...settings(), ...(id ? { model: id } : {}) } : {});
       key.input.value = '';
       Object.assign(state.info, update);
+      if (typeof BroadcastChannel === 'function') {
+        const changes = new BroadcastChannel('ifs-ai-provider');
+        changes.postMessage('changed');
+        changes.close();
+      }
       if (group.isConnected && state.view === 'assistant') renderAssistant();
     } catch (error) {
       const selection = state.assistantArtifact;
       feedback.replaceChildren(error.message + ' ', anchor('Reopen provider settings', url('/', {
-        view: 'assistant', settings: 'provider', id: selection?.generation === state.generation ? selection.file.id : undefined
+        view: 'assistant', settings: 'provider', ...(selection?.generation === state.generation && { id: selection.id, ...selection.scope })
       }, selection?.release ?? state.release), 'link'));
     }
     finally { busy = false; renderControls(); }
@@ -145,26 +182,57 @@ function renderAssistant() {
   const selection = current?.generation === state.generation ? current : undefined;
   const release = selection?.release ?? state.release;
   const info = state.info;
-  box.append(el('p', 'Choose any indexed artifact in this release to inspect its evidence or ask a question about it. In the map, Ask starts from the graph you are viewing.'),
+  const settings = el('section', undefined, 'assistant-settings');
+  settings.append(el('p', 'All Workbench views and maps in this session share one AI provider.'),
     el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) :
       'Using the local index. Choose a provider to generate an answer.'),
-    modelSettings(info), indexPicker({ title: 'Source artifact', release,
-      selected: selection && [info.releases[release]?.label, selection.file.layer, selection.file.path].join(' · '),
-      pick: openArtifactAssistant }));
+    modelSettings(info));
+  const picker = indexPicker({ title: 'Source artifact', release, pick: openArtifactAssistant });
   $('results').replaceChildren(box);
-  if (!selection) return;
-  const output = el('div'); box.append(output);
-  const { file } = selection;
+  if (!selection) {
+    box.append(el('h2', 'Ask about an indexed artifact'), el('p', 'Choose a file below or open a question from a ticket, declaration or routine. Map Ask starts with the current graph.'),
+      settings, picker);
+    return;
+  }
+  const header = el('header', undefined, 'assistant-heading'), output = el('div');
+  const other = el('details', undefined, 'tool-disclosure');
+  other.append(el('summary', 'Choose another artifact'), picker);
+  box.append(header, settings, output, other);
+  const { id, scope } = selection;
   const revision = state.generation;
-  request(url('/api/artifact-evidence', { id: file.id }, release)).then(({ evidence }) => {
+  const locations = scope.locations?.split(',').length;
+  if (selection.historyScope && scope.ticket) {
+    header.append(button('Back to ticket comments', () => {
+      state.contributorScope = { ...selection.historyScope, generation: revision, release };
+      openChangeHistory(null, release, 'Find a comment', scope.ticket);
+    }, 'link'));
+  } else if (selection.originView === 'routine') {
+    header.append(button('Back to PL/SQL trace', () => setView('routine'), 'link'));
+  } else if (scope.ref) {
+    header.append(button('Back to object', () => {
+      state.objectExecution = scope.execution;
+      setView('objects'); selectObject({ id, ref: scope.ref }, release);
+    }, 'link'));
+  } else if (!scope.locations) {
+    header.append(button('Inspect source artifact', () => { setView('explore'); selectArtifact(id, release); }, 'link'));
+  }
+  header.append(el('h2', selection.label), el('p', [
+    info.releases[release]?.label,
+    locations ? (selection.total > locations ? fmt(locations) + ' of ' + fmt(selection.total) + ' matching comment locations · Different files are sampled first' :
+      fmt(locations) + ' selected comment location' + (locations === 1 ? '' : 's')) + ' · Ticket IDs, authors and dates as written' :
+      scope.ref ? (scope.execution === 'effective' ? 'Effective with Cust' : 'Source layer') + ' · Declaration and up to 12 direct relationships' :
+        'Indexed artifact and related evidence'
+  ].join(' · ')));
+  request(url('/api/artifact-evidence', { id, ...scope }, release)).then(({ evidence }) => {
     if (!box.isConnected || revision !== state.generation) return;
-    const group = el('details', undefined, 'tool-disclosure'); group.open = !info.aiProvider;
+    const group = el('details', undefined, 'tool-disclosure'); group.open = !info.aiProvider || Boolean(scope.locations);
     group.append(el('summary', 'Indexed evidence · ' + evidence.length));
     const rows = el('ul', undefined, 'detail-list');
     for (const e of evidence) rows.append(detailRow(el('span', '[' + e.ref + ']'), e.text,
-      button('L' + e.line, () => showSource(e.artifact, e.line, release, revision), 'link')));
+      button(e.file + ' · L' + e.line, () => showSource(e.artifact, e.line, release, revision), 'link')));
     group.append(rows);
-    if (info.aiProvider) output.append(askPanel(file.id, release, true, info));
-    output.append(group, anchor('Open impact map', url('/map', { id: file.id }, release)));
+    if (info.aiProvider) output.append(askPanel(id, release, true, info, scope));
+    output.append(group);
+    if (!scope.locations) output.append(anchor('Open impact map', url('/map', scope.ref ? scope : { id }, release)));
   }).catch(error => { if (box.isConnected) output.textContent = error.message; });
 }

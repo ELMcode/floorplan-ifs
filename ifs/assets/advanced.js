@@ -212,6 +212,7 @@ async function selectObject(item, release = state.release, options = {}) {
     const controls = el('div', undefined, 'controls');
     controls.append(button('Evidence', () => showSource(item.id, item.line, release)),
       button('Inspect file', () => selectArtifact(item.id, release)),
+      button('Ask about this object', () => openObjectAssistant(item, release, execution)),
       anchor('Open object map', url('/map', { ref: item.ref, direction: 'both', execution }, release), 'button primary'));
     if (executable(item)) controls.append(button('Trace routine', () => openRoutine(item, release)));
     const area = el('section');
@@ -715,6 +716,7 @@ function renderRoutine(current) {
     renderResults();
   }));
   compare.append(button('Arrange in columns', () => showRoutineColumns([active])));
+  if (active.ref) compare.append(button('Ask about this routine', () => openObjectAssistant(active, active.release, state.objectExecution)));
   if (pinned) {
     const label = routineDisplayIdentity(pinned);
     compare.append(el('span', 'Pinned · ' + label, 'routine-identity'));

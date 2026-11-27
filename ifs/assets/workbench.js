@@ -802,7 +802,8 @@ async function loadDetail(sectionId) {
     };
     [dir, depth, kind].forEach(x => x.input.addEventListener('change', graphUrl));
     graphUrl();
-    actions.append(graph, button('View source', () => showSource(id, file.line, release)));
+    actions.append(graph, button('View source', () => showSource(id, file.line, release)),
+      button('Ask about this artifact', () => openArtifactAssistant(file, release)));
     graphControls.append(dir.label, depth.label, kind.label);
     const mapOptions = el('details', undefined, 'map-options');
     mapOptions.append(el('summary', 'Map options'), graphControls);
@@ -905,12 +906,12 @@ function notePanel(id, release, value) {
   return section;
 }
 
-function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, token } = state.info) {
+function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, token } = state.info, scope = {}) {
   const generation = state.generation;
   const section = el('section', undefined, 'ask-panel');
   const label = el('label', 'Your question');
   const input = el('textarea');
-  input.placeholder = 'What does this artifact depend on?';
+  input.placeholder = scope.locations ? 'Which files reference this change?' : scope.ref ? 'What uses this declaration?' : 'What does this artifact depend on?';
   input.maxLength = 1200;
   input.rows = 2;
   label.append(input);
@@ -922,7 +923,7 @@ function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, 
     send.disabled = true;
     output.replaceChildren(el('p', 'Waiting for ' + aiProviderNames[aiProvider.kind] + '…'));
     try {
-      const result = await request(url('/api/ask', { id, generation }, release), { method: 'POST',
+      const result = await request(url('/api/ask', { id, ...scope, generation }, release), { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-ifs-token': token },
         body: JSON.stringify({ question, providerRevision: aiRevision }) });
       output.replaceChildren(el('p', result.answer, 'model-answer'));
@@ -946,10 +947,10 @@ function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, 
       evidence.append(el('summary', 'Facts supplied for this question'), references);
       output.append(evidence);
     } catch (error) { output.replaceChildren(el('p', error.message),
-      anchor('Review provider settings', url('/', { view: 'assistant', settings: 'provider', id, generation }, release), 'link')); }
+      anchor('Review provider settings', url('/', { view: 'assistant', settings: 'provider', id, ...scope, generation }, release), 'link')); }
     finally { send.disabled = false; }
   });
-  section.append(el('p', aiDisclosure(aiProvider)), label, send, output);
+  section.append(el('p', aiDisclosure(aiProvider, scope)), label, send, output);
   return section;
 }
 
@@ -1103,9 +1104,7 @@ async function setRelease(release) {
     if (Number.isSafeInteger(finding) && ['upgrade', 'forecast'].includes(findingType)) openFinding(findingType, finding, release);
     else if (Number.isSafeInteger(id)) {
       if (requestedView === 'assistant') {
-        const generation = state.generation;
-        const data = await request(url('/api/artifact', { id, limit: 1 }, release));
-        if (state.view === 'assistant' && state.generation === generation && state.release === release) openArtifactAssistant(data.file, release);
+        await restoreAssistant(id, release, state.generation);
       } else if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
       else selectArtifact(id);
     }

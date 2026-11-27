@@ -27,7 +27,8 @@ try {
   await writeFile(path.join(cust, filename), ['layer Cust;', 'component DEMO;', '-- (+) 241212 Z QA-123',
     ...Array.from({ length: 631 }, (_, i) => '-- (+) 251212 Other' + (i % 40) + ' QA-234'),
     '-- (+) 251212 Other0 QA-1234', '-- ticket: QA-111'].join('\n'));
-  await Promise.all(Array.from({ length: 52 }, (_, i) => writeFile(path.join(cust, 'Extra' + i + '-Cust.plsql'), 'layer Cust;\ncomponent EXTRA;\n')));
+  await Promise.all(Array.from({ length: 52 }, (_, i) => writeFile(path.join(cust, 'Extra' + i + '-Cust.plsql'),
+    'layer Cust;\ncomponent EXTRA;\n' + (i === 51 ? '-- (+) 251212 Other0 QA-234' : ''))));
   git('add', '--', filename); git('commit', '-qm', 'Add synthetic change comments');
   git('add', '--', 'Second-Cust.plsql'); git('commit', '-qm', 'Second component change');
   await app.refresh(); app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
@@ -79,18 +80,34 @@ try {
   await results.getByRole('button', { name: 'QA-234', exact: true }).click();
   await results.getByText(/Search interrupted.*Synthetic interruption/).waitFor();
   await results.getByRole('button', { name: 'Retry interrupted search' }).click();
-  await results.getByText(/631 matching comments for QA-234.*54 of 54 files checked.*Scan complete/).waitFor();
+  await results.getByText(/632 matching comments for QA-234.*54 of 54 files checked.*Scan complete/).waitFor();
   await page.unroute('**/api/change-annotations?**', breakOnce);
   assert.equal(await results.locator('.history-match').count(), 25);
   await results.getByRole('button', { name: 'Next matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L29$/ }).waitFor();
   await results.getByRole('button', { name: 'Previous matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
+  await results.getByRole('button', { name: 'Ask about this ticket' }).click();
+  await results.getByText(/12 of 632 matching comment locations/).waitFor();
+  await results.getByText('Indexed evidence · 12', { exact: true }).waitFor();
+  await results.getByRole('button', { name: /Extra51-Cust\.plsql · L3/ }).waitFor();
+  if (process.env.FLOORPLAN_TICKET_AI_SCREENSHOT) {
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.screenshot({ path: process.env.FLOORPLAN_TICKET_AI_SCREENSHOT, animations: 'disabled' });
+  }
+  await results.getByRole('button', { name: 'Back to ticket comments' }).click();
   await ticketsTab.click();
   await results.getByRole('button', { name: 'QA-123', exact: true }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
+  await results.getByRole('button', { name: 'Ask about this ticket' }).click();
+  await results.getByRole('heading', { name: 'Ticket QA-123', exact: true }).waitFor();
+  await results.getByText('Indexed evidence · 1', { exact: true }).waitFor();
+  await results.getByRole('button', { name: 'Back to ticket comments' }).click();
+  await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
+  assert.equal(await results.getByLabel('History layer').inputValue(), 'Cust');
+  assert.equal(await results.getByLabel('Ticket or author').inputValue(), 'QA-123');
   const inputBox = await results.getByLabel('Ticket or author').boundingBox();
   const buttonBox = await results.getByRole('button', { name: 'Search comments' }).boundingBox();
   assert.ok(Math.abs(inputBox.y + inputBox.height - buttonBox.y - buttonBox.height) <= 1, 'Search field and button align.');
@@ -209,6 +226,9 @@ try {
   await results.getByLabel('Ticket or author').fill('QA-111');
   await results.getByRole('button', { name: 'Search comments' }).click();
   await results.getByText('ticket: QA-111', { exact: true }).waitFor();
+  await results.getByRole('button', { name: 'Open ticket QA-111' }).click();
+  await results.getByText(/1 matching comment for QA-111.*Scan complete/).waitFor();
+  await results.getByRole('button', { name: 'Ask about this ticket' }).waitFor();
   await page.getByRole('button', { name: 'Explore', exact: true }).click();
   await page.locator('#search').fill('Sample');
   await page.getByRole('button', { name: filename, exact: true }).click();

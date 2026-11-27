@@ -12,7 +12,7 @@ import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
-import { artifactEvidence, askArtifact } from './ask.mjs';
+import { selectedEvidence, askArtifact } from './ask.mjs';
 import { createAskSession } from './ask-providers.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
@@ -531,6 +531,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
+    if ((ask || route === '/api/artifact-evidence') && (options.ref !== undefined || options.locations !== undefined) &&
+        integer(options.release) === undefined) return json(res, 400, { error: 'Reopen the selection from its indexed release.' });
     const release = integer(options.release) ?? indexes.length - 1;
     const index = indexes[release];
     if (!index) {
@@ -725,7 +727,13 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         return json(res, 200, { saved: true });
       } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
     }
-    if (route === '/api/artifact-evidence' && indexed()) return json(res, 200, { evidence: artifactEvidence(index, id) });
+    if (route === '/api/artifact-evidence' && indexed()) {
+      try {
+        const evidence = await selectedEvidence(index, id, options, indexedSource);
+        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the selection.' });
+        return json(res, 200, { evidence });
+      } catch (error) { return json(res, error.status ?? 500, { error: error.message }); }
+    }
     if (ask && !ai.selected) return json(res, 409, { error: 'Choose an AI provider in Ask & AI before sending a question.' });
     if (ask && ai.selected && indexed()) {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
@@ -750,7 +758,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         ai.check(revision);
         if (providerRevision !== undefined || settings.kind !== 'local') ai.check(providerRevision);
         const signal = AbortSignal.any([ai.signal, abandoned.signal, AbortSignal.timeout(settings.kind === 'local' ? 45000 : 120000)]);
-        const result = await askArtifact(settings, index, id, question.trim(), signal);
+        const evidence = await selectedEvidence(index, id, options, indexedSource, question.trim());
+        signal.throwIfAborted();
+        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the selection.' });
+        ai.check(revision);
+        const result = await askArtifact(settings, index, id, question.trim(), signal, evidence);
         ai.check(revision);
         if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
         return json(res, 200, result);

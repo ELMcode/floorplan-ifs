@@ -86,7 +86,13 @@ node ifs/query.mjs --port 47917 findings --layer touched
 
 ## Ask & AI
 
-Open **Ask & AI** to choose any indexed artifact in the selected release and review its evidence. Each model question is grounded in one artifact and related facts. The IFS map can answer from the visible graph without a provider and use an artifact in that graph for model questions. Both IFS views share the provider selected in the workbench for this server session. The generic Floorplan map keeps its original repository-aware Ask workflow.
+The Workbench and its IFS maps share the provider selected in **Ask & AI** for this server session. Select **Ask about this artifact** in a file inspector, **Ask about this object** in a declaration inspector, or open Ask from the matching comments for a ticket. The assistant shows the release and the evidence in scope. A declaration includes its signature and up to 12 direct relationships in the selected layer resolution. After the ticket search finishes, **Ask about this ticket** includes up to 12 comment locations, sampling distinct files first. The assistant shows how many of the matches it uses. Each location links to the local source. **Back to ticket comments** restores the exact ticket and its filters.
+
+In an IFS map, Ask can answer locally from the visible graph. With a provider, it uses an indexed declaration or file from that graph, giving the selected node priority. Component graphs without a source node and guided flows use the local graph. Selecting a file or object on a continuous map also gives direct access to its Workbench assistant.
+
+An open map updates its displayed provider when you change the Workbench settings or return to the map. Your selection and unfinished question stay in place. If the destination changes while you submit a question, the map shows the updated destination and keeps the draft for your next **Ask**.
+
+For ticket questions, review the annotation facts before selecting **Ask**. These include the ticket identifiers, author and date as written, component, filename, layer and line. The comment prose stays in the local source viewer. These facts describe the selected source comments and carry no information about ticket status or assignment in an external tracker.
 
 | Provider | Setup |
 | --- | --- |

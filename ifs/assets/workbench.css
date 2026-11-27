@@ -464,6 +464,10 @@ td .row-actions .link { color: var(--k-http); }
 .dependency-result h3 { margin: 0 0 8px; font-size: 15px; }
 .dependency-result .link { color: var(--k-http); text-decoration: underline; }
 .assistant-view { max-width: 88ch; }
+.assistant-heading { display: grid; justify-items: start; gap: 7px; overflow-wrap: anywhere; }
+.assistant-heading > .link { color: var(--text-2); }
+.assistant-settings { margin-block: 16px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: var(--r-panel); }
+.assistant-settings > p { margin: 0 0 5px; }
 .change-history { max-width: 110ch; overflow-wrap: anywhere; }
 .change-history .history-scope-summary { margin-bottom: 12px; }
 .change-history .inspection-tablist { margin-top: 12px; }

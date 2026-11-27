@@ -43,9 +43,9 @@ function historyTable(label, plural, columns, cells) {
   } };
 }
 
-function openChangeHistory(file, release = state.release, tab = 'Git commits') {
+function openChangeHistory(file, release = state.release, tab = 'Git commits', ticket) {
   if (state.release < 0) return;
-  state.historyArtifact = { file, release, generation: state.generation, tab };
+  state.historyArtifact = { file, release, generation: state.generation, tab, ticket };
   setView('contributors');
 }
 
@@ -80,6 +80,7 @@ function renderChangeHistory() {
   const filters = file ? { layer: file.layer === 'Cust' && saved.layer === 'all' ? 'all' : file.layer } :
     { layer: saved.layer, component: saved.component };
   const frame = file ? selection : (state.contributorTabs ??= { tab: 'Tickets' });
+  if (selection?.ticket) frame.tab = 'Find a comment';
   if (state.changeDirectory?.generation !== generation) state.changeDirectory = { generation, scopes: new Map() };
   const scopeKey = JSON.stringify([release, saved.layer, saved.component]);
   const scopes = state.changeDirectory.scopes;
@@ -159,7 +160,9 @@ function renderChangeHistory() {
   const range = el('span'), paging = el('div', undefined, 'row-actions history-paging');
   const previous = button('Previous matches', () => showMatches(offset - pageSize));
   const next = button('Next matches', () => showMatches(offset + pageSize));
-  retry.hidden = paging.hidden = true;
+  const ask = button('Ask about this ticket', () => openHistoryAssistant({ ticket: filter.ticket,
+    hits: [...firstInFile.values(), ...additional].slice(0, 12), total: matchingComments, release, generation, filters }));
+  retry.hidden = ask.hidden = paging.hidden = true;
   paging.append(previous, range, next);
   comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment matches'));
   if (!file) comments.append(form);
@@ -170,9 +173,10 @@ function renderChangeHistory() {
     includeCore.addEventListener('change', () => { filters.layer = includeCore.checked ? 'all' : 'Cust'; start({}); });
     comments.append(choice);
   }
-  comments.append(resultStatus, retry, results, paging);
+  comments.append(resultStatus, retry, ask, results, paging);
   const pageSize = 25;
   let number = 0, offset = 0, display = 0, nextComment, totals, filter = {};
+  const firstInFile = new Map(), additional = [];
   let chunks = [], cache = new Map(), visible = new Map(), searchController;
   controller.signal.addEventListener('abort', () => searchController?.abort(), { once: true });
   function start(criteria) {
@@ -180,7 +184,8 @@ function renderChangeHistory() {
     number++; display++; filter = criteria; nextComment = {};
     totals = { unavailable: 0, oversized: 0, comparisonUnavailable: 0 };
     matchingComments = 0; offset = 0; chunks = []; cache = new Map(); visible = new Map();
-    retry.hidden = paging.hidden = true;
+    firstInFile.clear(); additional.length = 0;
+    retry.hidden = ask.hidden = paging.hidden = true;
     results.replaceChildren(); selectedTab(); scanComments();
   }
   function chooseComment(criteria, value) {
@@ -196,7 +201,15 @@ function renderChangeHistory() {
       detail.append(value); field.append(el('dt', name), detail); facts.append(field);
     }
     const ticketValues = el('div', undefined, 'history-ticket-list');
-    ticketValues.append(...(hit.tickets.length ? hit.tickets.map(ticket => el('code', ticket, 'history-ticket')) : ['—']));
+    for (const ticket of hit.tickets) {
+      if (file || filter.ticket?.toUpperCase() === ticket.toUpperCase()) ticketValues.append(el('code', ticket, 'history-ticket'));
+      else {
+        const link = button(ticket, () => chooseComment({ ticket }, ticket), 'link');
+        link.classList.add('history-ticket'); link.setAttribute('aria-label', 'Open ticket ' + ticket);
+        ticketValues.append(link);
+      }
+    }
+    if (!hit.tickets.length) ticketValues.append('—');
     fact(hit.tickets.length > 1 ? 'Tickets' : 'Ticket', ticketValues);
     fact('Author as written', hit.claimedAuthor || '—');
     fact('Date as written', hit.claimedDate || '—');
@@ -257,9 +270,16 @@ function renderChangeHistory() {
           const chunk = { cursor, start: matchingComments, count: page.hits.length, locations: locations(page.hits) };
           chunks.push(chunk); remember(chunk, page.hits); matchingComments += chunk.count;
           if (chunk.start < offset + pageSize && matchingComments > offset) appendVisible(chunk, page.hits);
+          if (filter.ticket) for (const hit of page.hits) {
+            if (firstInFile.size === 12) break;
+            const location = { id: hit.id, line: hit.line };
+            if (!firstInFile.has(hit.id)) firstInFile.set(hit.id, location);
+            else if (additional.length < 12) additional.push(location);
+          }
           updatePaging();
         }
         nextComment = page.next;
+        ask.hidden = Boolean(nextComment) || !firstInFile.size;
         const criteria = filter.author ? ' by ' + filter.author : filter.ticket ? ' for ' + filter.ticket : '';
         resultStatus.textContent = historyCount(matchingComments, 'matching comment') + criteria +
           ' · ' + coverage(page, totals) + (nextComment ? ' · Searching…' : ' · Scan complete.');
@@ -448,6 +468,11 @@ function renderChangeHistory() {
   $('results').replaceChildren(main);
   selectedTab();
   if (file) start({});
+  else if (selection?.ticket) {
+    input.value = selection.ticket;
+    delete selection.ticket;
+    start({ ticket: input.value });
+  }
   else if (directory.paused) showDirectory();
   else loadDirectory();
 }

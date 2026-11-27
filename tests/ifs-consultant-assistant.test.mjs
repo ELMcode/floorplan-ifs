@@ -61,3 +61,68 @@ test('routine browsing pages through executable declarations in component and la
   const ranked = searchSymbols(index, { ...options, q: 'test', offset: 1 });
   assert.equal(ranked.total, 3); assert.deepEqual(ranked.items.map(m => m.name), ['Test_More', 'MyTest']);
 });
+
+test('Ask verifies selected declaration and ticket evidence before sending to the shared session provider', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ifs-ask-context-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = path.join(root, 'Sample.plsql');
+  await writeFile(first, [
+    'layer Core;', '-- (+) 251103 Example DEMO-47 private-description', 'PROCEDURE First_ IS',
+    'BEGIN', '   NULL;', 'END First_;', 'PROCEDURE Second_ IS', 'BEGIN', '   NULL;', 'END Second_;'
+  ].join('\n'));
+  await writeFile(path.join(root, 'Other.plsql'), 'layer Core;\n-- (+) 251111 Tester DEMO-47 private-description\n');
+  const app = createWorkbench([{ label: 'Demo', core: root }], {
+    discoverStudio: async () => ({}), discoverDesktopStudio: async () => null
+  });
+  const calls = [];
+  const model = createServer(async (req, res) => {
+    const body = [];
+    for await (const chunk of req) body.push(chunk);
+    calls.push(Buffer.concat(body).toString());
+    res.end(JSON.stringify({ choices: [{ message: { content: 'Selected facts [E1].' } }] }));
+  });
+  for (const server of [app.server, model]) {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    t.after(() => { server.closeAllConnections(); server.close(); });
+  }
+  await app.refresh();
+  const origin = 'http://127.0.0.1:' + app.server.address().port;
+  const { token, generation } = await fetch(origin + '/api/state').then(r => r.json());
+  const query = (route, params) => origin + route + '?' + new URLSearchParams({ generation, release: 0, ...params });
+  const headers = { 'content-type': 'application/json', 'x-ifs-token': token };
+  const { items: [object] } = await fetch(query('/api/symbols', { q: 'First_', routines: 1 })).then(r => r.json());
+  const { hits } = await fetch(query('/api/change-annotations', { layer: 'Core', ticket: 'DEMO-47' })).then(r => r.json());
+  assert.equal(hits.length, 2);
+  const history = { id: hits[0].id, ticket: 'DEMO-47', locations: hits.map(h => h.id + ':' + h.line).join(',') };
+  const symbol = { id: object.id, ref: object.ref, execution: 'effective' };
+  const preview = params => fetch(query('/api/artifact-evidence', params)).then(r => r.json());
+  const facts = (await preview(history)).evidence;
+  assert.deepEqual(facts.map(e => [e.artifact, e.line]), hits.map(h => [h.id, h.line]));
+  assert.ok(facts.every(f => f.text.includes('DEMO-47') && f.text.includes('as written')));
+  const objectFacts = (await preview(symbol)).evidence;
+  assert.match(objectFacts[0].text, /First_.*Effective with Cust/);
+  assert.doesNotMatch(JSON.stringify(objectFacts), /Second_/);
+  const connected = await fetch(origin + '/api/ai-provider', { method: 'POST', headers,
+    body: JSON.stringify({ kind: 'custom', action: 'connect', model: 'mock', revision: 0,
+      baseUrl: 'http://127.0.0.1:' + model.address().port + '/v1' }) }).then(r => r.json());
+  const ask = (params, providerRevision = connected.aiRevision) => fetch(query('/api/ask', params), {
+    method: 'POST', headers, body: JSON.stringify({ question: 'Explain these selected facts.', providerRevision }) });
+  assert.equal((await ask({ ...symbol, release: 'missing' })).status, 400);
+  assert.equal((await ask({ ...history, ticket: 'DEMO-470' })).status, 409);
+  assert.equal((await ask({ ...history, generation: generation + 1 })).status, 409);
+  assert.equal((await ask(history, 0)).status, 409);
+  assert.equal((await ask({ ...history, locations: Array(13).fill(history.id + ':2').join(',') })).status, 400);
+  assert.equal((await ask({ ...symbol, id: hits.find(hit => hit.id !== object.id).id })).status, 404);
+  assert.equal(calls.length, 0);
+  for (const params of [symbol, history]) {
+    const result = await (await ask(params)).json();
+    assert.equal(result.responseKind, 'model');
+    assert.deepEqual(result.evidence, params === symbol ? objectFacts : facts);
+    assert.deepEqual(result.citations.cited, ['E1']);
+  }
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(body => !body.includes('private-description') && !body.includes(root)));
+  await writeFile(first, '-- 251103 Changed DEMO-47');
+  assert.equal((await ask(history)).status, 409);
+  assert.equal(calls.length, 2);
+});

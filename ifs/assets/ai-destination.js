@@ -9,9 +9,11 @@ function aiDestination(provider) {
   return aiProviderNames[provider.kind] + ' · ' + (provider.model || 'CLI default model');
 }
 
-function aiDisclosure(provider) {
+function aiDisclosure(provider, scope = {}) {
   const cli = provider.kind === 'codex' || provider.kind === 'claude';
   const destination = (cli ? 'the service configured for ' : '') + aiDestination(provider);
-  return 'Ask sends your question and matching indexed facts (names, signatures, relationships and source line references) to ' +
+  const facts = scope.locations ? 'the selected annotation facts shown here (ticket IDs, authors and dates as written, filenames and line references)' :
+    'matching indexed facts (names, signatures, relationships and source line references)';
+  return 'Ask sends your question and ' + facts + ' to ' +
     destination + '.';
 }
