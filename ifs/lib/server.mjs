@@ -599,7 +599,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     };
     let payload;
     if (investigate || preview) {
-      const allowed = ['release','generation','id','ref','execution','ticket','locations','component','layer',
+      const allowed = ['release','generation','id','ref','execution','ticket','locations','component','layer','files','folder',
         ...(preview ? ['q','metadata','handoff'] : [])];
       if (Object.keys(options).some(key => !allowed.includes(key)) ||
           (options.metadata !== undefined && options.metadata !== '1') || (options.handoff !== undefined && options.handoff !== '1')) {

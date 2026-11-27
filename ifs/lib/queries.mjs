@@ -25,13 +25,21 @@ export function searchArtifacts(index, filters = {}) {
   const ordered = component ? (index.components.get(component.toUpperCase()) ?? []).map(id => index.files[id])
     .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id) : index.ordered;
   const buckets = [[], [], [], [], []];
+  const folders = filters.folders === '1' && q.length >= 2 ? new Set() : null;
   for (const file of ordered) {
     if (!inLayer(index, file, layer) || (kind && kind !== file.kind)) continue;
     if (!q) { buckets[0].push(file); continue; }
+    const lowerPath = file.path.toLowerCase();
+    if (folders && lowerPath.includes(q)) {
+      for (let end = lowerPath.lastIndexOf('/'); end >= 0; end = lowerPath.lastIndexOf('/', end - 1)) {
+        if (end === 0) break;
+        if (lowerPath.slice(0, end).includes(q)) folders.add(file.path.slice(0, end));
+      }
+    }
     const name = file.name.toLowerCase();
     const basename = file.path.slice(file.path.lastIndexOf('/') + 1).toLowerCase();
     const rank = name === q || basename === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 :
-      file.path.toLowerCase().includes(q) ? 3 : -1;
+      lowerPath.includes(q) ? 3 : -1;
     if (rank >= 0) buckets[rank].push(file);
     else if (filters.symbols && q.length >= 2) {
       const match = file.members.find(m => m.name.toLowerCase().includes(q));
@@ -40,6 +48,15 @@ export function searchArtifacts(index, filters = {}) {
   }
   const result = page(buckets.flat(), filters);
   result.items = result.items.map(item => item.match ? { ...publicFile(item.file), match: item.match } : publicFile(item));
+  if (folders) {
+    const rank = folder => {
+      const path = folder.toLowerCase();
+      if (path === q) return 0;
+      if (path.split('/').at(-1) === q) return 1;
+      return path.startsWith(q) ? 2 : 3;
+    };
+    result.folders = [...folders].sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b, 'en')).slice(0, 4);
+  }
   return result;
 }
 

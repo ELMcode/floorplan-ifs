@@ -152,3 +152,21 @@ test('citation repair requires a reference explicitly returned by the provider',
   assert.deepEqual(result.citations.cited, ['E1']);
   assert.equal(result.responseKind, 'model');
 });
+
+test('chat attachments seed the evidence while the search still reaches other components', async t => {
+  const { base, query, post } = await workspace(t);
+  const { items } = await fetch(base + '/api/search' + query + '&q=Dispatch-Cust.plsql').then(r => r.json());
+  const file = items[0];
+  const found = await fetch(base + '/api/search' + query + '&q=logic&folders=1&limit=1').then(r => r.json());
+  assert.deepEqual(found.folders, ['LOGIC']);
+  const route = '/api/investigate' + query + '&files=' + file.id + '&folder=LOGIC';
+  const response = await post(route, { question: 'Where is RemotePolicy?' });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.ok(result.evidence.some(e => e.kind === 'attachment' && e.artifact === file.id));
+  assert.ok(result.evidence.some(e => e.kind === 'declaration' && e.component === 'AUDIT' && e.text.includes('RemotePolicy')));
+  const ask = extra => post('/api/investigate' + query + extra, { question: 'What is here?' });
+  assert.equal((await ask('&folder=LOGIC%2F..%2FAUDIT')).status, 400);
+  assert.equal((await ask('&folder=NOT_FOUND')).status, 404);
+  assert.equal((await ask('&files=9999999')).status, 400);
+});

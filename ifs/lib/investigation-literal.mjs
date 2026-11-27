@@ -2,7 +2,9 @@
 export async function findRepositoryLiteral(index, value, { readSource, signal, local, scope }) {
   const needle = value.trim().toLowerCase();
   if (needle.length < 3 || needle.length > 120 || /[\r\n]/.test(needle)) throw new Error('Enter a single phrase of 3–120 characters.');
-  const preferred = file => file.id === scope.id || (scope.component && file.component === scope.component);
+  const folderPrefix = scope.folder && scope.folder.toLowerCase() + '/';
+  const preferred = file => file.id === scope.id || scope.files?.includes(file.id) ||
+    (scope.component && file.component === scope.component) || (folderPrefix && file.path.toLowerCase().startsWith(folderPrefix));
   const files = [...index.files.filter(preferred), ...index.files.filter(file => !preferred(file))];
   const evidence = [], notes = [], matches = new Set();
   let inspectedSources = 0, skipped = 0, omittedLines = false;

@@ -60,9 +60,14 @@ function context(index, options, question) {
     if (!object || id !== undefined && object.item.id !== id) invalid('Reopen the selected declaration.', 404);
   }
   const file = index.files[id ?? object?.item.id];
+  const files = options.files?.split(',').map(value => /^\d+$/.test(value) ? Number(value) : -1) ?? [];
+  if (files.length > 4 || files.some(fileId => !index.files[fileId])) invalid('Choose up to four files from this release.');
+  const folder = options.folder;
+  if (folder && (folder.length > 300 || /[\\:\x00-\x1f]/.test(folder) ||
+      folder.split('/').some(part => !part || part === '.' || part === '..'))) invalid('Choose a folder from this release.');
   const scope = { kind: ticket ? 'ticket' : object?.item.member ? 'object' : file ? 'file' : component ? 'component' : 'release',
     label: ticket || object?.item.name || file?.name || component || index.label, release: Number(options.release ?? 0),
-    releaseLabel: index.label, component, layer, ticket, id: file?.id, ref: options.ref, execution };
+    releaseLabel: index.label, component, layer, ticket, id: file?.id, ref: options.ref, execution, files, folder };
   const locations = new Set();
   if (options.locations !== undefined) {
     const parts = options.locations.split(',');
@@ -80,7 +85,12 @@ export async function buildInvestigation(index, options, { question = '', histor
   const notes = new Set(), found = new Set(), inspected = new Set(), rows = [], seenRows = new Set();
   const recent = history.filter(turn => turn.role === 'user').slice(-2).map(turn => turn.content).join(' ');
   const words = terms(question), previous = terms(recent).filter(term => !words.includes(term)).slice(0, 6);
-  const eligible = file => (!scope.component || file.component === scope.component) && inLayer(index, file, scope.layer);
+  const attached = new Set(scope.files);
+  if (scope.id !== undefined) attached.add(scope.id);
+  const folderPrefix = scope.folder ? scope.folder.toLowerCase() + '/' : '';
+  const inFolder = file => folderPrefix && file.path.toLowerCase().startsWith(folderPrefix);
+  const eligible = file => inFolder(file) || ((!scope.component || file.component === scope.component) && inLayer(index, file, scope.layer) &&
+    (!folderPrefix || scope.component || scope.layer));
   const add = (id, line, kind, text) => {
     const file = index.files[id];
     if (!file) return;
@@ -118,17 +128,23 @@ export async function buildInvestigation(index, options, { question = '', histor
     }
     if (object.total > object.items.length) notes.add('Showing up to eight relationships for the selected declaration.');
   }
+  for (const id of attached) {
+    const file = index.files[id];
+    add(id, file.line, 'attachment', file.path + ' · ' + file.layer);
+  }
   const ranked = [], ticketFiles = new Set(hits.map(h => h.id));
-  const overview = scope.id === undefined && !scope.ticket && !previous.length &&
+  const overview = !attached.size && !scope.ticket && !previous.length &&
     (!words.length || /\b(?:overview|architecture|summary|summari[sz]e|aperçu|résumé|résume|présente)\b/iu.test(question));
   const represented = new Set();
-  let eligibleFiles = 0;
+  let eligibleFiles = 0, folderFiles = 0;
   for (const file of index.files) {
     if (!(file.id % 256)) { await yieldTask(); signal.throwIfAborted(); }
     const inScope = eligible(file);
     if (inScope) eligibleFiles++;
+    const inSelectedFolder = inFolder(file);
+    if (inSelectedFolder) folderFiles++;
     if (!inScope && !words.length && !previous.length) continue;
-    const anchor = file.id === scope.id || ticketFiles.has(file.id);
+    const anchor = attached.has(file.id) || ticketFiles.has(file.id);
     const packageName = file.kind === 'plsql' || file.kind === 'plsvc' ?
       dbName(file.name) + (file.kind === 'plsvc' ? '_SVC' : '_API') : '';
     const weight = score(file.name, words) * 4 + score(file.path, words) + score(file.component, words) * 2 +
@@ -148,14 +164,17 @@ export async function buildInvestigation(index, options, { question = '', histor
     const overviewPriority = overview && inScope && !represented.has(group) ? 2 : 0;
     if (overviewPriority) represented.add(group);
     const total = weight + best + (diagnostic?.score ?? 0) + (anchor ? 18 : 0) + overviewPriority +
-      (scope.kind === 'component' && inScope ? 1 : 0);
+      (inSelectedFolder ? 6 : scope.kind === 'component' && inScope ? 2 : 0);
     if (total || (inScope && !words.length && !scope.ticket && !previous.length)) {
       found.add(file.id);
       keepBest(ranked, { file, members, diagnostic, score: total + (inScope ? 1 : 0) }, 12);
     }
   }
+  if (folderPrefix && !folderFiles) invalid('Choose a folder from this release.', 404);
   if (found.size > ranked.length) notes.add('Showing the twelve highest-ranked artifacts.');
   const artifacts = ranked.slice(0, 8);
+  const candidatesById = new Map([...attached].map(id => [id, index.files[id]]));
+  for (const { file } of ranked) candidatesById.set(file.id, file);
   const compareLayers = scope.ticket || /diff|compar|chang|cust|override|modifi|écart/i.test(question);
   const counterparts = new Map();
   for (const { file, members } of artifacts) {
@@ -163,7 +182,7 @@ export async function buildInvestigation(index, options, { question = '', histor
     const line = hits.find(h => h.id === file.id)?.line;
     const owner = line && file.members.find(m => !m.reference && m.line <= line && m.endLine >= line);
     const declarations = members.length ? members.slice(0, 2).map(row => row.member) : owner ? [owner] :
-      file.id === scope.id || ticketFiles.has(file.id) ? file.members.filter(m => !m.reference).slice(0, 2) : [];
+      attached.has(file.id) || ticketFiles.has(file.id) ? file.members.filter(m => !m.reference).slice(0, 2) : [];
     for (const member of declarations) {
       add(file.id, member.line, 'declaration', member.kind + ' ' + member.name + ' in ' + file.name +
         (member.annotation ? ' @' + member.annotation : ''));
@@ -230,7 +249,7 @@ export async function buildInvestigation(index, options, { question = '', histor
       return source;
     }
     // If metadata found no candidate, inspect a bounded set for source-only identifiers or literals.
-    const candidates = ranked.length ? ranked.map(row => row.file) :
+    const candidates = candidatesById.size ? [...candidatesById.values()] :
       !scope.ticket && words.length ? index.files.filter(eligible).slice(0, 96) : [];
     if (!ranked.length && candidates.length && candidates.length < eligibleFiles) notes.add('Source-only search sampled the first 96 files in scope.');
     let compared = 0;
