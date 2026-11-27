@@ -22,10 +22,10 @@ try {
   await Promise.all([mkdir(cust), mkdir(core)]);
   git('init', '-q');
   const inherited = '-- 241215 CoreFixture QA-345 Updated source history\n';
-  await writeFile(path.join(core, 'Base.plsql'), 'layer Core;\ncomponent SECOND;\n' + inherited);
+  await writeFile(path.join(core, 'Second.plsql'), 'layer Core;\ncomponent SECOND;\n' + inherited);
   await writeFile(path.join(cust, 'Second-Cust.plsql'), 'layer Cust;\ncomponent SECOND;\n' + inherited + '-- 241215 SecondFixture Updated file\n');
   await writeFile(path.join(cust, filename), ['layer Cust;', 'component DEMO;', '-- (+) 241212 Z QA-123',
-    ...Array.from({ length: 181 }, (_, i) => '-- (+) 251212 Other' + (i % 40) + ' QA-234'),
+    ...Array.from({ length: 631 }, (_, i) => '-- (+) 251212 Other' + (i % 40) + ' QA-234'),
     '-- (+) 251212 Other0 QA-1234', '-- ticket: QA-111'].join('\n'));
   await Promise.all(Array.from({ length: 52 }, (_, i) => writeFile(path.join(cust, 'Extra' + i + '-Cust.plsql'), 'layer Cust;\ncomponent EXTRA;\n')));
   git('add', '--', filename); git('commit', '-qm', 'Add synthetic change comments');
@@ -60,13 +60,35 @@ try {
   resume.resolve();
   await results.getByRole('button', { name: 'Resume scan' }).click();
   await results.getByText(/54 of 54 files checked.*Scan complete/).waitFor();
-  assert.equal(await page.locator('#view-count').textContent(), '5 tickets');
+  assert.equal(await page.locator('#view-count').textContent(), '4 tickets');
+  assert.equal(await results.getByRole('button', { name: 'QA-345', exact: true }).count(), 0);
   if (process.env.FLOORPLAN_TICKETS_SCREENSHOT) await page.screenshot({ path: process.env.FLOORPLAN_TICKETS_SCREENSHOT, animations: 'disabled' });
   const initialBatches = scanned.length;
   assert.ok(initialBatches >= 2);
   assert.equal(new Set(scanned).size, initialBatches);
+  let interrupt = true;
+  const breakOnce = async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (interrupt && params.get('ticket') === 'QA-234' && params.has('cursor')) {
+      interrupt = false;
+      return route.fulfill({ status: 503, json: { error: 'Synthetic interruption' } });
+    }
+    return route.continue();
+  };
+  await page.route('**/api/change-annotations?**', breakOnce);
+  await results.getByRole('button', { name: 'QA-234', exact: true }).click();
+  await results.getByText(/Search interrupted.*Synthetic interruption/).waitFor();
+  await results.getByRole('button', { name: 'Retry interrupted search' }).click();
+  await results.getByText(/631 matching comments for QA-234.*54 of 54 files checked.*Scan complete/).waitFor();
+  await page.unroute('**/api/change-annotations?**', breakOnce);
+  assert.equal(await results.locator('.history-match').count(), 25);
+  await results.getByRole('button', { name: 'Next matches' }).click();
+  await results.getByRole('button', { name: /Sample-Cust\.plsql · L29$/ }).waitFor();
+  await results.getByRole('button', { name: 'Previous matches' }).click();
+  await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
+  await ticketsTab.click();
   await results.getByRole('button', { name: 'QA-123', exact: true }).click();
-  await results.getByText(/1 matching comment for QA-123/).waitFor();
+  await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
   const inputBox = await results.getByLabel('Ticket or author').boundingBox();
@@ -169,6 +191,10 @@ try {
   await gitTab.press('ArrowRight');
   assert.equal(await fileComments.getAttribute('aria-selected'), 'true');
   await results.getByRole('heading', { name: 'Change comments in this file' }).waitFor();
+  await results.getByText(/2 matching comments.*Scan complete/).waitFor();
+  await results.getByLabel('Include comments also found in the matching Core file').uncheck();
+  await results.getByText(/1 matching comment.*Scan complete/).waitFor();
+  assert.equal(await results.locator('.history-match').getByText('CoreFixture', { exact: true }).count(), 0);
   await results.getByRole('button', { name: 'Back to change history' }).click();
   await results.getByLabel('History component').selectOption('DEMO');
   await results.getByText('Look up a file', { exact: true }).click();

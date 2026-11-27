@@ -22,12 +22,23 @@ test('change comments keep date spellings and distinguish literal text from sour
   ].join('\n');
   const rows = changeComments(source, 'plsql').hits;
   assert.deepEqual(rows.map(r => r.line), [4, 6, 8, 9]);
+  assert.deepEqual(changeComments(source, 'plsql', { lines: new Set([2, 4, 9]) }).hits.map(r => r.line), [4, 9]);
   assert.deepEqual([rows[0].claimedDate, rows[0].claimedAuthor, rows[0].ticket], ['991399', 'Sample-Team', 'DEMO_C_123-4']);
   assert.deepEqual([rows[1].claimedDate, rows[1].ticket], ['25.3.4', 'DEV.202']);
   assert.equal(rows[2].claimedAuthor, undefined);
   assert.equal(rows[3].claimedAuthor, 'Sample Editor');
   assert.doesNotMatch(JSON.stringify(rows), /example\.invalid/);
   assert.deepEqual(changeComments('<A><![CDATA[<!-- DEMO-01 -->]]>\n<!-- issue: DEMO-02 -->\n</A>', 'entity').hits.map(r => r.ticket), ['DEMO-02']);
+});
+
+test('free search finds directory tickets and authors beyond the displayed comment excerpt', () => {
+  const source = '-- ' + 'change description '.repeat(16) + 'ticket: QA-123; author: Editor';
+  for (const query of ['qa-123', 'edit']) {
+    const [row] = changeComments(source, 'plsql', { query }).hits;
+    assert.equal(row.ticket, 'QA-123');
+    assert.equal(row.claimedAuthor, 'Editor');
+    assert.ok(!row.text.toLowerCase().includes(query));
+  }
 });
 
 test('page cursors resume within a file, preserve missing-file counts and exclude Core from Cust search', async () => {
@@ -81,11 +92,114 @@ test('the shared directory scans each file once, retains inherited comments and 
   assert.deepEqual(changeComments('-- ticket: OPS-1234\n-- issue: OPS-123. field', 'plsql', { ticket: 'OPS-123' }).hits.map(row => row.line), [2]);
 });
 
+test('Cust history subtracts complete comment text per occurrence before filtering or pagination', async () => {
+  const common = '-- 240201 CoreAuthor DEM-111 Shared';
+  const long = '-- 240201 CoreAuthor DEM-222 ' + 'x'.repeat(700);
+  const added = '-- 251101 CustAuthor DEM-333 Added';
+  const index = { files: [
+    ['Core', 'BASE', 'Unit'], ['Core', 'OTHER', 'Unit'], ['Cust', 'BASE', 'unit_Cust'], ['Cust', 'BASE', 'New']
+  ].map(([layer, component, name], id) => ({ layer, component, name, kind: 'plsql', id, path: name + '.plsql' })) };
+  const sources = [
+    [common, long + 'original', common, '-- ticket: DEM-444 contact alpha@example.invalid'].join('\n'), added,
+    [long + 'amended', common, ...Array(61).fill(added), common, common, '-- ticket: DEM-444 contact beta@example.invalid'].join('\n'),
+    common,
+  ];
+  const read = async (_, id) => sources[id], current = () => true;
+  const first = await changePage(index, {}, read, current);
+  assert.equal(first.hits.length, 60);
+  assert.deepEqual(first.next, { cursor: 0, line: 62 });
+  const last = await changePage(index, first.next, read, current);
+  assert.deepEqual(last.hits.map(hit => [hit.id, hit.line, hit.origin]), [
+    [2, 62, 'cust-difference'], [2, 63, 'cust-difference'], [2, 65, 'cust-difference'],
+    [2, 66, 'cust-difference'], [3, 1, 'cust-file'],
+  ]);
+  const expected = [...first.hits, ...last.hits];
+  assert.equal(expected[0].ticket, 'DEM-222');
+  assert.doesNotMatch(JSON.stringify(expected), /example\.invalid|x{300}/);
+  const matched = await changePage(index, { id: 2, author: 'CoreAuthor', query: 'dem-111', ticket: 'DEM-111' }, read, current);
+  assert.deepEqual(matched.hits.map(hit => hit.line), [65]);
+  const physical = await changePage(index, { layer: 'all', id: 2, ticket: 'DEM-111' }, read, current);
+  assert.deepEqual(physical.hits.map(hit => hit.line), [2, 64, 65]);
+  assert.deepEqual((await changePage(index, { id: 0 }, read, current)).hits.map(hit => hit.line), [1, 2, 3, 4]);
+  const directory = await changeDirectoryPage(index, { layer: 'Cust' }, read, current);
+  assert.equal(directory.comments, expected.length);
+  assert.deepEqual(directory.authors.map(a => [a.author, a.count]), [['CoreAuthor', 3], ['CustAuthor', 61]]);
+  assert.equal((await changeDirectoryPage(index, { layer: 'all' }, read, current)).comments, 72);
+});
+
+test('Cust coverage distinguishes unreadable, oversized and ambiguous comparison sources from unpaired files', async () => {
+  const names = ['Unreadable', 'Large', 'Ambiguous', 'Ambiguous', 'Unreadable', 'Large', 'Ambiguous', 'New'];
+  const files = names.map((name, id) => ({ name, id, layer: id < 4 ? 'Core' : 'Cust', component: 'BASE', kind: 'plsql', path: id + '.plsql' }));
+  files[1].stamp = { size: 2097153 };
+  const read = async (_, id) => {
+    assert.ok(![1, 2, 3].includes(id));
+    return id === 0 ? null : '-- ticket: DEM-555';
+  };
+  const index = { files }, current = () => true;
+  for (const scan of [changePage, changeDirectoryPage, contributorPage]) {
+    const page = await scan(index, { layer: 'Cust' }, read, current);
+    assert.equal(page.comparisonUnavailable, 3);
+    assert.equal(page.unavailable, 0);
+    assert.equal(page.completedFiles, 4);
+    assert.deepEqual(page.hits?.map(hit => hit.id) ?? page.tickets[0].files, [7]);
+  }
+  const file = await changePage(index, { id: 4 }, read, current);
+  assert.deepEqual(file.hits, []);
+  assert.equal(file.comparisonUnavailable, 1);
+  let reads = 0;
+  const canceled = await changePage(index, { id: 4 }, async () => { reads++; return '-- ticket: DEM-555'; }, () => reads < 2);
+  assert.equal(canceled.completedFiles, 0);
+  assert.deepEqual(canceled.hits, []);
+});
+
+test('the relative path resolves matching logical names in different Core subfolders', async () => {
+  const paths = ['src/db/2520.upg', 'src/db/reports/2520.upg', 'src/db/2520-cust.upg'];
+  const files = paths.map((path, id) => ({ id, layer: id === 2 ? 'Cust' : 'Core', component: 'SHIP', kind: 'upg', name: '2520', path }));
+  const sources = ['/* ticket: QA-30 */ /* ticket: QA-31 */', '-- ticket: QA-32',
+    '/* ticket: QA-31 */ /* ticket: QA-33 */\n-- ticket: QA-30\n-- ticket: QA-32'];
+  const page = await changePage({ files }, { id: 2 }, async (_, id) => sources[id], () => true);
+  assert.equal(page.comparisonUnavailable, 0);
+  assert.deepEqual(page.hits.map(hit => [hit.line, hit.ticket]), [[1, 'QA-33'], [3, 'QA-32']]);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'floorplan-changes-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
+
+test('release and file HTTP history agree on Cust defaults and report changed comparison files', async t => {
+  const root = await fixture(t), core = path.join(root, 'core'), cust = path.join(root, 'cust');
+  await Promise.all([mkdir(core), mkdir(cust)]);
+  const inherited = '-- 250101 Standard QA-35';
+  const coreFile = path.join(core, 'Widget.plsql');
+  await writeFile(coreFile, inherited);
+  await writeFile(path.join(cust, 'Widget-Cust.plsql'), inherited + '\n-- 250102 Custom QA-36');
+  const app = createWorkbench([{ label: 'History', core, cust }]);
+  app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening');
+  t.after(() => { app.server.close(); app.server.closeAllConnections(); });
+  await app.refresh();
+  const base = 'http://127.0.0.1:' + app.server.address().port;
+  const { generation } = await (await fetch(base + '/api/state')).json();
+  const get = async (route, options = {}) => {
+    const response = await fetch(base + '/api/' + route + '?' + new URLSearchParams({ release: 0, generation, ...options }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const dir = await get('change-directory');
+  assert.equal(dir.comments, 1);
+  assert.equal((await get('change-directory', { layer: 'Core' })).comments, 1);
+  assert.equal((await get('change-directory', { layer: 'all' })).comments, 3);
+  const id = dir.authors[0].files[0];
+  assert.equal((await get('change-annotations', { ticket: 'QA-35' })).hits.length, 0);
+  assert.equal((await get('change-annotations', { id })).hits[0].line, 2);
+  assert.equal((await get('change-annotations', { id, layer: 'all' })).hits.length, 2);
+  await writeFile(coreFile, '-- ticket: QA-37');
+  assert.equal((await get('change-directory')).comparisonUnavailable, 1);
+  const changed = await get('change-annotations', { id });
+  assert.equal(changed.comparisonUnavailable, 1);
+  assert.deepEqual(changed.hits, []);
+});
 
 test('local history is path-scoped, literal and bounded and omits email addresses', async t => {
   try { execFileSync('git', ['--version'], { stdio: 'ignore' }); } catch { t.skip('Git is unavailable'); return; }

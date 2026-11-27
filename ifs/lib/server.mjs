@@ -599,7 +599,8 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       historyRequests++;
       try {
         const scope = { layer: options.layer, component: options.component };
-        const cursor = { ...scope, cursor: integer(options.cursor), line: integer(options.line) };
+        const historyLayer = options.layer ?? (legacy ? 'all' : index.files[id]?.layer ?? (index.roots.Cust ? 'Cust' : 'Core'));
+        const cursor = { ...scope, layer: historyLayer, cursor: integer(options.cursor), line: integer(options.line) };
         let result;
         if (fileGit) {
           if (await indexedSource(index, id) === null) return json(res, 409, { error: 'The file changed. Reindex to open its history.' });
@@ -607,7 +608,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         } else if (releaseGit) result = await localReleaseHistory(index, scope, controller.signal);
         else if (directory) {
           const list = legacy ? contributorPage : changeDirectoryPage;
-          result = await list(index, { ...cursor, layer: options.layer ?? 'all' }, indexedSource, current);
+          result = await list(index, cursor, indexedSource, current);
         } else result = await changePage(index, { ...cursor, id, query: options.q?.trim(), author: options.author, ticket: options.ticket }, indexedSource, current);
         if (res.destroyed) return;
         if (!current() || (id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });

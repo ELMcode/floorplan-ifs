@@ -57,8 +57,7 @@ function renderChangeHistory() {
   state.contributorController?.abort();
   const controller = new AbortController();
   state.contributorController = controller;
-  async function get(endpoint, fields = {}) {
-    const { signal } = controller;
+  async function get(endpoint, fields = {}, signal = controller.signal) {
     const address = url(endpoint, { ...fields, generation }, release);
     for (let attempt = 0; ; attempt++) {
       try { return await request(address, { signal }); }
@@ -78,13 +77,14 @@ function renderChangeHistory() {
   const remembered = state.contributorScope;
   const saved = remembered?.release === release && remembered.generation === generation ? remembered :
     { layer: state.info.releases[release].layers.includes('Cust') ? 'Cust' : 'Core', component: '' };
-  const filters = file ? {} : { layer: saved.layer, component: saved.component };
+  const filters = file ? { layer: file.layer === 'Cust' && saved.layer === 'all' ? 'all' : file.layer } :
+    { layer: saved.layer, component: saved.component };
   const frame = file ? selection : (state.contributorTabs ??= { tab: 'Tickets' });
   if (state.changeDirectory?.generation !== generation) state.changeDirectory = { generation, scopes: new Map() };
   const scopeKey = JSON.stringify([release, saved.layer, saved.component]);
   const scopes = state.changeDirectory.scopes;
   const directory = file ? null : scopes.get(scopeKey) ?? { authors: new Map(), tickets: new Map(), cursor: {}, pages: 0,
-    unavailable: 0, oversized: 0, unattributed: 0, withoutTicket: 0, paused: false };
+    unavailable: 0, oversized: 0, comparisonUnavailable: 0, unattributed: 0, withoutTicket: 0, paused: false };
   if (directory) {
     scopes.delete(scopeKey);
     scopes.set(scopeKey, directory);
@@ -93,10 +93,11 @@ function renderChangeHistory() {
   function status(text) {
     const note = el('p', text, 'history-status'); note.setAttribute('role', 'status'); return note;
   }
-  function coverage(page, unavailable, oversized) {
+  function coverage(page, { unavailable, oversized, comparisonUnavailable }) {
     return fmt(page.completedFiles) + ' of ' + fmt(page.totalFiles) + ' files checked' +
       (unavailable ? ' · ' + fmt(unavailable) + ' changed or unavailable' : '') +
-      (oversized ? ' · ' + fmt(oversized) + ' exceeded 2 MiB' : '');
+      (oversized ? ' · ' + fmt(oversized) + ' exceeded 2 MiB' : '') +
+      (comparisonUnavailable ? ' · ' + fmt(comparisonUnavailable) + ' skipped because the Core comparison was unavailable' : '');
   }
   main.append(el('p', file ? [label, file.layer, file.path].join(' · ') : 'Release · ' + label, 'history-scope-summary'));
   if (file) main.append(button('Back to change history', () => openChangeHistory(null, release), 'link'));
@@ -105,6 +106,8 @@ function renderChangeHistory() {
     const component = choose('History component', [['', 'All components']], '');
     const controls = el('div', undefined, 'controls history-scope');
     controls.append(layer.label, component.label); main.append(controls);
+    if (filters.layer === 'Cust') main.append(el('p',
+      'Cust excludes comments copied unchanged from the matching Core artifact in this release. Choose All layers to see both file copies.', 'history-intro'));
     function populate(names) {
       component.input.replaceChildren(option('', 'All components'), ...names.map(name => option(name)));
       component.input.value = filters.component;
@@ -134,12 +137,17 @@ function renderChangeHistory() {
         break;
       default: count = matchingComments; noun = 'matching comment';
     }
-    updateViewCount(count, noun + (count === 1 ? '' : 's'));
+    const partial = (frame.tab === 'Tickets' || frame.tab === 'Comment authors') ? directory.cursor :
+      (frame.tab === 'Find a comment' || frame.tab === 'File comments') && nextComment;
+    updateViewCount(count, noun + (count === 1 ? '' : 's') + (partial ? ' so far' : ''));
   }
   const groups = [...(file ? [] : [{ name: 'Tickets', panel: tickets }, { name: 'Comment authors', panel: authors }]),
     { name: 'Git commits', panel: git }, { name: file ? 'File comments' : 'Find a comment', panel: comments }];
-  let showDirectory;
-  main.append(inspectionTabs(groups.map(group => ({ ...group, load: () => { selectedTab(); showDirectory?.(); } })), frame, 'Change history views', 'contributor'));
+  let showDirectory, loadDirectory;
+  main.append(inspectionTabs(groups.map(group => ({ ...group, load: () => {
+    selectedTab(); showDirectory?.();
+    if (directory && !directory.paused && (!tickets.hidden || !authors.hidden)) loadDirectory?.();
+  } })), frame, 'Change history views', 'contributor'));
 
   const form = el('form', undefined, 'history-search');
   const queryLabel = el('label', 'Ticket or author'), input = el('input');
@@ -147,14 +155,32 @@ function renderChangeHistory() {
   const submit = el('button', 'Search comments', 'btn primary'); submit.type = 'submit';
   queryLabel.append(input); form.append(queryLabel, submit);
   const results = el('ol', undefined, 'history-matches'), resultStatus = status('Search by ticket or author.');
-  const nextResults = button('Continue comment search', () => scanComments());
-  nextResults.hidden = true;
+  const retry = button('Retry interrupted search', () => scanComments());
+  const range = el('span'), paging = el('div', undefined, 'row-actions history-paging');
+  const previous = button('Previous matches', () => showMatches(offset - pageSize));
+  const next = button('Next matches', () => showMatches(offset + pageSize));
+  retry.hidden = paging.hidden = true;
+  paging.append(previous, range, next);
   comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment matches'));
   if (!file) comments.append(form);
-  comments.append(resultStatus, results, nextResults);
-  let number = 0, nextComment, skipped, oversized, filter = {};
+  if (file?.layer === 'Cust') {
+    const includeCore = el('input'), choice = el('label', undefined, 'check');
+    includeCore.type = 'checkbox'; includeCore.checked = filters.layer === 'all';
+    choice.append(includeCore, 'Include comments also found in the matching Core file');
+    includeCore.addEventListener('change', () => { filters.layer = includeCore.checked ? 'all' : 'Cust'; start({}); });
+    comments.append(choice);
+  }
+  comments.append(resultStatus, retry, results, paging);
+  const pageSize = 25;
+  let number = 0, offset = 0, display = 0, nextComment, totals, filter = {};
+  let chunks = [], cache = new Map(), visible = new Map(), searchController;
+  controller.signal.addEventListener('abort', () => searchController?.abort(), { once: true });
   function start(criteria) {
-    filter = criteria; nextComment = null; skipped = oversized = 0; matchingComments = undefined;
+    searchController?.abort(); searchController = new AbortController();
+    number++; display++; filter = criteria; nextComment = {};
+    totals = { unavailable: 0, oversized: 0, comparisonUnavailable: 0 };
+    matchingComments = 0; offset = 0; chunks = []; cache = new Map(); visible = new Map();
+    retry.hidden = paging.hidden = true;
     results.replaceChildren(); selectedTab(); scanComments();
   }
   function chooseComment(criteria, value) {
@@ -175,37 +201,83 @@ function renderChangeHistory() {
     fact('Author as written', hit.claimedAuthor || '—');
     fact('Date as written', hit.claimedDate || '—');
     fact('Layer', statusLayer(hit.layer));
+    if (hit.origin === 'cust-file') fact('Core comparison', 'No indexed counterpart');
     if (!file && hit.component) fact('Component', hit.component);
     fact('File and line', button(hit.path + ' · L' + hit.line, () => showSource(hit.id, hit.line, release, generation), 'link'), 'history-source-location');
     item.append(evidence, facts);
     return item;
   }
-  async function scanComments() {
-    const serial = ++number, before = results.childElementCount;
-    nextResults.textContent = 'Continue comment search';
-    nextResults.hidden = true; resultStatus.textContent = 'Reading indexed source comments…';
+  function remember(chunk, hits) {
+    cache.set(chunk, hits);
+    if (cache.size > 8) cache.delete(cache.keys().next().value);
+  }
+  function appendVisible(chunk, hits) {
+    for (let i = Math.max(0, offset - chunk.start); i < Math.min(hits.length, offset + pageSize - chunk.start); i++) {
+      visible.set(chunk.start + i, hits[i]);
+    }
+    results.start = offset + 1;
+    results.replaceChildren(...[...visible].sort(([a], [b]) => a - b).map(([, hit]) => commentRow(hit)));
+  }
+  function updatePaging() {
+    paging.hidden = matchingComments <= pageSize;
+    previous.disabled = offset === 0;
+    next.disabled = offset + pageSize >= matchingComments;
+    range.textContent = fmt(offset + 1) + '–' + fmt(Math.min(matchingComments, offset + pageSize)) + ' of ' + fmt(matchingComments);
+  }
+  function readMatches(cursor) {
+    return get('/api/change-annotations', { id: file?.id, ...filters, ...filter, ...cursor }, searchController.signal);
+  }
+  const locations = hits => hits.map(hit => hit.id + ':' + hit.line).join(',');
+  async function showMatches(start) {
+    const serial = ++display;
+    offset = start; visible.clear(); results.replaceChildren(); updatePaging();
+    // Retain source locations and a small batch cache so broad searches keep a bounded amount of comment text.
+    const window = chunks.filter(chunk => chunk.start < start + pageSize && chunk.start + chunk.count > start);
     try {
-      for (let batch = 0; batch < 4; batch++) {
-        const page = await get('/api/change-annotations', { id: file?.id, ...filters, ...filter, ...nextComment });
-        if (!active() || serial !== number) return;
-        skipped += page.unavailable; oversized += page.oversized;
-        results.append(...page.hits.map(commentRow));
-        nextComment = page.next;
-        matchingComments = results.childElementCount;
-        const criteria = filter.author ? ' by ' + filter.author : filter.ticket ? ' for ' + filter.ticket : '';
-        resultStatus.textContent = historyCount(matchingComments, 'matching comment') + criteria +
-          ' · ' + coverage(page, skipped, oversized) + (nextComment ? ' · More files or lines to check.' : '.');
-        selectedTab();
-        if (!nextComment || matchingComments - before >= 60) break;
+      for (const chunk of window) {
+        const hits = cache.get(chunk) ?? (await readMatches(chunk.cursor)).hits;
+        if (!active() || serial !== display) return;
+        if (locations(hits) !== chunk.locations) throw new Error('The indexed source changed. Run the search again.');
+        remember(chunk, hits); appendVisible(chunk, hits);
       }
-      nextResults.hidden = !nextComment;
     } catch (error) {
-      if (!active() || serial !== number) return;
-      resultStatus.textContent = error.message;
-      nextResults.textContent = 'Retry comment search'; nextResults.hidden = false;
+      if (active() && serial === display) results.append(el('li', error.message));
     }
   }
-  form.addEventListener('submit', event => { event.preventDefault(); start({ q: input.value.trim() }); });
+  async function scanComments() {
+    const serial = number;
+    retry.hidden = true; resultStatus.textContent = 'Reading indexed source comments…';
+    try {
+      while (nextComment) {
+        const cursor = nextComment;
+        const page = await readMatches(cursor);
+        if (!active() || serial !== number) return;
+        for (const key of Object.keys(totals)) totals[key] += page[key] ?? 0;
+        if (page.hits.length) {
+          const chunk = { cursor, start: matchingComments, count: page.hits.length, locations: locations(page.hits) };
+          chunks.push(chunk); remember(chunk, page.hits); matchingComments += chunk.count;
+          if (chunk.start < offset + pageSize && matchingComments > offset) appendVisible(chunk, page.hits);
+          updatePaging();
+        }
+        nextComment = page.next;
+        const criteria = filter.author ? ' by ' + filter.author : filter.ticket ? ' for ' + filter.ticket : '';
+        resultStatus.textContent = historyCount(matchingComments, 'matching comment') + criteria +
+          ' · ' + coverage(page, totals) + (nextComment ? ' · Searching…' : ' · Scan complete.');
+        selectedTab();
+      }
+    } catch (error) {
+      if (!active() || serial !== number) return;
+      resultStatus.textContent = 'Search interrupted · ' + historyCount(matchingComments, 'matching comment') + '. ' + error.message;
+      retry.hidden = false;
+    }
+  }
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const query = input.value.trim();
+    input.setCustomValidity(query.length < 2 ? 'Enter at least two characters.' : '');
+    if (input.reportValidity()) start({ q: query });
+  });
 
   const gitStatus = status('Reading local Git history…');
   git.append(el('h2', file ? 'Git commits for this file' : 'Git authors and commits'), gitStatus);
@@ -298,14 +370,13 @@ function renderChangeHistory() {
     }
   }
 
-  let loadDirectory;
   if (directory) {
     let directoryRunning = false, directoryError;
     const definitions = [
       { panel: tickets, key: 'ticket', name: 'tickets', title: 'Tickets in source comments', label: 'Ticket',
         hint: 'Select a ticket to see the indexed comments that reference it.' },
       { panel: authors, key: 'author', name: 'authors', title: 'Source comment authors', label: 'Author as written',
-        hint: 'A Cust file can retain change comments inherited from Core. Select a name to inspect the source lines.' },
+        hint: 'Select an author to see their recorded comments and source lines.' },
     ];
     const panels = definitions.map(({ panel, key, name, title, label, hint }) => {
       const summary = status(), details = el('p', undefined, 'history-directory-note');
@@ -328,7 +399,7 @@ function renderChangeHistory() {
       if (directoryError) stage = 'Scan interrupted.';
       else if (!directory.cursor) stage = 'Scan complete.';
       else if (directory.paused) stage = directoryRunning ? 'Pausing after this batch…' : 'Scan paused.';
-      const progress = directory.page ? coverage(directory.page, directory.unavailable, directory.oversized) + ' · ' + stage : stage;
+      const progress = directory.page ? coverage(directory.page, directory) + ' · ' + stage : stage;
       if (summary.textContent !== progress) summary.textContent = progress;
       scanAction.hidden = !directory.cursor;
       scanAction.disabled = directoryRunning && directory.paused;
@@ -358,11 +429,12 @@ function renderChangeHistory() {
       showDirectory();
       let lastDraw = performance.now();
       try {
-        while (directory.cursor && !directory.paused && active()) {
+        while (directory.cursor && !directory.paused && active() && (!tickets.hidden || !authors.hidden)) {
           const page = await get('/api/change-directory', { ...filters, ...directory.cursor });
           if (!active()) return;
           merge(directory.tickets, 'ticket', page.tickets); merge(directory.authors, 'author', page.authors);
           directory.unavailable += page.unavailable; directory.oversized += page.oversized;
+          directory.comparisonUnavailable += page.comparisonUnavailable ?? 0;
           directory.unattributed += page.unattributed; directory.withoutTicket += page.withoutTicket;
           directory.page = { completedFiles: page.completedFiles, totalFiles: page.totalFiles };
           directory.cursor = page.next;

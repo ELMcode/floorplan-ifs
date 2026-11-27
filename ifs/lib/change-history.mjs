@@ -12,6 +12,7 @@ const maxBatchBytes = 8 * 1024 * 1024;
 const resultLimit = 60;
 const layerFiles = new WeakMap();
 const pathsByIndex = new WeakMap();
+const coreByIndex = new WeakMap();
 const clean = value => value.replace(/[^\s<>()\[\],;]*@[^\s<>()\[\],;]+/gu, '[address removed]')
   .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
 const ticketShape = /^(?=[\w.-]*\d)(?=[\w.-]*[a-z])[a-z\d][\w.-]{1,70}$/i;
@@ -20,7 +21,7 @@ const authorShape = /^[\p{L}][\p{L}\p{M}\d.'_-]{0,55}$/u;
 const dateShape = /^(?:\d{6,8}|\d{1,4}[-./]\d{1,2}[-./]\d{1,4})$/;
 
 function annotation(value) {
-  const text = clean(value.slice(0, 512)).replace(/^\*\s*/, '').trim();
+  const text = clean(value.slice(0, 512));
   if (!text) return null;
   const marker = /^\(\s*[-+](?:\s*[/]\s*[-+])?\s*\)\s*/.exec(text);
   const fields = text.slice(marker?.[0].length ?? 0).split(/\s+/, 3);
@@ -46,7 +47,7 @@ function annotation(value) {
   };
 }
 
-function visitAnnotations(source, kind, { fromLine = 1, query = '', author, ticket } = {}, onMatch) {
+function visitAnnotations(source, kind, { fromLine = 1, lines, query = '', author, ticket, coreCounts, everyOccurrence } = {}, onMatch) {
   let previous = 0, line = 1, lastMatch = 0, nextLine = null;
   const needle = query.toLowerCase();
   const exactTicket = ticket?.toUpperCase();
@@ -59,11 +60,20 @@ function visitAnnotations(source, kind, { fromLine = 1, query = '', author, tick
     while (position <= stop) {
       let lineEnd = position;
       while (lineEnd < stop && source.charCodeAt(lineEnd) !== 10) lineEnd++;
-      if (line >= fromLine && line !== lastMatch) {
-        const row = annotation(source.slice(position, Math.min(position + 640, lineEnd)).trim());
-        if (row && (!author || row.claimedAuthor === author) && (!needle || row.text.toLowerCase().includes(needle)) &&
+      const selected = line >= fromLine && (!lines || lines.has(line)) && (everyOccurrence || line !== lastMatch);
+      if (selected || coreCounts?.size) {
+        const text = source.slice(position, lineEnd).trim().replace(/^\*\s*/, '');
+        const row = annotation(text);
+        // Consume occurrences before applying search filters or a continuation cursor.
+        const copies = row && coreCounts?.get(text);
+        if (copies) {
+          if (copies === 1) coreCounts.delete(text);
+          else coreCounts.set(text, copies - 1);
+        } else if (selected && row && (!author || row.claimedAuthor === author) &&
+            (!needle || row.text.toLowerCase().includes(needle) || row.claimedAuthor?.toLowerCase().includes(needle) ||
+              row.tickets.some(value => value.toLowerCase().includes(needle))) &&
             (!exactTicket || row.tickets.some(value => value.toUpperCase() === exactTicket))) {
-          if (onMatch({ line, ...row }) === false) { nextLine = line; break; }
+          if (onMatch({ line, ...row }, text) === false) { nextLine = line; break; }
           lastMatch = line;
         }
       }
@@ -95,41 +105,85 @@ function scopedFiles(index, layer, component) {
   return groups.get(layer);
 }
 
+function coreCounterpart(index, file) {
+  if (!coreByIndex.has(index)) coreByIndex.set(index, new Map());
+  const groups = coreByIndex.get(index);
+  const component = index.components?.has(file.component) ? file.component : undefined;
+  if (!groups.has(component)) {
+    const core = new Map();
+    for (const item of scopedFiles(index, 'Core', component)) {
+      const identity = artifactKey(item), prior = core.get(identity);
+      if (!prior) core.set(identity, item);
+      else if (Array.isArray(prior)) prior.push(item);
+      else core.set(identity, [prior, item]);
+    }
+    groups.set(component, core);
+  }
+  const candidates = groups.get(component).get(artifactKey(file));
+  if (!Array.isArray(candidates)) return candidates;
+  const relativePath = item => item.path.replace(/[-_](?:Cust|Core)(?=\.[^./]+$)/i, '').toUpperCase();
+  const relative = relativePath(file);
+  const matching = candidates.filter(item => relativePath(item) === relative);
+  // undefined means no indexed counterpart, null means an unresolved ambiguity.
+  return matching.length === 1 ? matching[0] : null;
+}
+
+function artifactKey(item) {
+  const name = item.name ?? path.posix.parse(item.path).name;
+  return [item.component, item.kind, name.replace(/[-_]Cust$/i, '').toUpperCase()].join(':');
+}
+
 // Cursors identify positions in the selected generation, never filesystem paths.
 async function scanFiles(index, { id, cursor = 0, line = 1, layer = 'Cust', component }, readVerified, current, visit) {
   const files = id === undefined ? scopedFiles(index, layer, component) : [index.files[id]];
-  let visited = 0, unavailable = 0, oversized = 0, bytes = 0;
+  let visited = 0, unavailable = 0, oversized = 0, comparisonUnavailable = 0, bytes = 0;
   const deadline = Date.now() + 1200;
   while (cursor < files.length && visited < 48 && (!visited || Date.now() < deadline) && current()) {
-    const file = files[cursor], size = file.stamp?.size ?? 0;
-    if (visited && bytes + Math.min(size, maxFileBytes) > maxBatchBytes) break;
+    const file = files[cursor], size = file.stamp?.size ?? file.bytes ?? 0;
+    const compare = layer === 'Cust' && file.layer === 'Cust';
+    const core = compare && size <= maxFileBytes ? coreCounterpart(index, file) : undefined;
+    const coreSize = core?.stamp?.size ?? core?.bytes ?? 0;
+    const cost = (size <= maxFileBytes ? size : 0) + (coreSize <= maxFileBytes ? coreSize : 0);
+    if (visited && bytes + cost > maxBatchBytes) break;
     visited++;
     if (size > maxFileBytes) oversized++;
     else {
-      bytes += size;
+      bytes += cost;
       const source = await readVerified(index, file.id);
       if (!current()) break;
       if (source === null) unavailable++;
       else if (source.length > maxFileBytes) oversized++;
+      else if (core === null || coreSize > maxFileBytes) comparisonUnavailable++;
       else {
-        const { nextLine, done } = visit(source, file, line);
-        if (nextLine) { line = nextLine; break; }
-        if (done) { cursor++; line = 1; break; }
+        const original = core ? await readVerified(index, core.id) : undefined;
+        if (!current()) break;
+        if (original === null || original?.length > maxFileBytes) comparisonUnavailable++;
+        else if (source !== original) {
+          let coreCounts;
+          if (core) {
+            coreCounts = new Map();
+            visitAnnotations(original, core.kind, { everyOccurrence: true }, (_, text) => coreCounts.set(text, (coreCounts.get(text) ?? 0) + 1));
+          }
+          const origin = compare ? (core ? 'cust-difference' : 'cust-file') : undefined;
+          const { nextLine, done } = visit(source, file, line, coreCounts, origin);
+          if (nextLine) { line = nextLine; break; }
+          if (done) { cursor++; line = 1; break; }
+        }
       }
     }
     cursor++;
     line = 1;
   }
-  return { totalFiles: files.length, completedFiles: Math.min(cursor, files.length), unavailable, oversized,
+  return { totalFiles: files.length, completedFiles: Math.min(cursor, files.length), unavailable, oversized, comparisonUnavailable,
     next: cursor < files.length ? { cursor, line } : null };
 }
 
 export async function changePage(index, options, readVerified, current) {
   const hits = [];
   const { query, author, ticket } = options;
-  const coverage = await scanFiles(index, options, readVerified, current, (source, file, line) => {
-    const page = changeComments(source, file.kind, { fromLine: line, query, author, ticket, limit: resultLimit - hits.length });
-    hits.push(...page.hits.map(row => ({ id: file.id, path: clean(file.path), component: file.component, layer: file.layer, ...row })));
+  const coverage = await scanFiles(index, options, readVerified, current, (source, file, line, coreCounts, origin) => {
+    const page = changeComments(source, file.kind, { fromLine: line, query, author, ticket, coreCounts, limit: resultLimit - hits.length });
+    hits.push(...page.hits.map(row => ({ id: file.id, path: clean(file.path), component: file.component, layer: file.layer, origin, ...row })));
     return { nextLine: page.nextLine, done: hits.length >= resultLimit };
   });
   return { hits, ...coverage };
@@ -169,8 +223,8 @@ export async function contributorPage(index, cursor, readVerified, current) {
 
 export async function changeDirectoryPage(index, cursor, readVerified, current) {
   const stats = directoryStats();
-  const coverage = await scanFiles(index, cursor, readVerified, current, (source, file, line) => {
-    visitAnnotations(source, file.kind, { fromLine: line }, hit => stats.add(hit, file));
+  const coverage = await scanFiles(index, cursor, readVerified, current, (source, file, line, coreCounts) => {
+    visitAnnotations(source, file.kind, { fromLine: line, coreCounts }, hit => stats.add(hit, file));
     return {};
   });
   return { ...coverage, ...stats.report() };
