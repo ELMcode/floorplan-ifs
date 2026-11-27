@@ -5,6 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createWorkbench } from '../ifs/lib/server.mjs';
+import { dependencyPathExample } from '../ifs/lib/trace-examples.mjs';
+import { shortestPath } from '../ifs/lib/queries.mjs';
+
+test('an explicit source reference remains discoverable when an inferred link connects the same files', () => {
+  const files = ['Consumer', 'Provider'].map((name, id) => ({ id, name, path: name + '.plsql' }));
+  const explicit = { source: 0, target: 1, kind: 'call', line: 12 };
+  const index = { files, ordered: files, out: [[{ ...explicit, kind: 'layers' }, explicit], []] };
+  const example = dependencyPathExample(index);
+  assert.equal(example.steps, 1);
+  assert.deepEqual(shortestPath(index, example.from.id, example.to.id).links, [explicit]);
+});
 
 test('trace examples are scoped to an index and expand to a real path and a resolved call', async t => {
   const core = await mkdtemp(path.join(os.tmpdir(), 'ifs-trace-example-'));

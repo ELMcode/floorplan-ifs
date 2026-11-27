@@ -196,6 +196,9 @@ export function impact(index, id, options = {}) {
     links: [...links], depth, direction, truncated };
 }
 
+export const isSourceReference = edge => !edge.inferred && edge.line > 0 && edge.source !== edge.target &&
+  !['layers', 'component'].includes(edge.kind);
+
 export function shortestPath(index, source, target) {
   if (!index.files[source] || !index.files[target]) return null;
   const queue = [source], previous = new Map([[source, null]]);
@@ -210,7 +213,9 @@ export function shortestPath(index, source, target) {
   const nodes = [target], links = [];
   while (previous.get(nodes.at(-1))) {
     const edge = previous.get(nodes.at(-1));
-    links.push(edge);
+    // Parallel links can include both an inferred relationship and an explicit source reference.
+    const evidence = !isSourceReference(edge) && index.out[edge.source].find(link => link.target === edge.target && isSourceReference(link));
+    links.push(evidence || edge);
     nodes.push(edge.source);
   }
   return { nodes: nodes.reverse(), links: links.reverse() };

@@ -1,9 +1,6 @@
 import { indexedTrace } from './indexed-trace.mjs';
 import { keyForMember } from './parse.mjs';
-import { shortestPath } from './queries.mjs';
-
-const reference = edge => !edge.inferred && edge.line > 0 && edge.source !== edge.target &&
-  !['layers', 'component'].includes(edge.kind);
+import { isSourceReference, shortestPath } from './queries.mjs';
 const artifact = ({ id, path, name, component, layer }) => ({ id, path, name, component, layer });
 
 export function dependencyPathExample(index) {
@@ -13,15 +10,14 @@ export function dependencyPathExample(index) {
     const neighbors = new Set();
     let edge;
     for (const link of outgoing) {
-      if (neighbors.has(link.target)) continue;
       neighbors.add(link.target);
-      if (!edge && reference(link)) edge = link;
+      if (!edge && isSourceReference(link)) edge = link;
     }
     if (!edge) continue;
     fallback ??= [file.id, edge.target];
-    const next = index.out[edge.target].find(link => reference(link) && link.target !== file.id && !neighbors.has(link.target));
+    const next = index.out[edge.target].find(link => isSourceReference(link) && link.target !== file.id && !neighbors.has(link.target));
     const path = next && shortestPath(index, file.id, next.target);
-    if (path?.links.every(reference)) {
+    if (path?.links.every(isSourceReference)) {
       return { from: artifact(file), to: artifact(index.files[next.target]), steps: path.links.length };
     }
     if (++sources >= 20) break;

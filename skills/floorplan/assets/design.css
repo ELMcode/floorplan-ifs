@@ -77,4 +77,17 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .btn.primary { background: var(--on); color: var(--on-text); }
 .btn.primary:hover { background: var(--on-hover); }
 .btn:disabled { opacity: .35; cursor: default; }
+/* Single-choice menus retain native keyboard and popup behavior across the workbench and maps. */
+:root select:not([multiple]):is(:not([size]), [size="1"]) {
+  appearance: none;
+  padding-inline-end: 34px;
+  background-image: linear-gradient(45deg, transparent 40%, var(--text-2) 41% 62%, transparent 63%),
+    linear-gradient(-45deg, transparent 40%, var(--text-2) 41% 62%, transparent 63%);
+  background-position: right 17px center, right 12px center;
+  background-size: 5px 6px;
+  background-repeat: no-repeat;
+}
+@media (forced-colors: active) {
+  :root select:not([multiple]):is(:not([size]), [size="1"]) { appearance: auto; background-image: none; padding-inline-end: 10px; }
+}
 .btn .badge { min-width: 16px; height: 16px; border-radius: 999px; background: var(--on); color: var(--on-text); font-size: 10px; font-weight: 600; display: grid; place-items: center; padding: 0 4px; }

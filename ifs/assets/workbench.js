@@ -980,20 +980,21 @@ function setTrace(end, file, release, peer) {
 }
 
 async function renderTrace(current) {
-  const box = el('div', undefined, 'trace');
+  const box = el('div', undefined, 'trace dependency-view');
   const from = state.traceFrom, to = state.traceTo;
   const release = from?.release ?? to?.release ?? state.release;
+  const endpoints = el('div', undefined, 'dependency-endpoints');
   box.append(el('h2', 'Find a dependency path'),
-    el('p', 'See how one artifact in the selected release depends on another. Start with the artifact that makes a reference and end with the artifact you want to reach.'),
-    indexPicker({ title: 'Search for the starting artifact', browseLabel: 'Browse starting artifacts', selected: from?.name, release,
+    el('p', 'Before changing a package or entity, check whether a screen, projection or calling package depends on it. Start with the consumer and choose the artifact you plan to change as the destination.'));
+  box.append(indexedTraceExample({ kind: 'dependency', release,
+    describe: ({ from, to }) => from.path.split('/').at(-1) + ' → ' + to.path.split('/').at(-1),
+    pick: ({ from, to }, release) => setTrace('from', from, release, to) }));
+  endpoints.append(
+    indexPicker({ title: 'Starting artifact', browseLabel: 'Browse starting artifacts', browseText: 'Browse', selected: from?.name, release,
       pick: (file, release) => setTrace('from', file, release) }),
-    indexPicker({ title: 'Search for the destination artifact', browseLabel: 'Browse destination artifacts', selected: to?.name, release,
+    indexPicker({ title: 'Destination artifact', browseLabel: 'Browse destination artifacts', browseText: 'Browse', selected: to?.name, release,
       pick: (file, release) => setTrace('to', file, release) }));
-  if (!from && !to) {
-    box.append(indexedTraceExample({ kind: 'dependency', release,
-      describe: ({ from, to }) => from.path.split('/').at(-1) + ' → ' + to.path.split('/').at(-1),
-      pick: ({ from, to }, release) => setTrace('from', from, release, to) }));
-  }
+  box.append(endpoints);
   $('results').replaceChildren(box);
   if (!from || !to || from.release !== to.release) return;
   const loading = el('p', 'Searching the graph…');
@@ -1001,19 +1002,25 @@ async function renderTrace(current) {
   const data = await request(url('/api/trace', { id: from.id, target: to.id }, from.release));
   if (current !== state.resultRequest) return;
   loading.remove();
-  if (!data.nodes) { box.append(el('p', 'The index found no chain of references from the starting artifact to the destination.')); return; }
+  const result = el('section', undefined, 'dependency-result');
+  box.append(result);
+  if (!data.nodes) {
+    result.append(el('h3', 'No dependency path'), el('p', 'The index found no chain of references in this direction. Check that the starting artifact is the consumer and that both selections use the intended layers.'));
+    return;
+  }
   const steps = el('ol');
   for (const [i, id] of data.nodes.entries()) {
     const step = el('li');
     step.append(button(data.names[i], () => selectArtifact(id, from.release), 'link'));
     if (i < data.links.length) {
       const e = data.links[i];
-      step.append(document.createTextNode(' · ' + e.kind + ' · ' + e.name + ' · '),
-        button('L' + e.line, () => showSource(id, e.line, from.release), 'link'));
+      step.append(document.createTextNode(' · ' + e.kind + (e.inferred ? ' (inferred)' : '') + ' · ' + e.name));
+      if (e.line > 0) step.append(document.createTextNode(' · '), button('L' + e.line, () => showSource(id, e.line, from.release), 'link'));
     }
     steps.append(step);
   }
-  box.append(el('h3', 'Shortest path'), steps,
+  result.append(el('h3', 'Shortest path'), el('p', data.links.length ?
+    'Select an artifact to inspect it or a line number to open its source.' : 'Both selections refer to the same indexed artifact.'), steps,
     anchor('Open path in Floorplan', url('/map', { id: from.id, target: to.id }, from.release), 'button primary'));
 }
 

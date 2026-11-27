@@ -1,12 +1,12 @@
 'use strict';
 
 // Keep the search separate from the selected item. A file name can occur in both layers.
-function indexPicker({ title, routine = false, release = state.release, selected, browseLabel, pick }) {
+function indexPicker({ title, routine = false, release = state.release, selected, browseLabel, browseText, pick }) {
   const section = el('section', undefined, 'index-picker');
   const label = el('label', title);
   const input = el('input');
   input.type = 'search';
-  input.placeholder = routine ? 'Package_API.Method' : 'Find an artifact';
+  input.placeholder = routine ? 'Package_API.Method' : 'Name or file path';
   label.append(input);
   const results = el('div', undefined, 'index-picker-results');
   results.hidden = true;
@@ -62,12 +62,13 @@ function indexPicker({ title, routine = false, release = state.release, selected
   function close() {
     ++serial; clearTimeout(timer); results.hidden = true; browse.setAttribute('aria-expanded', 'false');
   }
-  const browse = button(browseLabel ?? (routine ? 'Browse routines' : 'Browse files'), () => {
+  const browse = button(browseText ?? browseLabel ?? (routine ? 'Browse routines' : 'Browse files'), () => {
     if (results.hidden) { offset = 0; search(); } else close();
-  }, browseLabel && !selected ? 'primary' : undefined);
+  }, browseLabel && !browseText && !selected ? 'primary' : undefined);
+  if (browseText && browseLabel) browse.setAttribute('aria-label', browseLabel);
   browse.setAttribute('aria-expanded', 'false');
   const controls = el('div', undefined, 'index-picker-input');
-  if (browseLabel) controls.append(browse, label);
+  if (browseLabel && !browseText) controls.append(browse, label);
   else controls.append(label, browse);
   section.append(controls);
   if (selected) section.append(el('p', 'Selected · ' + selected, 'index-picker-selected'));
@@ -81,14 +82,28 @@ function indexPicker({ title, routine = false, release = state.release, selected
 }
 
 function indexedTraceExample({ kind, release = state.release, execution, describe, pick }) {
-  const row = el('div', undefined, 'row-actions');
-  row.hidden = true;
+  const dependency = kind === 'dependency';
+  const row = el('div', undefined, dependency ? 'dependency-example' : 'row-actions');
+  row.hidden = !dependency;
+  if (dependency) row.append(el('p', 'Finding an example in this release…'));
   const generation = state.generation, selectedRelease = state.release;
   const current = () => row.isConnected && generation === state.generation && selectedRelease === state.release;
   request(url('/api/trace-example', { kind, execution }, release)).then(({ example }) => {
-    if (!example || !current()) return;
-    row.append(button('Try example · ' + describe(example), () => { if (current()) pick(example, release); }, 'trace-example'));
+    if (!current()) return;
+    if (!example) {
+      if (dependency) row.replaceChildren(el('p', 'No example is available. This release has no indexed cross-file reference with a source line.'));
+      return;
+    }
+    const open = () => { if (current()) pick(example, release); };
+    if (dependency) {
+      const action = button('Try example', open, 'primary trace-example');
+      const description = describe(example) + ' · ' + example.steps + (example.steps === 1 ? ' indexed reference' : ' indexed references');
+      action.setAttribute('aria-description', description);
+      row.replaceChildren(action, el('p', description));
+    } else row.append(button('Try example · ' + describe(example), open, 'trace-example'));
     row.hidden = false;
-  }).catch(() => {});
+  }).catch(() => {
+    if (dependency && current()) row.replaceChildren(el('p', 'The example could not be loaded. Search or browse the artifacts below.'));
+  });
   return row;
 }
