@@ -105,7 +105,7 @@ function scopedFiles(index, layer, component) {
   return groups.get(layer);
 }
 
-function coreCounterpart(index, file) {
+export function coreCounterpart(index, file) {
   if (!coreByIndex.has(index)) coreByIndex.set(index, new Map());
   const groups = coreByIndex.get(index);
   const component = index.components?.has(file.component) ? file.component : undefined;

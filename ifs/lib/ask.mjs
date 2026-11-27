@@ -129,21 +129,54 @@ function missingCriterion(question, cited) {
   return !terms.some(w => source.has(w));
 }
 
-export async function askArtifact(provider, index, id, question, signal, evidence = artifactEvidence(index, id, question)) {
+export async function askArtifact(provider, index, id, question, signal, evidence = artifactEvidence(index, id, question), context) {
   const live = /\b(prod(?:uction)?|uat|cfg|runtime|live|currently|today|aujourd.hui|actuellement)\b/i.test(question);
   const measurement = /\b(how many|how long|combien|row count|nombre de lignes|execution time|temps d.exécution|latency|latence)\b/i.test(question);
   if (live && measurement) return { answer: 'This static source index has no measurements from the running environment.',
     evidence, citations: { cited: [], note: 'Use an authorized observation of the deployed environment to verify the value.' },
     responseKind: 'index-fallback' };
-  const rows = evidence.map(e => '[' + e.ref + '] ' + e.layer + ' ' + e.file + ':' + e.line + ' | ' + e.text);
-  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content:
-    'Indexed facts:\n' + rows.join('\n') + '\n\nQuestion:\n' + question }];
-  const answer = provider.kind === 'codex' || provider.kind === 'claude' ? await askCli(provider, messages, signal) :
-    await askHttp(provider.kind === 'custom' ? provider :
-      { kind: 'local', model: provider.model, baseUrl: 'http://127.0.0.1:' + provider.port + '/v1' }, messages, signal);
-  const visible = answer.trim().slice(0, 24000);
-  const citations = reviewCitations(visible, evidence);
-  const cited = evidence.filter(e => citations.cited.includes(e.ref));
+  const wantsAnnotation = context?.scope.ticket && /comment|annotat|ticket/i.test(question) &&
+    /(?:file|fichier).*(?:mention|contain|comment|contien)|(?:name|nomm|give|donn).*file|(?:quote|verbatim|phrase|extrait)/i.test(question) &&
+    !/depend|dépend|call|appel|impact|chang(?:es|ed) by|affect|diff[eé]r|compar|override|surcharg|root cause/i.test(question);
+  const annotations = wantsAnnotation ? evidence.filter(e => e.kind === 'ticket') : [];
+  // A request for an example only needs a few matching original records. Keep their citation IDs.
+  const supplied = annotations.length ? annotations.slice(0, 6) : evidence;
+  const rows = supplied.map(e => '[' + e.ref + '] ' + e.layer + ' ' + e.file + ':' + e.line + ' | ' + e.text);
+  if (!provider) {
+    const selected = evidence.filter(row => row.kind !== 'source').slice(0, 6);
+    if (!selected.length) selected.push(...evidence.slice(0, 3));
+    return { answer: selected.length ? selected.map(e => e.file + ' · ' + e.text + ' [' + e.ref + ']').join('\n') :
+      'No matching evidence was found in the searched scope.',
+      evidence, citations: { cited: selected.map(e => e.ref), note: '' }, responseKind: 'index-fallback' };
+  }
+  const messages = [{ role: 'system', content: SYSTEM + (context ?
+    ' Investigate the question across files. Describe what the evidence establishes, identify gaps, and distinguish source observations from inferences. ' +
+    'Earlier conversation is for resolving follow-ups. Only current evidence IDs can support an answer.' : '') },
+    ...(context?.history ?? []), { role: 'user', content:
+      (context ? 'Scope: ' + context.scope.label + '\n' +
+        (context.coverage.limited ? 'Search is sampled. ' + context.coverage.notes.join(' ') + '\n' : '') : '') +
+      'Indexed facts:\n' + rows.join('\n') + '\n\nQuestion:\n' + question +
+      (context && supplied.length ? '\nCopy the supporting ID into your answer, including the brackets, for example [' + supplied[0].ref + '].' : '') }];
+  const complete = prompt => provider.kind === 'codex' || provider.kind === 'claude' ? askCli(provider, prompt, signal) :
+    askHttp(provider.kind === 'custom' ? provider :
+      { kind: 'local', model: provider.model, baseUrl: 'http://127.0.0.1:' + provider.port + '/v1' }, prompt, signal);
+  let visible = (await complete(messages)).trim().slice(0, 24000);
+  let citations = reviewCitations(visible, supplied);
+  if (context && supplied.length && citations.note) {
+    const repairRows = rows.slice(0, 8);
+    const repair = await complete([{ role: 'system', content: 'Answer from the supplied records. Return a JSON object with an answer string and a refs array naming the supporting record IDs. Preserve filenames and quote exact source wording when asked. If unsupported, return an empty refs array.' },
+      { role: 'user', content: [question, ...repairRows,
+        'JSON format: {"answer":"your answer in the question language","refs":["' + supplied[0].ref + '"]}'].join('\n') }]);
+    let data;
+    try { data = JSON.parse(repair.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, '')); } catch {}
+    const names = new Set(supplied.slice(0, 8).map(row => row.ref));
+    if (typeof data?.answer === 'string' && data.answer.trim() && Array.isArray(data.refs) && data.refs.length &&
+        data.refs.every(ref => names.has(ref))) {
+      visible = data.answer.trim().slice(0, 23000) + ' [' + [...new Set(data.refs)].join(', ') + ']';
+    } else visible = repair.trim().slice(0, 24000);
+    citations = reviewCitations(visible, supplied.slice(0, 8));
+  }
+  const cited = supplied.filter(e => citations.cited.includes(e.ref));
   // Line numbers are evidence locations, never measurements from a deployed system.
   const prose = visible.replace(/\[\s*E\d+(?:\s*[,;]\s*E\d+)*\s*\]/gi, ' ').replace(/^\s*\d+[.)]\s+/gm, '');
   const locations = new Set(cited.map(e => String(e.line)));

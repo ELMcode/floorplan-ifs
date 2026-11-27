@@ -13,6 +13,10 @@ import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
 import { selectedEvidence, askArtifact } from './ask.mjs';
+import { buildInvestigation, investigationHistory } from './investigate.mjs';
+import { rememberTicketDirectory } from './investigate-ticket.mjs';
+import { runInvestigation } from './investigation-loop.mjs';
+import { findRepositoryLiteral } from './investigation-literal.mjs';
 import { createAskSession } from './ask-providers.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
@@ -62,6 +66,8 @@ const assets = new Map([
   ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/index-picker.js', ['index-picker.js', 'text/javascript; charset=utf-8']],
   ['/local-assistant.js', ['local-assistant.js', 'text/javascript; charset=utf-8']],
+  ['/investigation-drawer.js', ['investigation-drawer.js', 'text/javascript; charset=utf-8']],
+  ['/investigation-drawer.css', ['investigation-drawer.css', 'text/css; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/blueprint-draft.mjs', ['blueprint-draft.mjs', 'text/javascript; charset=utf-8']],
   ['/blueprint-step.mjs', ['blueprint-step.mjs', 'text/javascript; charset=utf-8']],
@@ -149,6 +155,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let running;
   let scanController;
   let asking = false;
+  let investigationPreviews = 0, investigationEpoch = new AbortController();
+  function invalidateInvestigations() {
+    investigationEpoch.abort();
+    investigationEpoch = new AbortController();
+  }
   const ai = createAskSession({ initial: localAi, localOnly: aiLocalOnly || config.some(entry => entry.aiLocalOnly === true),
     discover: discoverAskClis });
   let validating = false;
@@ -202,6 +213,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (running) return running;
     failure = null;
     scanController = new AbortController();
+    invalidateInvestigations();
     const { signal } = scanController;
     // A fresh scan can be as large as the previous generation. Release it before rebuilding.
     indexes = [];
@@ -248,7 +260,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         updated.risks.push(...await inspectPatchAnchors(next[0], next[1]));
       }
       signal.throwIfAborted();
-      if (saved) generation++;
+      if (saved) { invalidateInvestigations(); generation++; }
       indexes = next;
       comparison = updated;
       if (store) {
@@ -503,11 +515,19 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return json(res, 202, { accepted: true });
     }
     const ask = req.method === 'POST' && route === '/api/ask';
+    const investigate = req.method === 'POST' && route === '/api/investigate';
+    const preview = req.method === 'GET' && route === '/api/investigation';
+    if ((investigate || preview) && new Set(url.searchParams.keys()).size !== url.searchParams.size) {
+      return json(res, 400, { error: 'Use a single value for each investigation option.' });
+    }
+    const handoff = preview && url.searchParams.get('handoff') === '1';
+    if ((investigate || handoff) && req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before opening this investigation.' });
+    if (handoff && ai.state().aiLocalOnly) return json(res, 403, { error: 'This workspace allows only inference on this computer.' });
     const editReview = req.method === 'POST' && route === '/api/review';
     const studio = req.method === 'POST' && route === '/api/studio';
     const studioReview = req.method === 'POST' && route === '/api/studio/review';
     const studioOpen = req.method === 'POST' && route === '/api/studio/open';
-    if (req.method !== 'GET' && !ask && !editReview && !studio && !studioReview && !studioOpen) {
+    if (req.method !== 'GET' && !ask && !investigate && !editReview && !studio && !studioReview && !studioOpen) {
       return json(res, 405, { error: 'Method is unavailable.' });
     }
     if (studioOpen && req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
@@ -531,6 +551,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
+    if ((investigate || preview) && integer(options.release) === undefined) return json(res, 400, { error: 'Select the indexed release.' });
     if ((ask || route === '/api/artifact-evidence') && (options.ref !== undefined || options.locations !== undefined) &&
         integer(options.release) === undefined) return json(res, 400, { error: 'Reopen the selection from its indexed release.' });
     const release = integer(options.release) ?? indexes.length - 1;
@@ -577,6 +598,67 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
+    if (investigate || preview) {
+      const allowed = ['release','generation','id','ref','execution','ticket','locations','component','layer',
+        ...(preview ? ['q','metadata','handoff'] : [])];
+      if (Object.keys(options).some(key => !allowed.includes(key)) ||
+          (options.metadata !== undefined && options.metadata !== '1') || (options.handoff !== undefined && options.handoff !== '1')) {
+        return json(res, 400, { error: 'Invalid investigation scope.' });
+      }
+      const current = () => integer(options.generation) === generation && index === indexes[release];
+      if (!current()) return json(res, 409, { error: 'Refresh the investigation in the current index.' });
+      if (investigate && asking || preview && investigationPreviews >= 2) return json(res, 429, { error: 'Another investigation is running.' });
+      if (investigate && req.headers['content-type']?.split(';')[0] !== 'application/json') return json(res, 415, { error: 'Send the question as JSON.' });
+      if (investigate && (!integer(req.headers['content-length']) || integer(req.headers['content-length']) > 150000)) {
+        return json(res, 413, { error: 'The conversation exceeds the local request limit.' });
+      }
+      const provider = ai.selected, revision = ai.revision;
+      const abandoned = new AbortController(), cancel = () => abandoned.abort();
+      const local = preview ? !handoff && options.metadata !== '1' : !provider || provider.kind === 'local';
+      const signal = AbortSignal.any([abandoned.signal, investigationEpoch.signal, ...(investigate ? [ai.signal] : []),
+        AbortSignal.timeout(preview ? 90000 : local ? 150000 : 240000)]);
+      res.once('close', cancel);
+      if (investigate) asking = true;
+      else investigationPreviews++;
+      try {
+        let question = options.q || '', history = [];
+        if (investigate) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          let body;
+          try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch {}
+          if (!body || typeof body.question !== 'string' || !body.question.trim()) return json(res, 400, { error: 'Enter an investigation question.' });
+          question = body.question.trim();
+          history = investigationHistory(body.history);
+          if (!local) history = history.filter(turn => turn.role === 'user');
+          if (provider || body.providerRevision !== undefined) ai.check(body.providerRevision);
+        }
+        if (question.length > 1200) return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
+        const retrieve = (criteria, query, turns) => buildInvestigation(index, criteria,
+          { question: query, history: turns, readSource: indexedSource, local, signal });
+        const initial = await retrieve(options, question, history);
+        signal.throwIfAborted();
+        if (!current()) return json(res, 409, { error: 'The investigation index changed.' });
+        if (!preview) ai.check(revision);
+        const data = await runInvestigation({ provider: preview ? undefined : provider, question, history, signal, initial,
+          search: query => retrieve({ release }, query, []),
+          literalSearch: text => findRepositoryLiteral(index, text, { readSource: indexedSource, signal, local, scope: initial.scope }),
+          answer: preview ? () => ({}) : packet => askArtifact(provider, index, id, question, signal, packet.evidence, { ...packet, history }) });
+        if (!preview) ai.check(revision);
+        signal.throwIfAborted();
+        if (!current()) return json(res, 409, { error: 'The investigation index changed.' });
+        return json(res, 200, data);
+      } catch (error) {
+        if (res.destroyed) return;
+        if (!current() || investigate && revision !== ai.revision) return json(res, 409, { error: 'The release or AI provider changed. Reopen the investigation.' });
+        if (signal.aborted) return json(res, 408, { error: 'The investigation timed out or was canceled.' });
+        return json(res, error.status ?? 502, { error: error.message });
+      } finally {
+        res.off('close', cancel);
+        if (investigate) asking = false;
+        else investigationPreviews--;
+      }
+    }
     if (['/api/change-annotations', '/api/file-history', '/api/change-directory', '/api/contributors', '/api/release-history'].includes(route)) {
       const current = () => !res.destroyed && integer(options.generation) === generation && index === indexes[release];
       if (!current()) return json(res, 409, { error: 'Reopen change history in the current index.' });
@@ -611,6 +693,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         else if (directory) {
           const list = legacy ? contributorPage : changeDirectoryPage;
           result = await list(index, cursor, indexedSource, current);
+          if (!legacy && current()) rememberTicketDirectory(index, cursor, cursor.cursor, result);
         } else result = await changePage(index, { ...cursor, id, query: options.q?.trim(), author: options.author, ticket: options.ticket }, indexedSource, current);
         if (res.destroyed) return;
         if (!current() || (id !== undefined && result.unavailable)) return json(res, 409, { error: 'The source or index changed. Reopen the artifact after indexing.' });
