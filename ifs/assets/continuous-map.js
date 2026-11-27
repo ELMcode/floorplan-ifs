@@ -284,6 +284,28 @@ async function loadDeclarations(offset = 0) {
   } catch (error) { if (request === declarationRequest) list.textContent = error.message; }
 }
 
+function investigate() {
+  const file = byId.get(selected);
+  const scope = { release: graph.release, generation: graph.generation };
+  if (file) {
+    scope.id = objectMode ? file.artifactId : file.id;
+    scope.label = basename(file);
+    if (objectMode && file.ref && !file.ref.endsWith('/')) {
+      scope.ref = file.ref;
+      scope.execution = 'source';
+    }
+  } else if (objectMode) {
+    scope.id = graph.source.id;
+    scope.label = basename(graph.source);
+  } else {
+    scope.component = graph.scope.component;
+    scope.label = scope.component;
+    const layer = address.searchParams.get('layer');
+    if (layer) scope.layer = layer;
+  }
+  window.ifsInvestigation.open(scope);
+}
+
 function renderDetails() {
   const file = byId.get(selected);
   $('hint').hidden = Boolean(file);
@@ -297,8 +319,6 @@ function renderDetails() {
   const artifact = objectMode ? file.artifactId : selected;
   const objectScope = objectMode && file.ref && !file.ref.endsWith('/');
   $('ask-selection').textContent = objectScope ? 'Ask about this object' : 'Ask about this file';
-  $('ask-selection').href = '/?' + new URLSearchParams({ ...local, view: 'assistant', id: artifact,
-    ...(objectScope && { ref: file.ref, execution: 'source' }) });
   $('impact').href = nav.child(local, { id: artifact, direction: 'both' }, { s: 'n:artifact-' + artifact });
   nav.bindSource($('selection'), local, artifact, file.line || 1);
   if (objectMode) {
@@ -473,6 +493,9 @@ async function start() {
   $('peers').addEventListener('scroll', renderPeers, { passive: true });
   $('peers').addEventListener('keydown', navigatePeer);
   $('find-form').addEventListener('submit', find);
+  $('ask-map').onclick = investigate;
+  $('ask-map').disabled = false;
+  $('ask-selection').onclick = investigate;
   $('clear').onclick = () => { select(undefined); viewport.focus(); };
   $('declarations').ontoggle = () => { if ($('declarations').open) loadDeclarations(); };
   $('focus-links').onclick = () => {
@@ -492,7 +515,7 @@ async function start() {
   for (const key of ['settings', 'filters']) $(key + '-open').onclick = () => $(key).showModal();
   for (const close of document.querySelectorAll('[data-close]')) close.onclick = () => close.closest('dialog').close();
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !document.querySelector('dialog[open]') && event.target.tagName !== 'INPUT') select(undefined);
+    if (event.key === 'Escape' && !event.target.closest?.('dialog') && !document.querySelector('dialog[open]') && event.target.tagName !== 'INPUT') select(undefined);
   });
   let lastWidth = viewport.clientWidth;
   new ResizeObserver(() => {

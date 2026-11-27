@@ -18,7 +18,8 @@ function loadComponentDetails(frame) {
   const actions = el('div', undefined, 'controls');
   actions.append(anchor('Component map', url('/map', { component }, release)),
     anchor('Open file map', url('/map', { component, level: 'files', mode: 'continuous' }, release)),
-    anchor('View change history', url('/', { view: 'change-history', component }, release)));
+    anchor('View change history', url('/', { view: 'change-history', component }, release)),
+    button('Ask about this component', () => window.ifsInvestigation.open({ release, generation: state.generation, component, label: component })));
   const groups = componentDetailTabs.map(([section, name]) => {
     const panel = el('section');
     let activated = false;

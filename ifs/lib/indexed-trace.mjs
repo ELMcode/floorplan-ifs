@@ -1,6 +1,6 @@
 import { dbName, keyForMember } from './parse.mjs';
 import { projectTrace, traceRoutine } from './trace.mjs';
-import { dispatched } from './symbols.mjs';
+import { dispatched, symbolRef } from './symbols.mjs';
 
 const implementationKinds = new Set(['plsql', 'plsvc', 'api', 'apy']);
 const routineKinds = new Set(['procedure', 'function']);
@@ -8,6 +8,7 @@ const executable = (file, member) => implementationKinds.has(file.kind) && membe
 
 function traceSource(file, member, inferred = false) {
   return { id: file.id, line: member?.line ?? file.line, name: member?.name ?? file.name,
+    ...(member && file.members.includes(member) ? { ref: symbolRef(file.id, keyForMember(member)) } : {}),
     layer: file.layer, kind: member?.kind ?? file.kind, artifact: file.name, artifactKind: file.kind,
     component: file.component, path: file.path, action: executable(file, member) ? 'trace' : 'source',
     inferred: Boolean(member?.inferred || inferred) };

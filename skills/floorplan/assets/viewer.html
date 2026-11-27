@@ -1244,7 +1244,7 @@ function itemMenu(id) {
     id.startsWith('x:') ? { label: `Go to ${i.name}`, icon: 'right', hint: '2×click', run: () => reveal(real) }
       : drillable(real) && state.container !== real ? { label: 'Open', icon: 'drill', hint: '2×click', run: () => open(real) } : null,
     state.container === 'q:answer' && !id.startsWith('x:') ? { label: 'Show on the map', icon: 'external', run: () => reveal(real) } : null,
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null) : { label: 'Ask about this', icon: 'spark', run: () => addAskContext(real) },
+    EXPORTED ? (HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null) : { label: 'Ask about this', icon: 'spark', run: () => openAskContext([real]) },
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); if (id.startsWith('x:')) reveal(real); else select(id); } },
     '-',
     path ? { label: i.type === 'route' ? 'Copy endpoint' : 'Copy path', icon: 'copy', run: () => copy(path) } : null,
@@ -1256,7 +1256,7 @@ function edgeMenu(e) {
   const ep = (x) => x.startsWith('x:') ? connEntity(x) : x.startsWith('m:') ? 'f:' + x.slice(2) : x;
   return [
     { title: `${nameOf(e.a)} → ${nameOf(e.b)}` },
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this connection', icon: 'spark', run: () => askHost([ep(e.a), ep(e.b)]) } : null) : { label: 'Ask about this connection', icon: 'spark', run: () => { addAskContext(ep(e.a)); addAskContext(ep(e.b)); } },
+    EXPORTED ? (HOST_ASK ? { label: 'Ask about this connection', icon: 'spark', run: () => askHost([ep(e.a), ep(e.b)]) } : null) : { label: 'Ask about this connection', icon: 'spark', run: () => openAskContext([ep(e.a), ep(e.b)]) },
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); select({ edge: e.id }); } },
     '-',
     { label: `Go to ${nameOf(e.a)}`, icon: 'left', run: () => reveal(ep(e.a)) },
@@ -1270,7 +1270,7 @@ function canvasMenu() {
     state.container !== 'root' ? { label: 'Back to overview', icon: 'home', run: () => go('root') } : null,
     '-',
     { label: 'Search', icon: 'search', hint: '/', run: openPalette },
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this view', icon: 'spark', run: () => askHost(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) } : null) : { label: 'Ask about this view', icon: 'spark', run: () => { if (state.container !== 'root' && state.container !== 'q:answer') addAskContext(state.container); askInput.focus(); } },
+    EXPORTED ? (HOST_ASK ? { label: 'Ask about this view', icon: 'spark', run: () => askHost(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) } : null) : { label: 'Ask about this view', icon: 'spark', run: () => openAskContext(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) },
   ];
 }
 // An exported copy shown inside another page has no Ask bar of its own, but the page around it may have one. That
@@ -2304,6 +2304,11 @@ async function askViaApp(question, progress, mode = 'ask') {
 }
 
 askState.context = [];
+function openAskContext(ids) {
+  if (askState.open) { askState.open(ids, askInput.value.trim()); return; }
+  for (const id of ids) addAskContext(id);
+  askInput.focus();
+}
 /** Pin a map item to the next question ("Ask about this"). */
 function addAskContext(id) {
   if (!Q.exists(id)) return;
@@ -2324,6 +2329,12 @@ async function submitAsk() {
   if (askState.busy) { cancelAsk(); return; }
   const ctxIds = askState.context.slice();
   let question = askInput.value.trim();
+  if (askState.open && askState.mode !== 'change') {
+    askState.open(ctxIds, question);
+    askInput.value = '';
+    askState.context = []; renderChips();
+    return;
+  }
   if (!question && ctxIds.length) question = ctxIds.length === 1 ? `What is ${info(ctxIds[0]).name} and how does it fit in?` : `How do ${ctxIds.map((id) => info(id).name).join(' and ')} relate?`;
   if (!question || !askState.engine) return;
   askInput.value = '';
@@ -2457,7 +2468,7 @@ phoneQuery.addEventListener('change', placeZoom); placeZoom();
 $('#btn-panel').onclick = () => setPanel(document.body.classList.contains('no-panel'));
 Object.assign(state.kinds, store.get('kinds', {}));
 window.addEventListener('keydown', (ev) => {
-  if (pal.classList.contains('open') || ev.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  if (pal.classList.contains('open') || ev.target.closest?.('dialog[open], input, select, textarea, [contenteditable]')) return;
   if (ev.key === '/' || (ev.key === 'k' && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); openPalette(); }
   else if (ev.key === 'Backspace') { ev.preventDefault(); up(); }
   else if (ev.key === 'Escape') {
@@ -2541,8 +2552,10 @@ window.Floorplan = Object.freeze({
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // asking
   addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine,
-  setAskProvider(label, provider) {
+  // An optional opener gives served maps their own conversation UI. Guided flows still use the provider.
+  setAskProvider(label, provider, open) {
     if (EXPORTED || typeof provider !== 'function') return;
+    askState.open = typeof open === 'function' ? open : null;
     askState.provider = provider;
     askState.providerLabel = label;
     setEngine('local', label);

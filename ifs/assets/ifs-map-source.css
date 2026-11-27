@@ -7,8 +7,6 @@
   padding: 18px; border: 1px solid var(--hair-2); border-radius: var(--r-card, 12px);
   background: var(--surface); color: var(--text); box-shadow: var(--shadow-deep);
 }
-.ifs-ask-destination { padding: 7px 14px; border-radius: var(--r-ctl, 8px); font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
-.ifs-ask-destination a { color: var(--accent); text-decoration: underline; white-space: nowrap; }
 .ifs-source-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
 .ifs-source-dialog::backdrop { background: var(--scrim); }
 .ifs-source-dialog .ifs-source-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }

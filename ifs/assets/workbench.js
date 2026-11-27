@@ -861,8 +861,6 @@ async function loadDetail(sectionId) {
       ...(data.oracleTargets?.length ? [oracleEvidencePanel(data.oracleTargets)] : []),
       ...(metadataTool ? [metadataTool.projectionMetadataPanel(data.projectionContract, line => showSource(id, line, release), { el, button, fillTable })] : []),
       pathActions,
-      ...(state.info.aiProvider ? [askPanel(id, release)] : []),
-      button('Open in Ask & AI', () => openArtifactAssistant(file, release), 'link'),
       notePanel(id, release, data.reviewNote));
     const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
     if (data.databaseRelations?.length) declarations.append(database);
@@ -903,54 +901,6 @@ function notePanel(id, release, value) {
   });
   details.append(label, save, status);
   section.append(details);
-  return section;
-}
-
-function askPanel(id, release, evidenceShown = false, { aiProvider, aiRevision, token } = state.info, scope = {}) {
-  const generation = state.generation;
-  const section = el('section', undefined, 'ask-panel');
-  const label = el('label', 'Your question');
-  const input = el('textarea');
-  input.placeholder = scope.locations ? 'Which files reference this change?' : scope.ref ? 'What uses this declaration?' : 'What does this artifact depend on?';
-  input.maxLength = 1200;
-  input.rows = 2;
-  label.append(input);
-  const output = el('div');
-  output.setAttribute('role', 'status');
-  const send = button('Ask', async () => {
-    const question = input.value.trim();
-    if (!question) { input.focus(); return; }
-    send.disabled = true;
-    output.replaceChildren(el('p', 'Waiting for ' + aiProviderNames[aiProvider.kind] + '…'));
-    try {
-      const result = await request(url('/api/ask', { id, ...scope, generation }, release), { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-ifs-token': token },
-        body: JSON.stringify({ question, providerRevision: aiRevision }) });
-      output.replaceChildren(el('p', result.answer, 'model-answer'));
-      if (result.citations.note) output.append(el('p', result.citations.note, 'evidence-note'));
-      const sources = el('div', undefined, 'row-actions');
-      for (const key of result.citations.cited) {
-        const ref = result.evidence.find(item => item.ref === key);
-        sources.append(button('[' + key + '] ' + ref.layer + ' · ' + ref.file + ' · L' + ref.line,
-          () => showSource(ref.artifact, ref.line, release, generation), 'link'));
-      }
-      if (sources.childElementCount) output.append(sources);
-      if (evidenceShown && result.responseKind !== 'index-fallback') return;
-      const evidence = el('details');
-      evidence.open = result.responseKind === 'index-fallback';
-      const references = el('ul', undefined, 'detail-list');
-      for (const ref of result.evidence) {
-        references.append(detailRow(el('span', '[' + ref.ref + ']'), ref.text,
-          button(ref.layer + ' · ' + ref.file + ' · L' + ref.line,
-            () => showSource(ref.artifact, ref.line, release, generation), 'link')));
-      }
-      evidence.append(el('summary', 'Facts supplied for this question'), references);
-      output.append(evidence);
-    } catch (error) { output.replaceChildren(el('p', error.message),
-      anchor('Review provider settings', url('/', { view: 'assistant', settings: 'provider', id, ...scope, generation }, release), 'link')); }
-    finally { send.disabled = false; }
-  });
-  section.append(el('p', aiDisclosure(aiProvider, scope)), label, send, output);
   return section;
 }
 
@@ -1026,6 +976,7 @@ async function renderTrace(current) {
 }
 
 async function setRelease(release) {
+  window.ifsInvestigation.close();
   state.release = release;
   state.offset = 0;
   state.traceFrom = null;
@@ -1106,10 +1057,14 @@ async function setRelease(release) {
       if (requestedView === 'assistant') {
         await restoreAssistant(id, release, state.generation);
       } else if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
-      else selectArtifact(id);
+      else {
+        const line = Number(initial.get('line'));
+        selectArtifact(id, release, Number.isSafeInteger(line) && line > 0 ? line : undefined);
+      }
     }
   }
   initial.delete('id');
+  initial.delete('line');
   initial.delete('settings');
   initial.delete('finding');
   initial.delete('findingType');
@@ -1149,6 +1104,7 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
+    $('investigate-repo').hidden = !data.releases.length;
     $('workbench-version').textContent = 'Floorplan for IFS Cloud ' + data.workbenchVersion;
     if ($('engine-dialog').open) syncEngineDialog();
     $('cancel-scan').hidden = !data.canCancel;
@@ -1265,6 +1221,12 @@ document.addEventListener('keydown', event => {
       $('source').open || $('engine-dialog').open) return;
   event.preventDefault();
   $('search').focus();
+});
+$('investigate-repo').addEventListener('click', openRepositoryAssistant);
+document.addEventListener('ifs-investigation-source', event => {
+  const { id, line, release, generation } = event.detail;
+  event.preventDefault();
+  showSource(id, line, release, generation);
 });
 $('engines').addEventListener('click', () => {
   renderEngines(state.release);

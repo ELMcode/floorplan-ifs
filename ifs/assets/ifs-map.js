@@ -97,6 +97,8 @@
     if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', icon: 'left', onClick: () => visit(new URL(current), scope.page - 1) });
     if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', icon: 'right', onClick: () => visit(new URL(current), scope.page + 1) });
   }
+  map.addHeaderButton({ label: 'Ask AI', icon: 'spark', title: 'Investigate the repository with the current map context',
+    onClick: () => investigate() });
   map.addHeaderButton({ label: 'Export', svg: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
     local.searchParams.delete('parentMap');
@@ -128,7 +130,7 @@
       (next ? '<a class="btn primary" data-ifs-drill></a>' : '') +
       (file !== undefined ? '<button class="btn ' + (next ? 'soft' : 'primary') + '" data-ifs-source>View source</button>' +
         '<button class="btn soft" data-ifs-editor>Open in VS Code</button><button class="btn soft" data-ifs-walk>Follow file links</button>' : '') +
-      '<button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
+      '<button class="btn soft" data-ifs-ask>Ask AI</button><button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
       bind(el) {
         if (next) {
           const link = el.querySelector('[data-ifs-drill]');
@@ -137,6 +139,7 @@
           // Highlight controls can update the address without rebuilding the inspector.
           link.onclick = () => { link.href = drill(target).href; };
         }
+        el.querySelector('[data-ifs-ask]').onclick = () => investigate([target]);
         el.querySelector('[data-ifs-detail]').onclick = () => location.assign(item);
         if (file !== undefined) {
           nav.bindSource(el, cfg, file, cfg.linesByNode[target] || 1);
@@ -144,151 +147,64 @@
         }
       } };
   });
-  let provider = cfg.aiProvider, revision = cfg.aiRevision;
-  const hasSourceNodes = Object.keys(cfg.filesByNode).length > 0;
-  function askScope(target) {
-    const id = cfg.filesByNode[target];
-    if (id === undefined) return {};
-    if (target.startsWith('n:object-') && cfg.items[target]) {
-      const params = new URL(cfg.items[target], location.origin).searchParams;
+  function investigate(context = [], question = '') {
+    const target = context[0] ?? map.state.selected;
+    const scope = { release: cfg.release, generation: cfg.generation };
+    const item = cfg.items[target];
+    if (item) {
+      const params = new URL(item, location.origin).searchParams;
       const ref = params.get('object');
-      if (ref && !ref.endsWith('/')) return { id, ref, execution: params.get('execution') || 'source' };
+      const file = cfg.filesByNode[target];
+      if (file !== undefined) scope.id = file;
+      if (ref && !ref.endsWith('/')) {
+        scope.ref = ref;
+        scope.execution = params.get('execution') || 'source';
+      }
+      if (params.has('inspectComponent')) scope.component = params.get('inspectComponent');
+      scope.label = map.query.brief(target)?.name;
+    } else if (cfg.focus) {
+      scope.id = cfg.focus.id;
+      scope.label = cfg.focus.label;
+      if (cfg.focus.ref) {
+        scope.ref = cfg.focus.ref;
+        scope.execution = cfg.focus.execution;
+      }
+    } else {
+      if (cfg.component) scope.component = cfg.component;
+      if (cfg.layer) scope.layer = cfg.layer;
+      scope.label = cfg.component || cfg.label;
     }
-    return { id };
+    if (context.length > 1) {
+      const names = context.map(id => map.query.brief(id)?.name).filter(Boolean);
+      if (names.length > 1) {
+        // A connection between components can need evidence from both.
+        delete scope.component;
+        scope.label = names.join(' → ');
+        question = question ? question + '\n\nMap items: ' + names.join(', ') : 'How do ' + names.join(' and ') + ' relate?';
+      }
+    }
+    if (question) scope.question = question;
+    window.ifsInvestigation.open(scope);
   }
-  let reloadLink, renderDisclosure;
-  function matches(current, destination, version) {
-    return current.aiRevision === version && ['kind', 'baseUrl', 'port', 'model'].every(key =>
-      destination?.[key] === current.aiProvider?.[key]);
-  }
-  async function readSession(signal) {
-    const response = await fetch('/api/state', { signal, cache: 'no-store' });
-    if (!response.ok) throw new Error('The workbench session is unavailable. Reopen this map.');
-    const current = await response.json();
-    if (current.generation !== cfg.generation) {
-      if (reloadLink) reloadLink.hidden = false;
-      throw new Error('The release index changed. Reopen this map from the Workbench.');
-    }
-    if (Number.isInteger(current.aiRevision) && current.aiRevision >= revision && !matches(current, provider, revision)) {
-      revision = current.aiRevision;
-      provider = current.aiProvider;
-      renderDisclosure?.();
-      registerProvider();
-    }
-    return current;
-  }
-  if (typeof document !== 'undefined') {
-    const form = document.getElementById('ask-form');
-    const note = document.createElement('div');
-    note.className = 'ifs-ask-destination glass'; note.id = 'ifs-ask-destination';
-    const settings = document.createElement('a');
-    const params = new URLSearchParams({ view: 'assistant', settings: 'provider', release: cfg.release, generation: cfg.generation });
-    function settingsUrl() {
-      const scope = askScope(map.state.selected);
-      return '/?' + new URLSearchParams({ ...Object.fromEntries(params),
-        ...(cfg.focus && { id: cfg.focus.id }), ...scope });
-    }
-    settings.href = settingsUrl(); settings.onclick = () => { settings.href = settingsUrl(); };
-    reloadLink = document.createElement('a');
-    reloadLink.href = cfg.home; reloadLink.textContent = 'Reopen Workbench'; reloadLink.hidden = true;
-    const disclosure = document.createElement('span');
-    disclosure.setAttribute('aria-live', 'polite');
-    renderDisclosure = () => {
-      settings.textContent = provider ? 'Provider settings' : 'Choose AI provider';
-      const scope = hasSourceNodes ? provider ? aiDisclosure(provider) : 'Using the local graph.' :
-        'Questions on this component map use the local graph. Open a source node on a file or object map for a model answer.';
-      disclosure.textContent = 'Map Ask shares the Workbench provider. ' + scope;
-    };
-    renderDisclosure();
-    note.append(disclosure, ' ', settings, ' ', reloadLink);
-    form.before(note);
-    document.getElementById('ask-input').setAttribute('aria-describedby', note.id);
-    const refresh = () => { readSession().catch(() => {}); };
-    window.addEventListener('focus', refresh);
-    window.addEventListener('pageshow', refresh);
-    if (typeof BroadcastChannel === 'function') {
-      const changes = new BroadcastChannel('ifs-ai-provider');
-      changes.onmessage = refresh;
-    }
-  }
-  function registerProvider() {
-    map.setAskProvider(provider && hasSourceNodes ? aiProviderNames[provider.kind] : 'IFS index', ask);
-  }
-  async function ask({ question, context, mode, progress, signal }) {
-    const destination = provider, version = revision;
-    function restoreDraft() {
-      if (typeof document === 'undefined') return;
-      const input = document.getElementById('ask-input');
-      if (!input.value) input.value = question;
-      for (const id of context) map.addAskContext(id);
-    }
+  function guidedFlow({ question }) {
     const index = map.query;
-    const selected = typeof map.state.selected === 'string' ? [map.state.selected] : [];
-    if (mode === 'flow') {
-      const names = /(?:\bfrom\s+(.+?)\s+to\s+(.+)|\bde\s+(.+?)\s+à\s+(.+))$/i.exec(question.trim());
-      const source = names ? index.find(names[1] ?? names[3])[0] : index.find(question)[0];
-      const target = names ? index.find((names[2] ?? names[4]).replace(/[?!]$/, ''))[0] : null;
-      if (!source || (names && !target)) return { steps: [] };
-      if (target) {
-        const path = index.path(source.id, target.id);
-        return { title: source.name + ' → ' + target.name, description: 'Resolved dependency path',
-          steps: path.found ? [{ id: source.id, note: 'Start here.' }, ...path.hops.map(hop => ({ id: hop.to.id, note: hop.via }))] : [] };
-      }
-      const steps = [{ id: source.id, note: 'Start here.' }];
-      for (const step of steps) {
-        if (steps.length >= 6) break;
-        const next = (index.show(step.id).dependsOn ?? []).find(item => !steps.some(s => s.id === item.id));
-        if (next) steps.push({ id: next.id, note: next.via });
-      }
-      return { title: source.name + ' dependencies', steps };
+    const names = /(?:\bfrom\s+(.+?)\s+to\s+(.+)|\bde\s+(.+?)\s+à\s+(.+))$/i.exec(question.trim());
+    const source = names ? index.find(names[1] ?? names[3])[0] : index.find(question)[0];
+    const target = names ? index.find((names[2] ?? names[4]).replace(/[?!]$/, ''))[0] : null;
+    if (!source || (names && !target)) return { steps: [] };
+    if (target) {
+      const path = index.path(source.id, target.id);
+      return { title: source.name + ' → ' + target.name, description: 'Resolved dependency path',
+        steps: path.found ? [{ id: source.id, note: 'Start here.' }, ...path.hops.map(hop => ({ id: hop.to.id, note: hop.via }))] : [] };
     }
-    const items = [...new Set([...selected, ...context, ...index.find(question).map(i => i.id)])].filter(index.exists).slice(0, 12);
-    if (!items.length && cfg.focus) {
-      const focus = Object.keys(cfg.filesByNode).find(key => cfg.filesByNode[key] === cfg.focus.id);
-      if (focus) items.push(focus);
+    const steps = [{ id: source.id, note: 'Start here.' }];
+    for (const step of steps) {
+      if (steps.length >= 6) break;
+      const next = (index.show(step.id).dependsOn ?? []).find(item => !steps.some(s => s.id === item.id));
+      if (next) steps.push({ id: next.id, note: next.via });
     }
-    const target = items.find(id => cfg.filesByNode[id] !== undefined);
-    let current;
-    if (target !== undefined) {
-      progress('Reading local index evidence');
-      current = await readSession(signal);
-      if (!Number.isInteger(version) || revision !== version || !matches(current, destination, version)) {
-        restoreDraft();
-        throw new Error('The session provider changed. Review the destination above and select Ask again.');
-      }
-    }
-    if (destination && target !== undefined) {
-      const options = new URLSearchParams({ ...askScope(target), release: cfg.release, generation: cfg.generation });
-      const response = await fetch('/api/ask?' + options, { method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json', 'x-ifs-token': current.token },
-        body: JSON.stringify({ question: question.slice(0, 1200), providerRevision: version }) });
-      const model = await response.json();
-      if (!response.ok) {
-        if (response.status === 409) { restoreDraft(); await readSession(signal); }
-        throw new Error(model.error ?? 'The selected provider is unavailable.');
-      }
-      const refs = new Set(model.citations.cited);
-      const fallback = model.responseKind === 'index-fallback';
-      const evidence = model.evidence.filter(e => fallback || refs.has(e.ref)).map(e =>
-        '- [' + e.ref + '] ' + e.layer + ' · ' + e.file + ' · L' + e.line + ' · ' + e.text);
-      const heading = fallback ? 'Facts supplied for this question' : 'Cited evidence';
-      const sections = [model.answer, model.citations.note, evidence.length ? heading + '\n' + evidence.join('\n') : ''];
-      return { title: fallback ? 'Indexed evidence' : aiProviderNames[destination.kind] + ' answer', answer: sections.filter(Boolean).join('\n\n'),
-        items: items.map(id => ({ id, note: index.brief(id).description })) };
-    }
-    const evidence = [];
-    for (const id of items.slice(0, 5)) {
-      const info = index.show(id);
-      const incoming = info.usedBy ?? [];
-      const outgoing = info.dependsOn ?? [];
-      evidence.push('- ' + info.name + ' · ' + info.description);
-      if (incoming.length) evidence.push('  Used by ' + incoming.map(x => x.name).slice(0, 4).join(', '));
-      if (outgoing.length) evidence.push('  Uses ' + outgoing.map(x => x.name).slice(0, 4).join(', '));
-    }
-    return { title: 'Indexed evidence', answer: evidence.length ? evidence.join('\n') :
-      'Select a card or ask using a component, artifact or declaration name from this view.',
-    items: items.map(id => ({ id, note: index.brief(id).description })) };
+    return { title: source.name + ' dependencies', steps };
   }
-  registerProvider();
+  map.setAskProvider('Repository investigation', guidedFlow, investigate);
   map.refreshPanel();
 })();

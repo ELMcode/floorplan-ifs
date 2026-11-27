@@ -13,6 +13,8 @@
   <script defer src="/engine-dialog.js"></script>
   <script defer src="/index-picker.js"></script>
   <script defer src="/ai-destination.js"></script>
+  <link rel="stylesheet" href="/investigation-drawer.css">
+  <script defer src="/investigation-drawer.js"></script>
   <script defer src="/local-assistant.js"></script>
   <script defer src="/advanced.js"></script>
   <script defer src="/component-details.js"></script>
@@ -57,6 +59,7 @@
     <section class="hero" aria-labelledby="title">
       <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
       <div class="hero-actions">
+        <button id="investigate-repo" class="btn soft" type="button" aria-haspopup="dialog" hidden><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>Ask the repository</button>
         <a class="btn soft" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
         <button id="cancel-scan" class="btn soft" type="button" hidden>Cancel scan</button>
         <a id="components-map" class="btn primary" hidden><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open component map<svg class="i" aria-hidden="true"><use href="#i-arrow"></use></svg></a>

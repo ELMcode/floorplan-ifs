@@ -59,9 +59,10 @@ test('downloaded file maps keep file names and omit source directories, editor a
   const live = renderIfsMap(index, 0, 42, options);
   assert.match(live, /internal\/source\/Unit00\.plsql/);
   assert.match(live, /ifs-map-source\.js/);
+  assert.match(live, /investigation-drawer\.js/);
   const exported = renderIfsMap(index, 0, 42, { ...options, export: '1' });
   assert.match(exported, /Unit00\.plsql/);
-  assert.doesNotMatch(exported, /internal\/source|ifs-map-source\.js|data-ifs-editor|parentMap|\/api\/source\?/);
+  assert.doesNotMatch(exported, /internal\/source|ifs-map-source\.js|data-ifs-editor|investigation-drawer|\/api\/investigate|parentMap|\/api\/source\?/);
 });
 
 test('continuous scope includes every owned file and direct external neighbor and preserves typed evidence counts', () => {

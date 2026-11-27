@@ -184,15 +184,17 @@ export function renderIfsMap(index, release, generation, options) {
     project: { name: 'Floorplan for IFS Cloud', summary },
     nodes, files: [], routes: [], links, flows, tour: [],
     ...(offline ? {} : { ifs: { home: options.component ? componentHome(options.component) : home,
-      items, filesByNode, linesByNode, focus: focus && { id: focus.id, component: focus.component },
-      release, generation, aiProvider: options.aiProvider, aiRevision: options.aiRevision, fileScope, architecture } })
+      items, filesByNode, linesByNode, focus: focus && { id: focus.id, component: focus.component,
+        label: options.ref ? nodes[0].label : focus.path.split('/').at(-1),
+        ...(options.ref && !options.ref.endsWith('/') ? { ref: options.ref, execution: options.execution || 'source' } : {}) },
+      release, generation, label: index.label, component: fileScope?.component ?? options.component, layer: options.layer, fileScope, architecture } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
-    styles: offline ? [] : [new URL('../assets/ifs-map-source.css', import.meta.url)],
+    styles: offline ? [] : [new URL('../assets/ifs-map-source.css', import.meta.url), new URL('../assets/investigation-drawer.css', import.meta.url)],
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
       new URL('../assets/ifs-map-source.js', import.meta.url), new URL('../assets/ifs-map-walk.js', import.meta.url),
       new URL('../assets/ifs-map-neighbors.js', import.meta.url), ...(architecture ? [layersExtension] : []),
-      new URL('../assets/ai-destination.js', import.meta.url), extension,
+      new URL('../assets/ai-destination.js', import.meta.url), new URL('../assets/investigation-drawer.js', import.meta.url), extension,
       new URL('../assets/ifs-map-appearance.js', import.meta.url),
     ])] });
 }

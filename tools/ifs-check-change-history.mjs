@@ -88,23 +88,24 @@ try {
   await results.getByRole('button', { name: 'Previous matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
   await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  await results.getByText(/12 of 632 matching comment locations/).waitFor();
-  await results.getByText('Indexed evidence · 12', { exact: true }).waitFor();
-  await results.getByRole('button', { name: /Extra51-Cust\.plsql · L3/ }).waitFor();
+  const drawer = page.getByRole('dialog', { name: 'Repository investigation' });
+  await drawer.getByText(/632 matching comments.*12 locations selected/).waitFor();
+  await drawer.getByRole('link', { name: /Extra51-Cust\.plsql · L3/ }).first().waitFor();
+  assert.equal(await tab.getAttribute('aria-pressed'), 'true');
   if (process.env.FLOORPLAN_TICKET_AI_SCREENSHOT) {
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: process.env.FLOORPLAN_TICKET_AI_SCREENSHOT, animations: 'disabled' });
   }
-  await results.getByRole('button', { name: 'Back to ticket comments' }).click();
+  await drawer.getByRole('button', { name: 'Close investigation' }).click();
   await ticketsTab.click();
   await results.getByRole('button', { name: 'QA-123', exact: true }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
   await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  await results.getByRole('heading', { name: 'Ticket QA-123', exact: true }).waitFor();
-  await results.getByText('Indexed evidence · 1', { exact: true }).waitFor();
-  await results.getByRole('button', { name: 'Back to ticket comments' }).click();
+  await drawer.getByRole('heading', { name: 'Ticket QA-123', exact: true }).waitFor();
+  await drawer.getByRole('link', { name: /Sample-Cust\.plsql · L3/ }).first().waitFor();
+  await drawer.getByRole('button', { name: 'Close investigation' }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await results.getByLabel('History layer').inputValue(), 'Cust');
   assert.equal(await results.getByLabel('Ticket or author').inputValue(), 'QA-123');

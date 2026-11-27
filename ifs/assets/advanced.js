@@ -716,7 +716,6 @@ function renderRoutine(current) {
     renderResults();
   }));
   compare.append(button('Arrange in columns', () => showRoutineColumns([active])));
-  if (active.ref) compare.append(button('Ask about this routine', () => openObjectAssistant(active, active.release, state.objectExecution)));
   if (pinned) {
     const label = routineDisplayIdentity(pinned);
     compare.append(el('span', 'Pinned · ' + label, 'routine-identity'));
@@ -782,6 +781,10 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
   identity.append(source, button('Open declaration', () => {
     const location = data?.source ?? entry;
     showSource(location.id, location.line, entry.release);
+  }, 'link'));
+  identity.append(button('Ask about this routine', () => {
+    const source = { ...entry, ...data?.source };
+    openObjectAssistant(source, entry.release, state.objectExecution);
   }, 'link'));
   const list = el('ol', undefined, 'routine-steps');
   const status = el('p');

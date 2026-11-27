@@ -1,40 +1,45 @@
 'use strict';
 
-function openAssistantSelection(selection, release) {
-  state.assistantArtifact = { ...selection, originView: state.view, release, generation: state.generation };
-  setView('assistant');
+function openRepositoryAssistant() {
+  window.ifsInvestigation.open({ release: state.release, generation: state.generation });
 }
 
 function openArtifactAssistant(file, release) {
-  openAssistantSelection({ id: file.id, label: file.layer + ' · ' + file.path, scope: {} }, release);
+  window.ifsInvestigation.open({ release, generation: state.generation, id: file.id, label: file.layer + ' · ' + file.path });
 }
 
 function openObjectAssistant(item, release, execution = 'source') {
   if (!item.ref || item.ref.endsWith('/')) return openArtifactAssistant(item, release);
-  openAssistantSelection({ id: item.id, label: item.kind + ' ' + item.name + ' · ' + item.layer + ' · ' + item.path + ' · L' + item.line,
-    scope: { ref: item.ref, execution } }, release);
+  window.ifsInvestigation.open({ release, generation: state.generation, id: item.id, ref: item.ref, execution,
+    label: item.kind + ' ' + item.name + ' · ' + item.layer + ' · ' + item.path + ' · L' + item.line });
 }
 
 function openHistoryAssistant({ ticket, hits, total, release, generation, filters }) {
-  if (generation !== state.generation || !hits.length) return;
-  const locations = [...new Set(hits.slice(0, 12).map(hit => hit.id + ':' + hit.line))].join(',');
-  openAssistantSelection({ id: hits[0].id, historyScope: { ...filters }, total, label: ticket ? 'Ticket ' + ticket : 'Selected change comments',
-    scope: { locations, ticket } }, release);
+  if (generation !== state.generation || !ticket) return;
+  const locations = [...new Set(hits.map(hit => hit.id + ':' + hit.line))].join(',');
+  window.ifsInvestigation.open({ release, generation, ticket, ...filters, locations, label: 'Ticket ' + ticket,
+    selectionNote: total == null ? 'Change history is still counting matching comments.' :
+      'Change history found ' + fmt(total) + ' matching comment' + (total === 1 ? '' : 's') + '. ' +
+      fmt(hits.length) + ' location' + (hits.length === 1 ? '' : 's') + ' selected as starting points.' });
 }
 
 async function restoreAssistant(id, release, generation) {
-  const ref = initial.get('ref'), execution = initial.get('execution') || 'source', locations = initial.get('locations');
-  const current = () => state.view === 'assistant' && state.generation === generation && state.release === release;
-  if (locations) {
-    const ticket = initial.get('ticket') || undefined;
-    if (current()) openAssistantSelection({ id, label: ticket ? 'Ticket ' + ticket : 'Selected change comments', scope: { locations, ticket } }, release);
+  const ref = initial.get('ref'), execution = initial.get('execution') || 'source';
+  let selection;
+  if (initial.has('locations') && initial.has('ticket')) {
+    const ticket = initial.get('ticket');
+    selection = { ticket, locations: initial.get('locations'), label: 'Ticket ' + ticket };
   } else if (ref) {
     const { item } = await request(url('/api/object', { ref, execution, limit: 0 }, release));
-    if (current() && item.id === id) openObjectAssistant(item, release, execution);
+    if (item.id === id) selection = { id, ref, execution, label: item.name + ' · ' + item.path };
   } else {
     const { file } = await request(url('/api/artifact', { id, limit: 1 }, release));
-    if (current()) openArtifactAssistant(file, release);
+    selection = { id, label: file.layer + ' · ' + file.path };
   }
+  if (!selection || state.view !== 'assistant' || state.generation !== generation || state.release !== release) return;
+  state.assistantArtifact = { ...selection, release, generation };
+  renderAssistant();
+  if (initial.get('settings') !== 'provider') window.ifsInvestigation.open(state.assistantArtifact);
 }
 
 function modelSettings({ aiProvider: active, aiRevision: revision, aiLocalOnly, token }) {
@@ -124,7 +129,7 @@ function modelSettings({ aiProvider: active, aiRevision: revision, aiLocalOnly, 
     } catch (error) {
       const selection = state.assistantArtifact;
       feedback.replaceChildren(error.message + ' ', anchor('Reopen provider settings', url('/', {
-        view: 'assistant', settings: 'provider', ...(selection?.generation === state.generation && { id: selection.id, ...selection.scope })
+        view: 'assistant', settings: 'provider', ...(selection?.generation === state.generation && { id: selection.id, ref: selection.ref, execution: selection.execution, ticket: selection.ticket, locations: selection.locations })
       }, selection?.release ?? state.release), 'link'));
     }
     finally { busy = false; renderControls(); }
@@ -178,61 +183,18 @@ function modelSettings({ aiProvider: active, aiRevision: revision, aiLocalOnly, 
 
 function renderAssistant() {
   const box = el('div', undefined, 'trace assistant-view');
-  const current = state.assistantArtifact;
-  const selection = current?.generation === state.generation ? current : undefined;
-  const release = selection?.release ?? state.release;
   const info = state.info;
+  const selection = state.assistantArtifact;
+  const actions = el('div', undefined, 'row-actions');
+  actions.append(button('Investigate repository', openRepositoryAssistant, 'primary'));
+  if (selection?.generation === state.generation) {
+    actions.append(button('Ask about ' + selection.label, () => window.ifsInvestigation.open(selection)));
+  }
   const settings = el('section', undefined, 'assistant-settings');
-  settings.append(el('p', 'All Workbench views and maps in this session share one AI provider.'),
-    el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) :
-      'Using the local index. Choose a provider to generate an answer.'),
+  settings.append(el('h3', 'Session provider'),
+    el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) : 'Using the local index. Choose a provider to generate an answer.'),
     modelSettings(info));
-  const picker = indexPicker({ title: 'Source artifact', release, pick: openArtifactAssistant });
+  box.append(el('h2', 'Ask the indexed repository'), actions, settings,
+    indexPicker({ title: 'Source artifact', release: state.release, pick: openArtifactAssistant }));
   $('results').replaceChildren(box);
-  if (!selection) {
-    box.append(el('h2', 'Ask about an indexed artifact'), el('p', 'Choose a file below or open a question from a ticket, declaration or routine. Map Ask starts with the current graph.'),
-      settings, picker);
-    return;
-  }
-  const header = el('header', undefined, 'assistant-heading'), output = el('div');
-  const other = el('details', undefined, 'tool-disclosure');
-  other.append(el('summary', 'Choose another artifact'), picker);
-  box.append(header, settings, output, other);
-  const { id, scope } = selection;
-  const revision = state.generation;
-  const locations = scope.locations?.split(',').length;
-  if (selection.historyScope && scope.ticket) {
-    header.append(button('Back to ticket comments', () => {
-      state.contributorScope = { ...selection.historyScope, generation: revision, release };
-      openChangeHistory(null, release, 'Find a comment', scope.ticket);
-    }, 'link'));
-  } else if (selection.originView === 'routine') {
-    header.append(button('Back to PL/SQL trace', () => setView('routine'), 'link'));
-  } else if (scope.ref) {
-    header.append(button('Back to object', () => {
-      state.objectExecution = scope.execution;
-      setView('objects'); selectObject({ id, ref: scope.ref }, release);
-    }, 'link'));
-  } else if (!scope.locations) {
-    header.append(button('Inspect source artifact', () => { setView('explore'); selectArtifact(id, release); }, 'link'));
-  }
-  header.append(el('h2', selection.label), el('p', [
-    info.releases[release]?.label,
-    locations ? (selection.total > locations ? fmt(locations) + ' of ' + fmt(selection.total) + ' matching comment locations · Different files are sampled first' :
-      fmt(locations) + ' selected comment location' + (locations === 1 ? '' : 's')) + ' · Ticket IDs, authors and dates as written' :
-      scope.ref ? (scope.execution === 'effective' ? 'Effective with Cust' : 'Source layer') + ' · Declaration and up to 12 direct relationships' :
-        'Indexed artifact and related evidence'
-  ].join(' · ')));
-  request(url('/api/artifact-evidence', { id, ...scope }, release)).then(({ evidence }) => {
-    if (!box.isConnected || revision !== state.generation) return;
-    const group = el('details', undefined, 'tool-disclosure'); group.open = !info.aiProvider || Boolean(scope.locations);
-    group.append(el('summary', 'Indexed evidence · ' + evidence.length));
-    const rows = el('ul', undefined, 'detail-list');
-    for (const e of evidence) rows.append(detailRow(el('span', '[' + e.ref + ']'), e.text,
-      button(e.file + ' · L' + e.line, () => showSource(e.artifact, e.line, release, revision), 'link')));
-    group.append(rows);
-    if (info.aiProvider) output.append(askPanel(id, release, true, info, scope));
-    output.append(group);
-    if (!scope.locations) output.append(anchor('Open impact map', url('/map', scope.ref ? scope : { id }, release)));
-  }).catch(error => { if (box.isConnected) output.textContent = error.message; });
 }
