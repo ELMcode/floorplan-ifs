@@ -124,11 +124,11 @@
     if (!item) return null;
     const file = cfg.filesByNode[target];
     const next = drill(target);
-    return { top: true, html: '<div class="sec"><div class="actions">' +
+    return { top: true, html: '<div class="sec ifs-map-inspector-actions"><div class="ifs-map-actions">' +
       (next ? '<a class="btn primary" data-ifs-drill></a>' : '') +
       (file !== undefined ? '<button class="btn ' + (next ? 'soft' : 'primary') + '" data-ifs-source>View source</button>' +
         '<button class="btn soft" data-ifs-editor>Open in VS Code</button><button class="btn soft" data-ifs-walk>Follow file links</button>' : '') +
-      '<button class="btn soft" data-ifs-detail>Open in IFS workbench</button></div><p role="status" data-ifs-source-status></p></div>',
+      '<button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
       bind(el) {
         if (next) {
           const link = el.querySelector('[data-ifs-drill]');

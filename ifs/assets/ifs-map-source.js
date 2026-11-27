@@ -77,11 +77,13 @@
         if (!dialog.open || request !== serial) return;
         path.textContent = data.path;
         status.textContent = 'Lines ' + data.start + '–' + (data.start + data.lines.length - 1) + ' of ' + data.totalLines;
+        dialog.style.setProperty('--ifs-source-digits', Math.max(4, String(data.totalLines).length) + 'ch');
         for (const [index, value] of data.lines.entries()) {
-          const row = document.createElement('span'), number = document.createElement('span');
+          const row = document.createElement('span'), number = document.createElement('span'), text = document.createElement('span');
           number.className = 'ifs-line-number';
           number.textContent = String(data.start + index);
-          row.append(number, document.createTextNode(value));
+          text.textContent = value;
+          row.append(number, text);
           if (data.start + index === data.line) row.setAttribute('aria-current', 'location');
           code.append(row);
         }

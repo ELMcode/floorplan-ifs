@@ -288,8 +288,13 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 .relation-index { color:var(--text-2); background:transparent; border:0; padding:4px 0; text-decoration:underline; text-underline-offset:3px; cursor:pointer; font:inherit; }
 .relation-index-list { max-height:42vh; overflow:auto; margin-top:8px; }
 .relation-index-list .rd { display:block; overflow:visible; overflow-wrap:anywhere; }
-.ifs-stats { grid-template-columns:repeat(auto-fit,minmax(78px,1fr)); }
-.ifs-stats b { overflow-wrap:anywhere; }
+.ifs-stats { margin: 0; padding: 2px 12px; border-radius: var(--r-ctl); background: rgba(var(--ink), .04); }
+.ifs-stats-overview { margin-top: 14px; }
+#panel [data-ifs-metrics] { padding-top: 12px; }
+.ifs-stats > div { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; gap: 12px; padding-block: 6px; }
+.ifs-stats > div + div { border-block-start: 1px solid var(--hair); }
+.ifs-stats dt { color: var(--text-2); font-size: 12px; }
+.ifs-stats dd { margin: 0; text-align: end; white-space: nowrap; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); background: rgba(var(--ink), .05); border-radius: 999px; padding: 3px 10px; }
 .callout { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: var(--warn-bg); color: var(--warn-text); font-size: 13px; line-height: 1.55; }
@@ -1691,9 +1696,9 @@ function systemsSection(tops) {
 }
 
 function ifsStats(stats, overview = false) {
-  const metric = (value, label) => Number.isSafeInteger(value) ? `<div><b>${value.toLocaleString('en-US')}</b><span>${label}</span></div>` : '';
+  const metric = (value, label) => Number.isSafeInteger(value) ? `<div><dt>${label}</dt><dd>${value.toLocaleString('en-US')}</dd></div>` : '';
   const objects = ifsLevel === 'objects';
-  return `<div class="stats ifs-stats">${metric(stats.files, objects ? 'source files' : 'files')}${overview || !objects ? metric(stats.loc, objects ? 'lines in source files' : 'source lines') : ''}${metric(stats.projectionFiles, 'projection files')}</div>`;
+  return `<dl class="ifs-stats${overview ? ' ifs-stats-overview' : ''}">${metric(stats.files, objects ? 'source files' : 'files')}${overview || !objects ? metric(stats.loc, objects ? 'lines in source files' : 'source lines') : ''}${metric(stats.projectionFiles, 'projection files')}</dl>`;
 }
 
 function overviewPanel() {
@@ -1778,7 +1783,7 @@ function itemPanel(item, viaConnector) {
     if (n?.paths?.length || i.d) html += pathBox(i.d ? i.d.path + '/' : n.paths.join('  '));
     if (actions.length) html += `<div class="actions">${actions.join('')}</div>`;
     html += '</div>';
-    if (ifsLevel && s) html += `<div class="sec">${ifsStats(s)}</div>`;
+    if (ifsLevel && s) html += `<div class="sec" data-ifs-metrics>${ifsStats(s)}</div>`;
     else if (s?.files) {
       const langs = Object.entries(n?.stats.langs || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
       const tot = langs.reduce((a, [, v]) => a + v, 0) || 1;
