@@ -84,13 +84,13 @@ node ifs/query.mjs --port 47917 trace Customer_Order_API.Get --layer Core
 node ifs/query.mjs --port 47917 findings --layer touched
 ```
 
-## Ask & AI
+## Ask AI
 
-Open **Ask** from an IFS map, or from the ticket, component, artifact or object you are inspecting in the Workbench. The same side panel opens beside your selection. For example, select a ticket in **Change history**, open **Ask about this ticket**, then ask which files its change affected. Follow a citation to its exact source line and return to the conversation.
+Open **Ask AI** in the Workbench header or use Ask from an IFS map. In **Change history**, **Ask about this ticket** adds the ticket to the conversation. File and object actions work the same way. Use **Add context** to find a file or folder by name or path. Remove a selection from the chat using its × button. On desktop, continue using the Workbench with the panel open. Closing it keeps the conversation available on that page.
 
-The selection gives the assistant a starting point. It can look up other files, symbols and callers anywhere in the selected release, including other components and layers. A quoted phrase requests a literal source search. The panel reports search coverage and limits. A ticket can reference several changes. A matching comment establishes what is written in source, and additional evidence is needed to establish runtime behavior.
+The selection gives the assistant a starting point. It can look up other files, symbols and callers in the release, including across components and layers. A quoted phrase requests a literal source search. The reply links to its source lines. Expand **More sources** or **Repository searches** when available to inspect additional evidence.
 
-**Ask & AI** controls the provider for the Workbench and its maps for this server session. With no model connected, Ask returns indexed facts and source locations. The original Floorplan viewer remains available for standalone maps.
+**AI settings** controls the provider for the Workbench and its maps for this server session. With no model connected, Ask returns repository results and source locations. Switching providers preserves any draft and starts a fresh conversation.
 
 | Provider | Setup |
 | --- | --- |

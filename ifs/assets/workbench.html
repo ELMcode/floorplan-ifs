@@ -25,7 +25,7 @@
   <script defer src="/finding-guidance.js"></script>
   <script defer src="/workbench.js"></script>
 </head>
-<body>
+<body class="ifs-workbench">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="6" height="5" rx="1.2"/><rect x="14.5" y="14.5" width="6" height="5" rx="1.2"/><path d="M6.5 9.5v4a3.5 3.5 0 0 0 3.5 3.5h4.5"/></symbol>
@@ -51,6 +51,7 @@
     <div class="mast-actions">
       <label class="release-control"><span>Release</span><select id="release" aria-label="Active release" disabled></select></label>
       <button id="engines" class="btn soft engine-control" type="button" aria-haspopup="dialog"><span class="status-dot" aria-hidden="true"></span><span>IFS engines</span></button>
+      <button id="investigate-repo" class="btn soft" type="button" aria-haspopup="dialog" hidden>Ask AI</button>
       <button id="workbench-theme" class="btn icon" type="button" aria-label="Theme"><svg class="i" aria-hidden="true"><use href="#i-auto"></use></svg></button>
       <span id="theme-status" class="sr-only" role="status"></span>
     </div>
@@ -59,7 +60,6 @@
     <section class="hero" aria-labelledby="title">
       <div><h1 id="title">IFS Cloud workbench</h1><p id="summary" role="status">Preparing the local index…</p></div>
       <div class="hero-actions">
-        <button id="investigate-repo" class="btn soft" type="button" aria-haspopup="dialog" hidden><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>Ask the repository</button>
         <a class="btn soft" href="/graph-exchange"><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open saved graph</a>
         <button id="cancel-scan" class="btn soft" type="button" hidden>Cancel scan</button>
         <a id="components-map" class="btn primary" hidden><svg class="i" aria-hidden="true"><use href="#i-map"></use></svg>Open component map<svg class="i" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
@@ -93,7 +93,7 @@
           <button class="btn" type="button" data-view="issues" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="#i-find"></use></svg>Findings</button>
           <button class="btn" type="button" data-view="trace" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-path"></use></svg>Dependency paths</button>
           <button class="btn" type="button" data-view="routine" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-trace"></use></svg>PL/SQL trace</button>
-          <button class="btn" type="button" data-view="assistant" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>Ask &amp; AI</button>
+          <button class="btn" type="button" data-view="assistant" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-search"></use></svg>AI settings</button>
         </div>
         <div class="nav-group" role="group" aria-label="Plan and verify">
           <div class="nav-label" aria-hidden="true">Plan &amp; verify</div>

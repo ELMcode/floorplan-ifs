@@ -205,6 +205,6 @@
     }
     return { title: source.name + ' dependencies', steps };
   }
-  map.setAskProvider('Repository investigation', guidedFlow, investigate);
+  map.setAskProvider('Ask AI', guidedFlow, investigate);
   map.refreshPanel();
 })();

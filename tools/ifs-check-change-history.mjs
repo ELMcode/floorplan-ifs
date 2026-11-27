@@ -88,9 +88,9 @@ try {
   await results.getByRole('button', { name: 'Previous matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
   await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  const drawer = page.getByRole('dialog', { name: 'Repository investigation' });
-  await drawer.getByText(/632 matching comments.*12 locations selected/).waitFor();
-  await drawer.getByRole('link', { name: /Extra51-Cust\.plsql · L3/ }).first().waitFor();
+  const drawer = page.getByRole('dialog', { name: 'Ask AI' });
+  await drawer.getByRole('button', { name: 'Remove Ticket QA-234' }).waitFor();
+  assert.equal(await drawer.locator('.inv-turn').count(), 0);
   assert.equal(await tab.getAttribute('aria-pressed'), 'true');
   if (process.env.FLOORPLAN_TICKET_AI_SCREENSHOT) {
     await page.evaluate(() => scrollTo(0, 0));
@@ -103,7 +103,9 @@ try {
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
   await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  await drawer.getByRole('heading', { name: 'Ticket QA-123', exact: true }).waitFor();
+  await drawer.getByRole('button', { name: 'Remove Ticket QA-123' }).waitFor();
+  await drawer.getByLabel('Your question').fill('Which file mentions this ticket?');
+  await drawer.getByRole('button', { name: 'Ask', exact: true }).click();
   await drawer.getByRole('link', { name: /Sample-Cust\.plsql · L3/ }).first().waitFor();
   await drawer.getByRole('button', { name: 'Close investigation' }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();

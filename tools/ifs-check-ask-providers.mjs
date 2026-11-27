@@ -48,10 +48,10 @@ try {
   const draft = 'Explain the selected artifact.';
   await map.locator('#ask-input').fill(draft);
   await map.locator('#ask-send').click();
-  const drawer = map.getByRole('dialog', { name: 'Repository investigation' });
+  const drawer = map.getByRole('dialog', { name: 'Ask AI' });
   const composer = drawer.getByLabel('Your question');
   const send = drawer.getByRole('button', { name: 'Ask', exact: true });
-  await drawer.getByText('Local index · No AI provider connected').waitFor();
+  await drawer.getByText('No AI provider selected').waitFor();
   await drawer.getByText('Continue in Codex or Claude').click();
   await drawer.getByText(/ifs\/assistant-mcp\.mjs.*--port/).waitFor();
   await drawer.getByText('Continue in Codex or Claude').click();
@@ -76,7 +76,7 @@ try {
   await page.getByLabel('Model ID', { exact: true }).fill('fixture-manual');
   await page.getByRole('button', { name: 'Use this provider' }).click();
   await page.getByText('Session provider · fixture-manual at ' + endpoint, { exact: true }).waitFor();
-  await map.getByText(/Ask sends.*fixture-manual/).waitFor();
+  await map.getByText(/^fixture-manual at/).waitFor();
   assert.equal(await composer.inputValue(), draft);
   assert.deepEqual(await mapState(), original);
   await page.getByRole('button', { name: /^Ask about Core/ }).click();
@@ -96,7 +96,7 @@ try {
   await page.getByLabel('Discovered models').waitFor();
   await page.getByRole('button', { name: 'Use this provider' }).click();
   await page.getByText(/Session provider · fixture-listed at 127\.0\.0\.1/).waitFor();
-  await map.getByText(/Ask sends.*fixture-listed at 127\.0\.0\.1/).waitFor();
+  await map.getByText(/^fixture-listed at 127\.0\.0\.1/).waitFor();
   assert.equal(calls.filter(call => call.url === '/v1/chat/completions' && !call.planning).length, 1);
   assert.equal(await composer.inputValue(), draft);
   assert.deepEqual(await mapState(), original);
@@ -105,10 +105,10 @@ try {
   assert.equal(calls.filter(call => call.url === '/v1/chat/completions' && !call.planning).length, 2);
   await page.getByText('Change AI provider', { exact: true }).click();
   await page.getByRole('button', { name: 'Disconnect provider' }).click();
-  await page.getByText(/Using the local index/).waitFor();
+  await page.getByText(/Choose the provider for Ask AI/).waitFor();
   await page.getByRole('button', { name: /^Ask about Core/ }).waitFor();
-  assert.equal(await page.getByLabel('Your question').count(), 0);
-  await drawer.getByText('Local index · No AI provider connected').waitFor();
+  assert.equal(await page.getByLabel('Your question').isVisible(), false);
+  await drawer.getByText('No AI provider selected').waitFor();
   await composer.fill(draft);
   // A different client changes the server without notifying this tab. The first submit must stop at the destination check.
   const configure = async data => {
@@ -122,8 +122,8 @@ try {
     await route.continue();
   }, { times: 1 });
   await send.evaluate(node => node.click());
-  await map.getByText(/The session provider changed/).waitFor();
-  await map.getByText(/Ask sends.*fixture-final/).waitFor();
+  await map.getByText(/Provider changed/).waitFor();
+  await map.getByText(/^fixture-final at/).waitFor();
   assert.equal(await composer.inputValue(), draft);
   assert.equal(calls.filter(call => call.url === '/v1/chat/completions' && !call.planning).length, 2);
   const completed = map.waitForResponse(r => new URL(r.url()).pathname === '/api/investigate' && r.status() === 200);
@@ -132,7 +132,7 @@ try {
   assert.equal(calls.filter(call => call.url === '/v1/chat/completions' && !call.planning).length, 3);
   await configure({ action: 'disconnect' });
   await map.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await drawer.getByText('Local index · No AI provider connected').waitFor();
+  await drawer.getByText('No AI provider selected').waitFor();
   console.log('Provider setup, disclosure, draft-preserving synchronization, stale submission, evidence citations and export passed.');
 } finally {
   await browser?.close();

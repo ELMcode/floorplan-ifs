@@ -290,6 +290,8 @@ function investigate() {
   if (file) {
     scope.id = objectMode ? file.artifactId : file.id;
     scope.label = basename(file);
+    scope.path = file.layer + ' · ' + file.path;
+    scope.line = file.line;
     if (objectMode && file.ref && !file.ref.endsWith('/')) {
       scope.ref = file.ref;
       scope.execution = 'source';
@@ -317,8 +319,6 @@ function renderDetails() {
   $('path').textContent = file.path + (file.line ? ' · L' + file.line : '');
   const local = { release: graph.release, generation: graph.generation };
   const artifact = objectMode ? file.artifactId : selected;
-  const objectScope = objectMode && file.ref && !file.ref.endsWith('/');
-  $('ask-selection').textContent = objectScope ? 'Ask about this object' : 'Ask about this file';
   $('impact').href = nav.child(local, { id: artifact, direction: 'both' }, { s: 'n:artifact-' + artifact });
   nav.bindSource($('selection'), local, artifact, file.line || 1);
   if (objectMode) {
@@ -495,7 +495,6 @@ async function start() {
   $('find-form').addEventListener('submit', find);
   $('ask-map').onclick = investigate;
   $('ask-map').disabled = false;
-  $('ask-selection').onclick = investigate;
   $('clear').onclick = () => { select(undefined); viewport.focus(); };
   $('declarations').ontoggle = () => { if ($('declarations').open) loadDeclarations(); };
   $('focus-links').onclick = () => {

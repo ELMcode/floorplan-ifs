@@ -161,7 +161,7 @@ function renderChangeHistory() {
   const previous = button('Previous matches', () => showMatches(offset - pageSize));
   const next = button('Next matches', () => showMatches(offset + pageSize));
   const ask = button('Ask about this ticket', () => openHistoryAssistant({ ticket: filter.ticket,
-    hits: [...firstInFile.values(), ...additional].slice(0, 12), total: nextComment ? undefined : matchingComments, release, generation, filters }));
+    hits: [...firstInFile.values(), ...additional].slice(0, 12), release, generation, filters }));
   retry.hidden = ask.hidden = paging.hidden = true;
   paging.append(previous, range, next);
   comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment matches'));

@@ -5,22 +5,21 @@ function openRepositoryAssistant() {
 }
 
 function openArtifactAssistant(file, release) {
-  window.ifsInvestigation.open({ release, generation: state.generation, id: file.id, label: file.layer + ' · ' + file.path });
+  window.ifsInvestigation.open({ release, generation: state.generation, id: file.id,
+    label: file.path.split('/').at(-1), path: file.layer + ' · ' + file.path, line: file.line });
 }
 
 function openObjectAssistant(item, release, execution = 'source') {
   if (!item.ref || item.ref.endsWith('/')) return openArtifactAssistant(item, release);
   window.ifsInvestigation.open({ release, generation: state.generation, id: item.id, ref: item.ref, execution,
-    label: item.kind + ' ' + item.name + ' · ' + item.layer + ' · ' + item.path + ' · L' + item.line });
+    label: item.name, path: item.layer + ' · ' + item.path, line: item.line });
 }
 
-function openHistoryAssistant({ ticket, hits, total, release, generation, filters }) {
+function openHistoryAssistant({ ticket, hits, release, generation, filters }) {
   if (generation !== state.generation || !ticket) return;
   const locations = [...new Set(hits.map(hit => hit.id + ':' + hit.line))].join(',');
-  window.ifsInvestigation.open({ release, generation, ticket, ...filters, locations, label: 'Ticket ' + ticket,
-    selectionNote: total == null ? 'Change history is still counting matching comments.' :
-      'Change history found ' + fmt(total) + ' matching comment' + (total === 1 ? '' : 's') + '. ' +
-      fmt(hits.length) + ' location' + (hits.length === 1 ? '' : 's') + ' selected as starting points.' });
+  const references = [...new Set(hits.filter(hit => hit.path).map(hit => hit.layer + ' · ' + hit.path + ':' + hit.line))].slice(0, 8);
+  window.ifsInvestigation.open({ release, generation, ticket, ...filters, locations, references, label: 'Ticket ' + ticket });
 }
 
 async function restoreAssistant(id, release, generation) {
@@ -186,15 +185,14 @@ function renderAssistant() {
   const info = state.info;
   const selection = state.assistantArtifact;
   const actions = el('div', undefined, 'row-actions');
-  actions.append(button('Investigate repository', openRepositoryAssistant, 'primary'));
   if (selection?.generation === state.generation) {
     actions.append(button('Ask about ' + selection.label, () => window.ifsInvestigation.open(selection)));
   }
   const settings = el('section', undefined, 'assistant-settings');
   settings.append(el('h3', 'Session provider'),
-    el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) : 'Using the local index. Choose a provider to generate an answer.'),
+    el('p', info.aiProvider ? 'Session provider · ' + aiDestination(info.aiProvider) : 'Choose the provider for Ask AI in the Workbench and maps.'),
     modelSettings(info));
-  box.append(el('h2', 'Ask the indexed repository'), actions, settings,
-    indexPicker({ title: 'Source artifact', release: state.release, pick: openArtifactAssistant }));
+  box.append(settings);
+  if (actions.childElementCount) box.append(actions);
   $('results').replaceChildren(box);
 }
