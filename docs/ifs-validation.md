@@ -21,9 +21,9 @@ The project uses the performance figures published by IFS Dependency Map as cont
 
 The complete suite passed 499 tests on Node.js 25.9.0. All 11 IFS tests also passed on Node.js 18.20.8.
 
-The Node tests cover the original Floorplan scan/build/query/agent flows and the IFS layer model, fragment naming and scope, cache reuse and invalidation, comparison, source alignment, line evidence, local HTTP boundaries and the loopback AI contract.
+The Node tests covered the original Floorplan scan/build/query/agent flows and the IFS layer model, fragment naming and scope, cache reuse and invalidation, comparison, source alignment, line evidence and local HTTP boundaries.
 
-Browser checks used synthetic projects. They exercised release selection, filtered artifact results, inspection, source excerpts, exact diff lines, a directed path, an ELK impact map, a reindex from cache and navigation back to the workbench. The workbench and graph issued only loopback requests. The local AI contract was exercised with a mock completion service. Oracle and a live inference model were outside this validation.
+Browser checks used synthetic projects. They exercised release selection, filtered artifact results, inspection, source excerpts, exact diff lines, a directed path, an ELK impact map, a reindex from cache and navigation back to the workbench. The workbench and graph issued only loopback requests. Oracle execution was outside this validation.
 
 ## Reproduce
 

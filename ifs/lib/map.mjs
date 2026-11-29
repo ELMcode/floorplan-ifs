@@ -190,11 +190,11 @@ export function renderIfsMap(index, release, generation, options) {
       release, generation, label: index.label, component: fileScope?.component ?? options.component, layer: options.layer, fileScope, architecture } })
   };
   return renderMap(graph, { policy: offline ? 'export' : 'local',
-    styles: offline ? [] : [new URL('../assets/ifs-map-source.css', import.meta.url), new URL('../assets/investigation-drawer.css', import.meta.url)],
+    styles: offline ? [] : [new URL('../assets/ifs-map-source.css', import.meta.url), new URL('../assets/assistant-context.css', import.meta.url)],
     extensions: ['ui/05-theme.js', 'ui/10-glossary.js', 'ui/40-tour.js', ...(offline ? [] : [
       new URL('../assets/ifs-map-source.js', import.meta.url), new URL('../assets/ifs-map-walk.js', import.meta.url),
       new URL('../assets/ifs-map-neighbors.js', import.meta.url), ...(architecture ? [layersExtension] : []),
-      new URL('../assets/ai-destination.js', import.meta.url), new URL('../assets/investigation-drawer.js', import.meta.url), extension,
+      new URL('../assets/assistant-context.js', import.meta.url), extension,
       new URL('../assets/ifs-map-appearance.js', import.meta.url),
     ])] });
 }

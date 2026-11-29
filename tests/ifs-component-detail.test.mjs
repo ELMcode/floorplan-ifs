@@ -150,6 +150,7 @@ test('component details lazily load keyboard tabs and restore filter, release an
     statusLayer: layer => create('span', layer),
     anchor: (caption, href) => Object.assign(create('a', caption), { href }),
     button: (caption, click) => Object.assign(create('button', caption), { click }),
+    copyContextButton: selection => Object.assign(create('button', 'Copy context'), { selection }),
     url: (route, options, release) => route + '?' + new URLSearchParams({ release, generation: 7,
       ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) }),
     fillTable(columns, rows) {

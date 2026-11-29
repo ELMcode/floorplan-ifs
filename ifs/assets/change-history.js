@@ -160,9 +160,11 @@ function renderChangeHistory() {
   const range = el('span'), paging = el('div', undefined, 'row-actions history-paging');
   const previous = button('Previous matches', () => showMatches(offset - pageSize));
   const next = button('Next matches', () => showMatches(offset + pageSize));
-  const ask = button('Ask about this ticket', () => openHistoryAssistant({ ticket: filter.ticket,
-    hits: [...firstInFile.values(), ...additional].slice(0, 12), release, generation, filters }));
-  retry.hidden = ask.hidden = paging.hidden = true;
+  const copy = copyContextButton(() => ({
+    release, generation, ticket: filter.ticket, ...filters,
+    locations: [...firstInFile.values(), ...additional].slice(0, 12).map(hit => hit.id + ':' + hit.line).join(',')
+  }));
+  retry.hidden = copy.hidden = paging.hidden = true;
   paging.append(previous, range, next);
   comments.append(el('h2', file ? 'Change comments in this file' : 'Source comment matches'));
   if (!file) comments.append(form);
@@ -173,7 +175,7 @@ function renderChangeHistory() {
     includeCore.addEventListener('change', () => { filters.layer = includeCore.checked ? 'all' : 'Cust'; start({}); });
     comments.append(choice);
   }
-  comments.append(resultStatus, retry, ask, results, paging);
+  comments.append(resultStatus, retry, copy, results, paging);
   const pageSize = 25;
   let number = 0, offset = 0, display = 0, nextComment, totals, filter = {};
   const firstInFile = new Map(), additional = [];
@@ -185,7 +187,7 @@ function renderChangeHistory() {
     totals = { unavailable: 0, oversized: 0, comparisonUnavailable: 0 };
     matchingComments = 0; offset = 0; chunks = []; cache = new Map(); visible = new Map();
     firstInFile.clear(); additional.length = 0;
-    retry.hidden = paging.hidden = true; ask.hidden = !criteria.ticket;
+    retry.hidden = paging.hidden = true; copy.hidden = !criteria.ticket;
     results.replaceChildren(); selectedTab(); scanComments();
   }
   function chooseComment(criteria, value) {
@@ -279,7 +281,7 @@ function renderChangeHistory() {
           updatePaging();
         }
         nextComment = page.next;
-        ask.hidden = !filter.ticket;
+        copy.hidden = !filter.ticket;
         const criteria = filter.author ? ' by ' + filter.author : filter.ticket ? ' for ' + filter.ticket : '';
         resultStatus.textContent = historyCount(matchingComments, 'matching comment') + criteria +
           ' · ' + coverage(page, totals) + (nextComment ? ' · Searching…' : ' · Scan complete.');

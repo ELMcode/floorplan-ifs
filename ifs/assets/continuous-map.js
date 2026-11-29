@@ -284,13 +284,12 @@ async function loadDeclarations(offset = 0) {
   } catch (error) { if (request === declarationRequest) list.textContent = error.message; }
 }
 
-function investigate() {
+function copyMapContext() {
   const file = byId.get(selected);
   const scope = { release: graph.release, generation: graph.generation };
   if (file) {
     scope.id = objectMode ? file.artifactId : file.id;
     scope.label = basename(file);
-    scope.path = file.layer + ' · ' + file.path;
     scope.line = file.line;
     if (objectMode && file.ref && !file.ref.endsWith('/')) {
       scope.ref = file.ref;
@@ -305,7 +304,7 @@ function investigate() {
     const layer = address.searchParams.get('layer');
     if (layer) scope.layer = layer;
   }
-  window.ifsInvestigation.open(scope);
+  window.ifsAssistantContext.open(scope);
 }
 
 function renderDetails() {
@@ -493,8 +492,8 @@ async function start() {
   $('peers').addEventListener('scroll', renderPeers, { passive: true });
   $('peers').addEventListener('keydown', navigatePeer);
   $('find-form').addEventListener('submit', find);
-  $('ask-map').onclick = investigate;
-  $('ask-map').disabled = false;
+  $('copy-map-context').onclick = copyMapContext;
+  $('copy-map-context').disabled = false;
   $('clear').onclick = () => { select(undefined); viewport.focus(); };
   $('declarations').ontoggle = () => { if ($('declarations').open) loadDeclarations(); };
   $('focus-links').onclick = () => {

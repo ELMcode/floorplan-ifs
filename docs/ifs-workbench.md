@@ -84,48 +84,15 @@ node ifs/query.mjs --port 47917 trace Customer_Order_API.Get --layer Core
 node ifs/query.mjs --port 47917 findings --layer touched
 ```
 
-## Ask AI
+## Copy context
 
-Open **Ask AI** in the Workbench header or use Ask from an IFS map. In **Change history**, **Ask about this ticket** adds the ticket to the conversation. File and object actions work the same way. Use **Add context** to find a file or folder by name or path. Remove a selection from the chat using its × button. On desktop, continue using the Workbench with the panel open. Closing it keeps the conversation available on that page.
+Open **Copy context** in the Workbench or on a live IFS map. Start from the workspace or from the ticket, file, or object you want to investigate. Under **Git repository paths**, choose which Core and Cust roots to include for each relevant release. The preview lists the checked roots by absolute path. It identifies selected locations by layer, root-relative file path and source line when available.
 
-The selection gives the assistant a starting point. It can look up other files, symbols and callers in the release, including across components and layers. A quoted phrase requests a literal source search. The reply links to its source lines. Expand **More sources** or **Repository searches** when available to inspect additional evidence.
+Select **Incoming references** to include callers and other dependents, or **Outgoing references** to include dependencies. You can include both directions. Use **Load more references** to add pages of indexed evidence when available. **Explore selected repositories** is enabled by default and asks the receiving tool to search the chosen roots. Clear it to focus on the listed locations. Use **Question (optional)** to add what you want it to investigate.
 
-**AI settings** controls the provider for the Workbench and its maps for this server session. With no model connected, Ask returns repository results and source locations. Switching providers preserves any draft and starts a fresh conversation.
+Review the **Clipboard preview** and select **Copy context** to put the text on your clipboard. Paste it into the coding tool or assistant session you want to use.
 
-| Provider | Setup |
-| --- | --- |
-| Local server | Start a trusted local inference service. Enter its loopback port, list its models and select one. |
-| Codex CLI | Install and sign in to Codex on this computer. Select Codex in the workbench. Leave the model blank for the CLI default, or enter a supported model. |
-| Claude Code CLI | Install and sign in to Claude Code on this computer. Select Claude Code and use its default or an explicit model. |
-| Custom server | Enter an OpenAI-compatible API base URL such as `http://inference-host:8080/v1` or your HTTPS gateway. Optionally enter a Bearer API key. Discover models or enter the model ID directly if the server only supports chat completions. |
-
-Local startup from the command line remains available.
-
-```powershell
-llama-server -m 'D:\models\model.gguf' --alias ifs-local --host 127.0.0.1 --port 8088
-npm.cmd run ifs -- --config '..\ifs-workspace.local.json' --local-ai-port 8088
-```
-
-### How an investigation runs
-
-Floorplan searches the local index. The chosen provider can request up to two additional searches before answering. The local and custom HTTP modes call the selected model server's OpenAI-compatible chat completions endpoint. The server only needs to generate text. Floorplan interprets its search requests, reads the index and returns evidence. The Codex and Claude Code options run the installed CLI noninteractively with its existing sign-in. Each invocation uses an isolated directory. This workflow supports investigation and follow-up questions. Editing a working copy belongs in the developer's own coding session.
-
-Local inference can use short source excerpts and change-comment text. For custom servers and CLIs, Floorplan sends questions, recent conversation and indexed facts such as release names, identifiers, basenames, signatures and line numbers. Files and comment bodies stay on the Workbench host. Information typed into a question can itself be confidential. Choose a destination authorized for the workspace. Use HTTPS when sending a prompt or credential to a remote server. The provider settings and custom key live in server memory for this session. Workspace administrators can require inference on this computer with the top-level JSON property `"aiLocalOnly": true` or the `--local-ai-only` startup option.
-
-Evidence IDs apply to one answer. Select a citation to inspect its indexed line. If the model omits citations or returns unsupported claims detected by the verifier, the panel can show the evidence directly. Read the cited source to judge the interpretation. The search is bounded, and coverage flags indicate incomplete searches or skipped files.
-
-### Continue in Codex or Claude Code
-
-Expand **Continue in Codex or Claude** to prepare and review a compact text summary. Copy it into your own coding session to continue from the release, selection, four most recent questions and cited source locations. Review any text you entered before sharing the summary. The clipboard changes only when you select **Copy reviewed context**. You control the repository, permissions and provider in the receiving session.
-
-For workspaces that allow external assistants, an optional read-only MCP bridge lets a client request fresh evidence. Start the Workbench on a known port and register the local script in the client you intend to use. Replace the example script path and port with yours. Run each command only for the client you want to configure.
-
-```powershell
-codex mcp add floorplan-ifs -- node "C:\Tools\Floorplan-IFS\ifs\assistant-mcp.mjs" --port 47917
-claude mcp add --transport stdio --scope local floorplan-ifs -- node "C:\Tools\Floorplan-IFS\ifs\assistant-mcp.mjs" --port 47917
-```
-
-The bridge connects to the running Workbench on loopback. Ask the client to call `ifs_releases`, then `ifs_investigate` with the selected release, generation and ticket or symbol. It returns indexed metadata and file locations. Local-only workspaces block bridge access. Restart the bridge after restarting the Workbench. [Floorplan privacy](privacy-and-security.md) · [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+The dependency list comes from the local index. It can omit unsupported, unresolved or unindexed references, and the preview shows coverage limits where available. The requested investigation scope guides the receiving tool. Its own workspace settings and permissions determine what it can read. Review the paths, evidence and question before sharing them. Saved offline HTML maps remain navigable from their embedded graph. [Privacy and security](privacy-and-security.md)
 
 ## Local change history
 

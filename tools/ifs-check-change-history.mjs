@@ -87,27 +87,26 @@ try {
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L29$/ }).waitFor();
   await results.getByRole('button', { name: 'Previous matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
-  await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  const drawer = page.getByRole('dialog', { name: 'Ask AI' });
-  await drawer.getByRole('button', { name: 'Remove Ticket QA-234' }).waitFor();
-  assert.equal(await drawer.locator('.inv-turn').count(), 0);
+  await results.getByRole('button', { name: 'Copy context' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Copy context for an assistant' });
+  await drawer.getByRole('button', { name: 'Copy context', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('#ac-text')?.value.includes('QA-234'));
+  assert.match(await drawer.getByLabel('Clipboard preview').inputValue(), /QA-234/);
   assert.equal(await tab.getAttribute('aria-pressed'), 'true');
-  if (process.env.FLOORPLAN_TICKET_AI_SCREENSHOT) {
+  if (process.env.FLOORPLAN_TICKET_CONTEXT_SCREENSHOT) {
     await page.evaluate(() => scrollTo(0, 0));
-    await page.screenshot({ path: process.env.FLOORPLAN_TICKET_AI_SCREENSHOT, animations: 'disabled' });
+    await page.screenshot({ path: process.env.FLOORPLAN_TICKET_CONTEXT_SCREENSHOT, animations: 'disabled' });
   }
-  await drawer.getByRole('button', { name: 'Close investigation' }).click();
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   await ticketsTab.click();
   await results.getByRole('button', { name: 'QA-123', exact: true }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
-  await results.getByRole('button', { name: 'Ask about this ticket' }).click();
-  await drawer.getByRole('button', { name: 'Remove Ticket QA-123' }).waitFor();
-  await drawer.getByLabel('Your question').fill('Which file mentions this ticket?');
-  await drawer.getByRole('button', { name: 'Ask', exact: true }).click();
-  await drawer.getByRole('link', { name: /Sample-Cust\.plsql · L3/ }).first().waitFor();
-  await drawer.getByRole('button', { name: 'Close investigation' }).click();
+  await results.getByRole('button', { name: 'Copy context' }).click();
+  await page.waitForFunction(() => document.querySelector('#ac-text')?.value.includes('QA-123'));
+  assert.match(await drawer.getByLabel('Clipboard preview').inputValue(), /Sample-Cust\.plsql:3/);
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await results.getByLabel('History layer').inputValue(), 'Cust');
   assert.equal(await results.getByLabel('Ticket or author').inputValue(), 'QA-123');
@@ -231,7 +230,7 @@ try {
   await results.getByText('ticket: QA-111', { exact: true }).waitFor();
   await results.getByRole('button', { name: 'Open ticket QA-111' }).click();
   await results.getByText(/1 matching comment for QA-111.*Scan complete/).waitFor();
-  await results.getByRole('button', { name: 'Ask about this ticket' }).waitFor();
+  await results.getByRole('button', { name: 'Copy context' }).waitFor();
   await page.getByRole('button', { name: 'Explore', exact: true }).click();
   await page.locator('#search').fill('Sample');
   await page.getByRole('button', { name: filename, exact: true }).click();

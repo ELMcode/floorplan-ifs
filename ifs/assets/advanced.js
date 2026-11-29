@@ -212,7 +212,7 @@ async function selectObject(item, release = state.release, options = {}) {
     const controls = el('div', undefined, 'controls');
     controls.append(button('Evidence', () => showSource(item.id, item.line, release)),
       button('Inspect file', () => selectArtifact(item.id, release)),
-      button('Ask about this object', () => openObjectAssistant(item, release, execution)),
+      copyContextButton({ release, ref: item.ref, execution }),
       anchor('Open object map', url('/map', { ref: item.ref, direction: 'both', execution }, release), 'button primary'));
     if (executable(item)) controls.append(button('Trace routine', () => openRoutine(item, release)));
     const area = el('section');
@@ -782,10 +782,10 @@ function renderRoutinePanel(panel, entry, current, root, ancestors) {
     const location = data?.source ?? entry;
     showSource(location.id, location.line, entry.release);
   }, 'link'));
-  identity.append(button('Ask about this routine', () => {
-    const source = { ...entry, ...data?.source };
-    openObjectAssistant(source, entry.release, state.objectExecution);
-  }, 'link'));
+  identity.append(copyContextButton(() => {
+    const { id, ref, line } = { ...entry, ...data?.source };
+    return { release: entry.release, id, ref, line, execution: state.objectExecution };
+  }));
   const list = el('ol', undefined, 'routine-steps');
   const status = el('p');
   status.setAttribute('role', 'status');

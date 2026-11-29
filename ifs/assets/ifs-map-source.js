@@ -122,12 +122,5 @@
     editor.onclick = open;
   }
 
-  // Keep the investigation and its conversation open beneath the numbered source.
-  if (typeof document !== 'undefined') document.addEventListener('ifs-investigation-source', event => {
-    const { release, generation, id, line } = event.detail;
-    event.preventDefault();
-    preview({ release, generation }, id, line);
-  });
-
   window.ifsMapNavigation = { mapUrl, parent, parentLabel, child, bindSource, preview };
 })();

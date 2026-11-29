@@ -19,6 +19,7 @@ class Element {
     this.handlers = {};
   }
   append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(type, fn) { this.handlers[type] = fn; }
@@ -39,6 +40,7 @@ function dialogModel(request) {
     state: { release: 1, generation: 19, sourceRequest: 0 },
     $: id => nodes[id], el, request, URLSearchParams,
     anchor: (title, href) => Object.assign(el('a', title), { href }),
+    copyContextButton: selection => Object.assign(el('button', 'Copy context'), { selection }),
   });
   vm.runInContext(workbench.slice(workbench.indexOf('function option('), workbench.indexOf('async function request('))
     + comparison + workbench.slice(workbench.indexOf('async function showSource('), workbench.indexOf('function setTrace(')), context);
@@ -81,6 +83,10 @@ test('diff dialog defaults to unified and switches accessible layout without ano
   const label = nodes['source-tools'].children[0];
   const choice = label.children[0];
   assert.equal(label.textContent, 'Layout');
+  assert.deepEqual(JSON.parse(JSON.stringify(nodes['source-tools'].children[1].selection.selections)), [
+    { release: 0, id: 0, line: 12, label: 'Before' },
+    { release: 1, id: 1, line: 15, label: 'After' }
+  ]);
   assert.equal(choice.value, 'unified');
   choice.value = 'split';
   choice.handlers.change();
@@ -127,7 +133,8 @@ test('a subsequent source action supersedes comparison responses in the same dia
   assert.equal(nodes.source.openCount, 1);
   assert.equal(nodes['source-title'].textContent, 'Source evidence');
   assert.match(nodes['source-path'].textContent, /Order\.plsql/);
-  assert.equal(nodes['source-tools'].hidden, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(nodes['source-tools'].children[0].selection)),
+    { release: 1, generation: 19, id: 99, line: 25 });
 });
 
 test('the workbench serves the split comparison asset from its local origin', async t => {

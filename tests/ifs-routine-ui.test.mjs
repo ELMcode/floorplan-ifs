@@ -150,6 +150,7 @@ function testDocument() {
     $: id => id === 'component' ? { options: [{ value: '', textContent: 'All components' }] } : results,
     el: (tag, text, className) => new Element(tag, text, className),
     button(text, action) { const item = new Element('button', text); item.addEventListener('click', action); return item; },
+    copyContextButton: () => new Element('button', 'Copy context'),
     choose(text, options, value) {
       const label = new Element('label', text);
       const input = new Element('select', text);

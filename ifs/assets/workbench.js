@@ -29,7 +29,7 @@ const issueTypes = ['AMBIGUOUS', 'UNRESOLVED', 'INCLUDE_CYCLE', 'LAYER_MISMATCH'
   'DATATYPE_MISMATCH', 'CALL_ARITY_MISMATCH', 'PLSQL_NULL_COMPARISON'];
 const advancedViews = new Set(['objects', 'screens', 'routine', 'replay', 'blueprint']);
 const viewTitles = { index: 'Source index', explore: 'Artifacts', components: 'Components', objects: 'Objects', screens: 'Screens & API', issues: 'Findings',
-  changes: 'Release comparison', contributors: 'Change history', assistant: 'AI settings', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
+  changes: 'Release comparison', contributors: 'Change history', trace: 'Dependency paths', routine: 'PL/SQL trace', replay: 'Upgrade replay', evidence: 'Upgrade evidence', blueprint: 'Blueprint' };
 const relations = ['', 'include', 'projection', 'binding', 'entity', 'enumeration', 'implementation', 'implements-model',
   'action-implementation', 'action', 'call', 'local-call', 'generated-call', 'read', 'write', 'layers', 'overrides', 'component', 'client', 'rest-test'];
 
@@ -220,7 +220,6 @@ async function renderResults() {
     }
     if (state.view === 'components') { await renderComponents(current); return; }
     if (state.view === 'contributors') { renderChangeHistory(); return; }
-    if (state.view === 'assistant') { renderAssistant(); return; }
     if (state.view === 'trace') {
       await renderTrace(current);
       return;
@@ -382,7 +381,7 @@ function setView(view) {
   }
   mobile.replaceChildren(...viewGroups);
   mobile.value = view;
-  $('filters').hidden = ['index', 'assistant', 'trace', 'routine', 'blueprint', 'evidence', 'contributors'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
+  $('filters').hidden = ['index', 'trace', 'routine', 'blueprint', 'evidence', 'contributors'].includes(view) || (view === 'replay' && !state.info.replay?.ready);
   $('more-filters').open = false;
   $('more-filters').hidden = view === 'components' || view === 'replay';
   $('component-control').hidden = !['explore', 'issues', 'objects', 'screens'].includes(view);
@@ -516,7 +515,7 @@ function inspectorHeading(name, file, release, kind) {
 }
 
 async function selectArtifact(id, release = state.release, line) {
-  const frame = beginInspection({ id, release, kind: 'artifact' });
+  const frame = beginInspection({ id, release, line, kind: 'artifact' });
   if (state.view === 'explore') for (const row of $('results').querySelectorAll('[data-artifact]')) {
     row.dataset.active = String(Number(row.dataset.artifact) === id && release === state.release);
   }
@@ -803,7 +802,7 @@ async function loadDetail(sectionId) {
     [dir, depth, kind].forEach(x => x.input.addEventListener('change', graphUrl));
     graphUrl();
     actions.append(graph, button('View source', () => showSource(id, file.line, release)),
-      button('Ask about this artifact', () => openArtifactAssistant(file, release)));
+      copyContextButton({ release, id, line: state.focus.line ?? file.line }));
     graphControls.append(dir.label, depth.label, kind.label);
     const mapOptions = el('details', undefined, 'map-options');
     mapOptions.append(el('summary', 'Map options'), graphControls);
@@ -885,7 +884,7 @@ function saveReview(id, release, note, finding) {
 }
 
 function notePanel(id, release, value) {
-  const section = el('section', undefined, 'ask-panel');
+  const section = el('section', undefined, 'review-note');
   const details = el('details');
   details.append(el('summary', value ? 'Consultant note · pinned' : 'Consultant note'));
   const label = el('label', state.info.persistentReview ? 'Saved in the local workbench cache' : 'Saved for this session');
@@ -905,13 +904,15 @@ function notePanel(id, release, value) {
 }
 
 async function showSource(id, line, release = state.release, generation = state.generation) {
-  const { list, current } = beginSourceView('Source evidence', 'Loading source…');
+  const { list, tools, current } = beginSourceView('Source evidence', 'Loading source…');
   try {
     const data = await request(url('/api/source', { id, line, generation }, release));
     if (!current()) return;
     const editor = $('editor');
     $('source-path').textContent = data.path + ' · L' + data.line;
     if (data.editor?.startsWith('vscode://file/')) { editor.href = data.editor; editor.hidden = false; }
+    tools.append(copyContextButton({ release, generation, id, line: data.line }));
+    tools.hidden = false;
     list.replaceChildren(...sourceExcerptRows(data));
     list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
   } catch (error) {
@@ -972,16 +973,17 @@ async function renderTrace(current) {
   }
   result.append(el('h3', 'Shortest path'), el('p', data.links.length ?
     'Select an artifact to inspect it or a line number to open its source.' : 'Both selections refer to the same indexed artifact.'), steps,
-    anchor('Open path in Floorplan', url('/map', { id: from.id, target: to.id }, from.release), 'button primary'));
+    anchor('Open path in Floorplan', url('/map', { id: from.id, target: to.id }, from.release), 'button primary'),
+    copyContextButton({ label: 'Dependency path', selections: from.id === to.id ? [{ release: from.release, id: from.id }] :
+      [{ release: from.release, id: from.id, label: 'Start' }, { release: to.release, id: to.id, label: 'Destination' }] }));
 }
 
 async function setRelease(release) {
-  window.ifsInvestigation.close();
+  window.ifsAssistantContext.close();
   state.release = release;
   state.offset = 0;
   state.traceFrom = null;
   state.traceTo = null;
-  state.assistantArtifact = null;
   state.historyArtifact = null;
   resetRoutineReview();
   closeDetail();
@@ -1054,9 +1056,7 @@ async function setRelease(release) {
     const findingType = initial.get('findingType');
     if (Number.isSafeInteger(finding) && ['upgrade', 'forecast'].includes(findingType)) openFinding(findingType, finding, release);
     else if (Number.isSafeInteger(id)) {
-      if (requestedView === 'assistant') {
-        await restoreAssistant(id, release, state.generation);
-      } else if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
+      if (Number.isSafeInteger(finding)) openFinding('diagnostic', finding, release, id);
       else {
         const line = Number(initial.get('line'));
         selectArtifact(id, release, Number.isSafeInteger(line) && line > 0 ? line : undefined);
@@ -1065,7 +1065,6 @@ async function setRelease(release) {
   }
   initial.delete('id');
   initial.delete('line');
-  initial.delete('settings');
   initial.delete('finding');
   initial.delete('findingType');
 }
@@ -1104,7 +1103,7 @@ async function poll() {
   try {
     const data = await request('/api/state');
     state.info = data;
-    $('investigate-repo').hidden = !data.releases.length;
+    $('copy-release-context').hidden = !data.releases.length;
     $('workbench-version').textContent = 'Floorplan for IFS Cloud ' + data.workbenchVersion;
     if ($('engine-dialog').open) syncEngineDialog();
     $('cancel-scan').hidden = !data.canCancel;
@@ -1210,6 +1209,7 @@ for (const tab of $('views').querySelectorAll('button')) tab.addEventListener('c
 $('mobile-view').addEventListener('change', event => navigateView(event.target.value));
 $('compare-evidence').addEventListener('click', () => setView('evidence'));
 document.addEventListener('keydown', event => {
+  if (document.getElementById('ifs-assistant-context')?.open) return;
   if (state.focus && event.key === 'Escape' && !$('source').open && !$('engine-dialog').open &&
       !event.target.closest?.('input, select, textarea, [contenteditable]')) {
     event.preventDefault();
@@ -1222,12 +1222,17 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   $('search').focus();
 });
-$('investigate-repo').addEventListener('click', openRepositoryAssistant);
-document.addEventListener('ifs-investigation-source', event => {
-  const { id, line, release, generation } = event.detail;
-  event.preventDefault();
-  showSource(id, line, release, generation);
-});
+function copyContextButton(selection) {
+  const generation = state.generation;
+  const control = button('Copy context', () => window.ifsAssistantContext.open({
+    release: state.release, generation, ...(typeof selection === 'function' ? selection() : selection)
+  }));
+  control.setAttribute('aria-haspopup', 'dialog');
+  return control;
+}
+$('copy-release-context').addEventListener('click', () => window.ifsAssistantContext.open({
+  release: state.release, generation: state.generation
+}));
 $('engines').addEventListener('click', () => {
   renderEngines(state.release);
   $('engine-dialog').showModal();

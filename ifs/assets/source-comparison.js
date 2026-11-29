@@ -43,7 +43,7 @@ function findingEvidencePair(issue, fileId) {
 }
 
 async function showEvidenceComparison(anchors, release) {
-  const { list, current } = beginSourceView('Finding evidence comparison', 'Loading evidence…');
+  const { list, tools, current } = beginSourceView('Finding evidence comparison', 'Loading evidence…');
   const results = await Promise.allSettled(anchors.map(({ id, line }) => request(url('/api/source', { id, line }, release))));
   if (!current()) return;
   const columns = el('div', undefined, 'evidence-columns');
@@ -65,6 +65,10 @@ async function showEvidenceComparison(anchors, release) {
     } else section.append(el('p', result.reason.message, 'empty'));
     columns.append(section);
   });
+  tools.append(copyContextButton({ label: 'Finding evidence comparison', selections: anchors.map(({ id, line, label }) => ({
+    id, line, release, label
+  })) }));
+  tools.hidden = false;
   list.replaceChildren(columns);
 }
 
@@ -136,6 +140,12 @@ async function showDiff(item) {
       beforeLine: item.beforeLine, afterLine: item.afterLine }));
     if (!current()) return;
     $('source-path').textContent = (data.before ?? 'Added') + ' → ' + (data.after ?? 'Removed');
+    const selections = [
+      item.before == null ? null : { release: 0, id: item.before, line: item.beforeLine, label: 'Before' },
+      item.after == null ? null : { release: 1, id: item.after, line: item.afterLine, label: 'After' }
+    ].filter(Boolean);
+    tools.append(copyContextButton({ label: 'Source comparison', selections }));
+    tools.hidden = false;
     if (!data.changed) { list.replaceChildren(el('p', 'The displayed text is identical.', 'empty')); return; }
     const { label, input } = choose('Layout', [['unified', 'Unified'], ['split', 'Side by side']], 'unified');
     const render = () => {
@@ -144,8 +154,7 @@ async function showDiff(item) {
       list.replaceChildren(...rows);
     };
     input.addEventListener('change', () => { render(); list.scrollTop = 0; list.scrollLeft = 0; });
-    tools.replaceChildren(label);
-    tools.hidden = false;
+    tools.prepend(label);
     render();
     list.querySelector('.diff-add, .diff-remove')?.scrollIntoView({ block: 'nearest' });
   } catch (error) {

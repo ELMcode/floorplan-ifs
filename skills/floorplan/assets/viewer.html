@@ -317,6 +317,7 @@ body.no-panel #panel-resize { opacity: 0; pointer-events: none; }
 
 /* ---------- ask ---------- */
 #ask { position: absolute; left: calc((100% - var(--pw)) / 2); bottom: 20px; transform: translateX(-50%); width: min(700px, calc(100% - var(--pw) - 320px)); min-width: 320px; z-index: 4; display: flex; flex-direction: column; gap: 10px; transition: left .45s var(--ease), width .45s var(--ease); }
+.ifs-context-map #ask-form, .ifs-context-map #ask-warn { display: none; }
 #ask-form { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 18px; border-radius: 28px; transition: box-shadow .25s var(--ease); flex-wrap: wrap; }
 #ask-form:focus-within { box-shadow: 0 0 0 1px rgba(var(--ink), .16), var(--shadow-deep); }
 #ask-chips { display: contents; }
@@ -560,6 +561,7 @@ const PLAN = !!G.meta.blueprint;
 const ifsLevel = G.meta.ifsMapLevel;
 const ifsItemLabel = { components: 'Component', files: 'File', objects: 'Object' }[ifsLevel];
 if (ifsItemLabel) {
+  document.body.classList.add('ifs-context-map');
   const searchButton = document.getElementById('search-btn');
   const label = 'Search ' + ifsLevel + ' on this map';
   searchButton.setAttribute('aria-label', label);
@@ -1244,7 +1246,7 @@ function itemMenu(id) {
     id.startsWith('x:') ? { label: `Go to ${i.name}`, icon: 'right', hint: '2×click', run: () => reveal(real) }
       : drillable(real) && state.container !== real ? { label: 'Open', icon: 'drill', hint: '2×click', run: () => open(real) } : null,
     state.container === 'q:answer' && !id.startsWith('x:') ? { label: 'Show on the map', icon: 'external', run: () => reveal(real) } : null,
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this', icon: 'spark', run: () => askHost([real]) } : null) : { label: 'Ask about this', icon: 'spark', run: () => openAskContext([real]) },
+    contextMenuAction([real], 'Ask about this'),
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); if (id.startsWith('x:')) reveal(real); else select(id); } },
     '-',
     path ? { label: i.type === 'route' ? 'Copy endpoint' : 'Copy path', icon: 'copy', run: () => copy(path) } : null,
@@ -1256,7 +1258,7 @@ function edgeMenu(e) {
   const ep = (x) => x.startsWith('x:') ? connEntity(x) : x.startsWith('m:') ? 'f:' + x.slice(2) : x;
   return [
     { title: `${nameOf(e.a)} → ${nameOf(e.b)}` },
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this connection', icon: 'spark', run: () => askHost([ep(e.a), ep(e.b)]) } : null) : { label: 'Ask about this connection', icon: 'spark', run: () => openAskContext([ep(e.a), ep(e.b)]) },
+    contextMenuAction([ep(e.a), ep(e.b)], 'Ask about this connection'),
     { label: 'Show details', icon: 'panel', run: () => { setPanel(true); select({ edge: e.id }); } },
     '-',
     { label: `Go to ${nameOf(e.a)}`, icon: 'left', run: () => reveal(ep(e.a)) },
@@ -1270,8 +1272,13 @@ function canvasMenu() {
     state.container !== 'root' ? { label: 'Back to overview', icon: 'home', run: () => go('root') } : null,
     '-',
     { label: 'Search', icon: 'search', hint: '/', run: openPalette },
-    EXPORTED ? (HOST_ASK ? { label: 'Ask about this view', icon: 'spark', run: () => askHost(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) } : null) : { label: 'Ask about this view', icon: 'spark', run: () => openAskContext(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : []) },
+    contextMenuAction(state.container !== 'root' && state.container !== 'q:answer' ? [state.container] : [], 'Ask about this view'),
   ];
+}
+function contextMenuAction(ids, label) {
+  if (ifsItemLabel) return ext.exportContext && { label: 'Copy context', icon: 'copy', run: () => ext.exportContext(ids) };
+  if (!EXPORTED) return { label, icon: 'spark', run: () => openAskContext(ids) };
+  return HOST_ASK ? { label, icon: 'spark', run: () => askHost(ids) } : null;
 }
 // An exported copy shown inside another page has no Ask bar of its own, but the page around it may have one. That
 // page opts in by opening the map with `ask=host` in the address's hash; then "Ask about this" sends the chosen
@@ -1921,10 +1928,10 @@ function renderFlowMenu() {
   const nf = fm.querySelector('[data-new]'); if (nf) nf.onclick = showFlowForm;
 }
 function showFlowForm() {
-  fm.innerHTML = `<form class="ff"><label>Describe what to trace, and ${h(askState.providerLabel || AGENT.name)} builds a step-by-step flow through the map.</label>
-    <textarea placeholder="${askState.provider ? 'e.g. From a client to its service routine' : 'e.g. How does an order end up charged through Stripe?'}" spellcheck="false"></textarea>
-    ${askState.engine ? '' : `<div class="note">Needs ${AGENT.cli} (run node floorplan/serve.mjs)${AGENT.id === 'claude' ? ' or the Claude app' : ''}.</div>`}
-    <div class="ffa"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" ${askState.engine ? '' : 'disabled'}>Build flow</button></div></form>`;
+  fm.innerHTML = `<form class="ff"><label>Describe what to trace, and ${h(askState.flowLabel || AGENT.name)} builds a step-by-step flow through the map.</label>
+    <textarea placeholder="${askState.flowBuilder ? 'e.g. From a client to its service routine' : 'e.g. How does an order end up charged through Stripe?'}" spellcheck="false"></textarea>
+    ${askState.engine || askState.flowBuilder ? '' : `<div class="note">Needs ${AGENT.cli} (run node floorplan/serve.mjs)${AGENT.id === 'claude' ? ' or the Claude app' : ''}.</div>`}
+    <div class="ffa"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" ${askState.engine || askState.flowBuilder ? '' : 'disabled'}>Build flow</button></div></form>`;
   const form = fm.querySelector('form'), ta = form.querySelector('textarea');
   setTimeout(() => ta.focus(), 30);
   ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit(); } if (ev.key === 'Escape') { ev.stopPropagation(); renderFlowMenu(); } });
@@ -1987,7 +1994,7 @@ async function loadCustomFlows() {
 })();
 
 async function requestFlow(prompt) {
-  if (!askState.engine) { setWarning(window.FLOORPLAN_SERVER ? 'cli_missing' : 'no_engine'); return; }
+  if (!askState.engine && !askState.flowBuilder) { setWarning(window.FLOORPLAN_SERVER ? 'cli_missing' : 'no_engine'); return; }
   if (askState.busy) cancelAsk();
   setBusy(true);
   askState.ctl = new AbortController();
@@ -1996,10 +2003,10 @@ async function requestFlow(prompt) {
   const progress = (t) => { lines.push(t); showProgress(label, lines.slice(-6)); };
   showProgress(label, lines);
   try {
-    const raw = askState.provider ? await askState.provider({ question: prompt, context: [], mode: 'flow', progress, signal: askState.ctl.signal }) :
+    const raw = askState.flowBuilder ? await askState.flowBuilder({ question: prompt, progress, signal: askState.ctl.signal }) :
       askState.engine === 'cli' ? await askViaCli(prompt, progress, 'flow') : await askViaApp(prompt, progress, 'flow');
     const steps = (raw.steps || []).map((s) => ({ ref: String(s.id || ''), note: String(s.note || '') })).filter((s) => Q.exists(s.ref));
-    if (steps.length < 2) throw { code: 'flow_empty', message: `${askState.providerLabel || AGENT.name} couldn't find enough connected steps for that. Try naming where it starts or ends.` };
+    if (steps.length < 2) throw { code: 'flow_empty', message: `${askState.flowLabel || AGENT.name} couldn't find enough connected steps for that. Try naming where it starts or ends.` };
     const fl = { id: 'custom-' + Date.now().toString(36), title: String(raw.title || prompt).slice(0, 80), description: String(raw.description || ''), steps, custom: true };
     G.flows.push(fl);
     await saveCustomFlow(fl);
@@ -2305,7 +2312,6 @@ async function askViaApp(question, progress, mode = 'ask') {
 
 askState.context = [];
 function openAskContext(ids) {
-  if (askState.open) { askState.open(ids, askInput.value.trim()); return; }
   for (const id of ids) addAskContext(id);
   askInput.focus();
 }
@@ -2329,12 +2335,6 @@ async function submitAsk() {
   if (askState.busy) { cancelAsk(); return; }
   const ctxIds = askState.context.slice();
   let question = askInput.value.trim();
-  if (askState.open && askState.mode !== 'change') {
-    askState.open(ctxIds, question);
-    askInput.value = '';
-    askState.context = []; renderChips();
-    return;
-  }
   if (!question && ctxIds.length) question = ctxIds.length === 1 ? `What is ${info(ctxIds[0]).name} and how does it fit in?` : `How do ${ctxIds.map((id) => info(id).name).join(' and ')} relate?`;
   if (!question || !askState.engine) return;
   askInput.value = '';
@@ -2349,8 +2349,7 @@ async function submitAsk() {
   const progress = (t) => { lines.push(t); showProgress(shown, lines.slice(-6)); };
   showProgress(shown, lines);
   try {
-    const raw = askState.provider ? await askState.provider({ question: shown, context: ctxIds, progress, signal: askState.ctl.signal }) :
-      askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
+    const raw = askState.engine === 'cli' ? await askViaCli(question, progress) : await askViaApp(question, progress);
     showAnswer(raw, shown);
   } catch (e) {
     if (e?.name === 'AbortError') showFailure(shown, 'cancelled');
@@ -2359,7 +2358,7 @@ async function submitAsk() {
 }
 $('#ask-form').addEventListener('submit', (ev) => { ev.preventDefault(); submitAsk(); });
 askSend.addEventListener('click', (ev) => { if (askState.busy) { ev.preventDefault(); cancelAsk(); } });
-if (!EXPORTED) detectEngine();
+if (!EXPORTED && !ifsItemLabel) detectEngine();
 renderFlowMenu();
 if (!EXPORTED) loadCustomFlows();
 
@@ -2552,13 +2551,11 @@ window.Floorplan = Object.freeze({
   closeMenus: () => { closeMenu(); fm.classList.remove('open'); legendEl.classList.remove('open'); },
   // asking
   addAskContext, ask: (text) => { closeSheet(); askInput.value = text; submitAsk(); }, askEngine: () => askState.engine,
-  // An optional opener gives served maps their own conversation UI. Guided flows still use the provider.
-  setAskProvider(label, provider, open) {
-    if (EXPORTED || typeof provider !== 'function') return;
-    askState.open = typeof open === 'function' ? open : null;
-    askState.provider = provider;
-    askState.providerLabel = label;
-    setEngine('local', label);
+  setContextExporter(handler) { ext.exportContext = handler; },
+  setFlowProvider(label, builder) {
+    if (EXPORTED) return;
+    askState.flowLabel = label;
+    askState.flowBuilder = builder;
   },
   setPresentation(presentation) { ext.presentation = presentation; },
   setItemOpener(handler) { ext.openItem = handler; },

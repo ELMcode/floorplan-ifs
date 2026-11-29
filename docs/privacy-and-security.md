@@ -12,13 +12,13 @@ For what the plugin itself can and can't do on your computer (no hooks, MCP serv
 | The map's server (`serve.mjs`) | your computer, listening on `127.0.0.1` only | nothing on its own |
 | Asking questions (Claude Code CLI) | a `claude -p` session on your computer, with your account | your question, and the files Claude chooses to read |
 | Asking questions (Codex) | a `codex exec` run on your computer, with your ChatGPT sign-in, not saved to your Codex history | your question, and the files Codex chooses to read |
-| Asking in the IFS workbench or IFS map | the provider explicitly selected for this workbench session | the question and bounded index facts. Codex may also include its global instructions with explicit consent. A custom key goes only to the configured API. Choose a local server to keep inference on this computer. |
+| Copying context in the IFS Workbench or a live IFS map | the local Workbench and your browser | the reviewed text goes to your clipboard when you choose to copy. It can include absolute Core and Cust roots, relative file paths, line numbers and your optional question. |
 | Changing a blueprint from the map | the same as asking questions, with Claude Code or Codex; the map's server then writes only the plan's files in `floorplan/` | your request, and the files the AI chooses to read |
 | Asking questions (Claude app) | your claude.ai account | the map (names, descriptions, structure), never your source code. Claude asks before publishing it there |
 | Exporting a copy | your computer: the map's server writes one HTML file | nothing. You decide who gets the file. It holds the map, plus Health or recent work only if you tick them, and never your folder path, git remotes or source code |
 | Floorplan Cloud waitlist (only if you sign up) | the map's server, to Floorplan's waitlist service | the email you typed or chose, and "just me" or "with my team". See [below](#floorplan-cloud-waitlist) |
 
-Floorplan has no analytics or telemetry, no dependencies to install, and no install scripts. Outside connections in the generic map include the opt-in waitlist and the AI providers described above. The IFS workbench contacts a custom inference endpoint only when the user requests discovery or asks a question using it. The map's few links to documentation open only when you click them.
+Floorplan has no analytics or telemetry, no dependencies to install, and no install scripts. Outside connections in the generic map include the opt-in waitlist and the AI providers described above. When you paste IFS context into another tool, that tool's permissions and data handling apply. Review the text before pasting it into a session authorized for the selected repositories. The map's few links to documentation open only when you click them.
 
 The layout engine ([elkjs](https://github.com/kieler/elkjs) 0.9.3, EPL-2.0) and fonts (Inter and JetBrains Mono, SIL Open Font License) are bundled in `skills/floorplan/assets/vendor/` with their licenses, and every build copies them into the map.
 

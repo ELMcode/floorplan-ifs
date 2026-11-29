@@ -20,7 +20,7 @@ The fork also flags literal NULL equality and inequality in PL/SQL conditions. A
 | Saved index and source navigation | Local snapshots load ahead of metadata checks. Use Workspace to refresh, reveal the index folder or open a version 1 Dependency Map JSON. The imported graph exposes searchable nodes, direct neighbors, findings and stored evidence. Original indexed workspaces additionally link to verified local sources and VS Code. |
 | Distribution and validation | The workbench runs in a local browser and has a Windows x64 portable ZIP, a per-user MSI, and a standalone query executable for assistants. The reference distributes Windows Setup and MSI packages with a WebView desktop shell. Workbench validation can invoke an installed, matching IFS Development Kit engine on an isolated local copy with bounded context. |
 
-The workbench also provides Screens & API browsing, recent Cust changes, local review notes, Floorplan tours and answer boards, design blueprints, and scoped offline diagram exports. [Workbench guide](ifs-workbench.md)
+The workbench also provides Screens & API browsing, recent Cust changes, local review notes, Floorplan tours, design blueprints, scoped offline diagram exports, and reviewed clipboard context for coding tools. [Workbench guide](ifs-workbench.md)
 
 ## Windows desktop walkthrough
 

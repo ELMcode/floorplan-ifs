@@ -162,8 +162,13 @@ async function loadFindingContext(frame, focusHeading = false) {
     if (item.observed) heading.append(el('p', item.observed, 'finding-observed'));
     const actions = el('div', undefined, 'controls');
     const map = findingMapUrl(file.id, frame.findingType, frame.finding, file.release, frame.release);
+    const locations = [data.primary, ...data.sources];
+    const selections = [...new Map(locations.map(source => [JSON.stringify([source.release, source.id, source.line]), {
+      release: source.release, id: source.id, line: source.line, label: source.label
+    }])).values()];
     actions.append(button('Inspect artifact', () => selectArtifact(file.id, file.release)),
-      anchor('Open impact graph', map, 'btn soft'));
+      anchor('Open impact graph', map, 'btn soft'),
+      copyContextButton({ label: label + ' · ' + item.name, selections }));
     if (data.kind === 'diagnostic') {
       const toggle = button(item.dismissed ? 'Restore finding' : 'Dismiss finding', async () => {
         toggle.disabled = true;

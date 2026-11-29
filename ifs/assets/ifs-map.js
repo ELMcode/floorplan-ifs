@@ -97,8 +97,8 @@
     if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', icon: 'left', onClick: () => visit(new URL(current), scope.page - 1) });
     if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', icon: 'right', onClick: () => visit(new URL(current), scope.page + 1) });
   }
-  map.addHeaderButton({ label: 'Ask AI', icon: 'spark', title: 'Investigate the repository with the current map context',
-    onClick: () => investigate() });
+  map.addHeaderButton({ label: 'Copy context', icon: 'copy', title: 'Copy references for the current map selection',
+    onClick: () => copyMapContext() });
   map.addHeaderButton({ label: 'Export', svg: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
     local.searchParams.delete('parentMap');
@@ -130,7 +130,7 @@
       (next ? '<a class="btn primary" data-ifs-drill></a>' : '') +
       (file !== undefined ? '<button class="btn ' + (next ? 'soft' : 'primary') + '" data-ifs-source>View source</button>' +
         '<button class="btn soft" data-ifs-editor>Open in VS Code</button><button class="btn soft" data-ifs-walk>Follow file links</button>' : '') +
-      '<button class="btn soft" data-ifs-ask>Ask AI</button><button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
+      '<button class="btn soft" data-ifs-context aria-haspopup="dialog">Copy context</button><button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
       bind(el) {
         if (next) {
           const link = el.querySelector('[data-ifs-drill]');
@@ -139,7 +139,7 @@
           // Highlight controls can update the address without rebuilding the inspector.
           link.onclick = () => { link.href = drill(target).href; };
         }
-        el.querySelector('[data-ifs-ask]').onclick = () => investigate([target]);
+        el.querySelector('[data-ifs-context]').onclick = () => copyMapContext([target]);
         el.querySelector('[data-ifs-detail]').onclick = () => location.assign(item);
         if (file !== undefined) {
           nav.bindSource(el, cfg, file, cfg.linesByNode[target] || 1);
@@ -147,8 +147,7 @@
         }
       } };
   });
-  function investigate(context = [], question = '') {
-    const target = context[0] ?? map.state.selected;
+  function contextFor(target) {
     const scope = { release: cfg.release, generation: cfg.generation };
     const item = cfg.items[target];
     if (item) {
@@ -156,6 +155,7 @@
       const ref = params.get('object');
       const file = cfg.filesByNode[target];
       if (file !== undefined) scope.id = file;
+      if (cfg.linesByNode[target]) scope.line = cfg.linesByNode[target];
       if (ref && !ref.endsWith('/')) {
         scope.ref = ref;
         scope.execution = params.get('execution') || 'source';
@@ -174,17 +174,14 @@
       if (cfg.layer) scope.layer = cfg.layer;
       scope.label = cfg.component || cfg.label;
     }
-    if (context.length > 1) {
-      const names = context.map(id => map.query.brief(id)?.name).filter(Boolean);
-      if (names.length > 1) {
-        // A connection between components can need evidence from both.
-        delete scope.component;
-        scope.label = names.join(' → ');
-        question = question ? question + '\n\nMap items: ' + names.join(', ') : 'How do ' + names.join(' and ') + ' relate?';
-      }
-    }
-    if (question) scope.question = question;
-    window.ifsInvestigation.open(scope);
+    return scope;
+  }
+  function copyMapContext(targets = []) {
+    const scope = contextFor(targets[0] ?? map.state.selected);
+    if (targets.length > 1) {
+      window.ifsAssistantContext.open({ generation: scope.generation, label: 'Map connection',
+        selections: targets.map(contextFor) });
+    } else window.ifsAssistantContext.open(scope);
   }
   function guidedFlow({ question }) {
     const index = map.query;
@@ -205,6 +202,7 @@
     }
     return { title: source.name + ' dependencies', steps };
   }
-  map.setAskProvider('Ask AI', guidedFlow, investigate);
+  map.setContextExporter(copyMapContext);
+  map.setFlowProvider('Floorplan', guidedFlow);
   map.refreshPanel();
 })();

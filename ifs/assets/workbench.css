@@ -340,8 +340,8 @@ h1, h2, h3, p { margin: 0; }
 .tool-disclosure > [aria-live]:not(:empty) { margin-top: 12px; }
 .tool-disclosure > [aria-live] p { margin-bottom: 8px; }
 .inspection-tools > section > p:not(:empty) { margin-bottom: 10px; }
-.inspection-tools .ask-panel details[open] > summary { margin-bottom: 12px; }
-#detail .inspection-tools .ask-panel label { max-width: 85ch; align-items: stretch; }
+.inspection-tools .review-note details[open] > summary { margin-bottom: 12px; }
+#detail .inspection-tools .review-note label { max-width: 85ch; align-items: stretch; }
 .tool-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 85ch; padding-block: 12px 2px; }
 .tool-form > button { justify-self: start; }
 .tool-form > :is(p, section, div):empty { display: none; }
@@ -418,8 +418,8 @@ td .row-actions .link { color: var(--k-http); }
 #detail:focus-visible { outline: none; }
 #detail:focus-visible .inspection-trail .link:first-child { text-decoration: underline; }
 .more { margin-top: 8px; }
-#detail .ask-panel label { display: grid; gap: 7px; margin-bottom: 7px; }
-.ask-panel p { margin: 9px 0; }
+#detail .review-note label { display: grid; gap: 7px; margin-bottom: 7px; }
+.review-note p { margin: 9px 0; }
 .model-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace { padding: 16px 19px 19px; }
 .trace h2 { font-size: 18px; margin-bottom: 7px; }
@@ -427,13 +427,13 @@ td .row-actions .link { color: var(--k-http); }
 .trace label { display: block; margin: 9px 0; }
 .trace > label:has(> input[type=search]) { display: grid; gap: 4px; max-width: 58ch; font-weight: 550; }
 .trace > label:has(> input[type=search]) input { width: 100%; }
-.ask-panel textarea, .trace input:not([type="checkbox"]), .blueprint-form textarea {
+.review-note textarea, .trace input:not([type="checkbox"]), .blueprint-form textarea {
   padding: 8px 10px;
   border: 1px solid var(--hair-2);
   border-radius: var(--r-ctl);
   background: var(--well);
 }
-.ask-panel textarea, .blueprint-form textarea { width: 100%; resize: vertical; }
+.review-note textarea, .blueprint-form textarea { width: 100%; resize: vertical; }
 .trace ol { padding-left: 24px; }
 .trace li { margin: 7px 0; }
 .index-picker { max-width: 85ch; margin: 14px 0; }
@@ -463,11 +463,6 @@ td .row-actions .link { color: var(--k-http); }
 .dependency-result { border-top: 1px solid var(--hair-2); padding-top: 14px; }
 .dependency-result h3 { margin: 0 0 8px; font-size: 15px; }
 .dependency-result .link { color: var(--k-http); text-decoration: underline; }
-.assistant-view { max-width: 88ch; }
-.assistant-heading { display: grid; justify-items: start; gap: 7px; overflow-wrap: anywhere; }
-.assistant-heading > .link { color: var(--text-2); }
-.assistant-settings { margin-block: 16px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: var(--r-panel); }
-.assistant-settings > p { margin: 0 0 5px; }
 .change-history { max-width: 110ch; overflow-wrap: anywhere; }
 .change-history .history-scope-summary { margin-bottom: 12px; }
 .change-history .inspection-tablist { margin-top: 12px; }
@@ -505,9 +500,6 @@ td .row-actions .link { color: var(--k-http); }
 .history-git-author summary { cursor: pointer; padding-block: 5px; color: var(--text); font-weight: 570; }
 .history-commits small { display: block; margin: 4px 0; color: var(--text-2); }
 .history-commits details, .history-commits details ul { margin-top: 5px; }
-.assistant-view details > summary { cursor: pointer; padding-block: 6px; font-weight: 600; }
-.assistant-view .ask-panel { margin-block: 12px; }
-.assistant-view .ask-panel label { display: grid; gap: 5px; }
 .routine-view .pagination { padding: 8px 0 6px; }
 .routine-steps { margin: 0; list-style: decimal-leading-zero; }
 .routine-steps li { border-left: 2px solid var(--hair-2); padding: 7px 10px; background: var(--well); border-radius: 0 8px 8px 0; }

@@ -5,7 +5,7 @@ Plugins for Claude Code and Codex can run code on your computer, so it's worth a
 ## What Floorplan never does
 
 - **No hooks.** Hooks run code automatically on events in every session, which makes them a common hiding place. Floorplan has none.
-- **MCP is opt-in.** The base plugin registers no MCP servers. The IFS Workbench ships a read-only bridge that you can register in your own CLI. It runs a local script and connects to an existing loopback Workbench. [Assistant bridge](ifs-workbench.md#continue-in-codex-or-claude-code)
+- **No MCP servers.** Floorplan registers none.
 - **No dependencies, no install scripts.** It uses the Node.js runtime and bundled viewer assets. The package scripts run the tests and launch the standalone IFS workbench explicitly.
 - **Never downloads anything, and never runs code from the internet.** No `eval`, no loading code at run time, no encoded payloads.
 - **Never changes your code.** It writes only its own `floorplan/` folder and, in Claude Code and only if you say yes, a marked section of `CLAUDE.local.md`. See [What's in your project](project-files.md).
@@ -25,7 +25,7 @@ Asking questions on the map runs Claude Code or Codex, which talk to Anthropic o
 
 ### The IFS workbench
 
-The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. The IFS map uses the shared viewer. Ask is opt-in. Selecting a provider can send a question and indexed facts to a loopback server, the consultant's Codex or Claude Code provider, or a custom inference URL. Restrict a confidential workspace to loopback inference with `--local-ai-only` or the workspace policy. [IFS workbench guide](ifs-workbench.md)
+The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. **Copy context** prepares a local preview that can include absolute repository paths and source locations. You choose when to write it to the clipboard and where to paste it. Access to the repositories follows the permissions of the tool that receives the text. [Copy context guide](ifs-workbench.md#copy-context)
 
 ### The programs it runs
 

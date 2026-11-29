@@ -7,7 +7,7 @@ description: Query a local Floorplan for IFS Cloud workspace for Core/Cust depen
 
 Use the IFS index for IFS Cloud source trees. Run commands from the installed fork root, two directories above this file's folder. Keep caches, review copies and graph exports outside every configured source tree. A cache is optional.
 
-Queries run locally, but their output can contain confidential identifiers, signatures or source excerpts. Use private results only in an assistant environment authorized for those sources. When the material must remain on the workstation, use the workbench browser or its approved local inference service.
+Queries run locally and can return confidential identifiers, signatures or source excerpts. Use private results only in an assistant environment authorized for those sources. When the material must remain on the workstation, use the local workbench or query CLI.
 
 - For a running workbench, take its loopback port from the launcher. Start with `node ifs/query.mjs status --port PORT` to check releases and freshness. Use the release index from that result.
 - For an offline query, replace `--port PORT` with `--config FILE`. To reuse a saved index, run `init --config FILE --cache-dir DIRECTORY` once and supply the same options to later queries. Check `status` after source changes.

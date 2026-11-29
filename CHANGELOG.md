@@ -15,9 +15,10 @@
 
 - Add object graphs, an interactive PL/SQL execution trace, Oracle and deployment diagnostics, and a local query CLI.
 - Replay a release update against the baseline Cust, audit observed delivery edits, and trace Core search-patch anchors. Add saved graphs, a local consultant review, and IFS blueprints.
-- Reuse the Floorplan answer board, guided tour, graph search, theme and offline export in IFS maps.
+- Reuse the Floorplan guided tour, graph search, theme and offline export in IFS maps.
 - Add a local IFS Cloud workbench for Core/Cust search, dependency maps, source evidence and upgrade comparison.
-- Reuse parsed artifacts across sessions with an optional external cache and connect Ask to an opt-in loopback model.
+- Reuse parsed artifacts across sessions with an optional external cache.
+- Copy reviewed IFS context from the Workbench or a live map, with selected repository roots, indexed dependency evidence and an optional question.
 
 ## 0.11.0 (2026-11-16)
 

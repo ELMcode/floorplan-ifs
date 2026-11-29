@@ -12,12 +12,8 @@ import { componentNeighbors, fileNeighbors } from './file-trail.mjs';
 import { oracleTargets } from './oracle-targets.mjs';
 import { projectionContract } from './projection-contract.mjs';
 import { sourceDiff } from './diff.mjs';
-import { selectedEvidence, askArtifact } from './ask.mjs';
-import { buildInvestigation, investigationHistory } from './investigate.mjs';
-import { rememberTicketDirectory } from './investigate-ticket.mjs';
-import { runInvestigation } from './investigation-loop.mjs';
-import { findRepositoryLiteral } from './investigation-literal.mjs';
-import { createAskSession } from './ask-providers.mjs';
+import { buildAssistantContext } from './assistant-context.mjs';
+import { rememberTicketDirectory } from './context-ticket.mjs';
 import { listReplay, migrationReplay } from './migration.mjs';
 import { inspectObject, objectImpact, searchSymbols } from './symbols.mjs';
 import { indexedTrace } from './indexed-trace.mjs';
@@ -54,7 +50,6 @@ const assets = new Map([
   ['/graph-exchange.js', ['graph-exchange.js', 'text/javascript; charset=utf-8']],
   ['/graph-model.mjs', [new URL('./graph-model.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/workbench.css', ['workbench.css', 'text/css; charset=utf-8']],
-  ['/ai-destination.js', ['ai-destination.js', 'text/javascript; charset=utf-8']],
   ['/workbench.js', ['workbench.js', 'text/javascript; charset=utf-8']],
   ['/engine-dialog.js', ['engine-dialog.js', 'text/javascript; charset=utf-8']],
   ['/engine-dialog.css', ['engine-dialog.css', 'text/css; charset=utf-8']],
@@ -65,9 +60,8 @@ const assets = new Map([
   ['/projection-metadata.mjs', ['projection-metadata.mjs', 'text/javascript; charset=utf-8']],
   ['/studio-output.mjs', [new URL('./studio-output.mjs', import.meta.url), 'text/javascript; charset=utf-8']],
   ['/index-picker.js', ['index-picker.js', 'text/javascript; charset=utf-8']],
-  ['/local-assistant.js', ['local-assistant.js', 'text/javascript; charset=utf-8']],
-  ['/investigation-drawer.js', ['investigation-drawer.js', 'text/javascript; charset=utf-8']],
-  ['/investigation-drawer.css', ['investigation-drawer.css', 'text/css; charset=utf-8']],
+  ['/assistant-context.js', ['assistant-context.js', 'text/javascript; charset=utf-8']],
+  ['/assistant-context.css', ['assistant-context.css', 'text/css; charset=utf-8']],
   ['/advanced.js', ['advanced.js', 'text/javascript; charset=utf-8']],
   ['/blueprint-draft.mjs', ['blueprint-draft.mjs', 'text/javascript; charset=utf-8']],
   ['/blueprint-step.mjs', ['blueprint-step.mjs', 'text/javascript; charset=utf-8']],
@@ -140,7 +134,7 @@ function serviceError(error) {
   return codes.includes(error.code) ? error.code : 'INDEX_ERROR';
 }
 
-export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, localAi, aiLocalOnly = false, discoverAskClis, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
+export function createWorkbench(config, { server = http.createServer(), onProgress = () => {}, cacheDir, revealCache = revealFolder, validateStudio = studioDiagnostics,
   discoverStudio = discoverStudioEngine, discoverDesktopStudio = () => discoverStudioDesktop({ includeLauncher: true }),
   openStudioReview = createStudioHandoff(), studioReviewDir = studioReviewDirectory(), installStudio = installStudioBuild } = {}) {
   if (!Array.isArray(config) || !config.length || config.length > 2) throw new Error('Configure one or two IFS releases.');
@@ -154,14 +148,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
   let failure = null;
   let running;
   let scanController;
-  let asking = false;
-  let investigationPreviews = 0, investigationEpoch = new AbortController();
-  function invalidateInvestigations() {
-    investigationEpoch.abort();
-    investigationEpoch = new AbortController();
+  let contextEpoch = new AbortController();
+  function invalidateContexts() {
+    contextEpoch.abort();
+    contextEpoch = new AbortController();
   }
-  const ai = createAskSession({ initial: localAi, localOnly: aiLocalOnly || config.some(entry => entry.aiLocalOnly === true),
-    discover: discoverAskClis });
   let validating = false;
   let installing;
   let studioEngines = [], studioDesktop, discoveringStudio;
@@ -213,7 +204,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (running) return running;
     failure = null;
     scanController = new AbortController();
-    invalidateInvestigations();
+    invalidateContexts();
     const { signal } = scanController;
     // A fresh scan can be as large as the previous generation. Release it before rebuilding.
     indexes = [];
@@ -260,7 +251,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         updated.risks.push(...await inspectPatchAnchors(next[0], next[1]));
       }
       signal.throwIfAborted();
-      if (saved) { invalidateInvestigations(); generation++; }
+      if (saved) { invalidateContexts(); generation++; }
       indexes = next;
       comparison = updated;
       if (store) {
@@ -310,33 +301,6 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const url = new URL(req.url, origin);
     if (url.origin !== origin) return json(res, 403, { error: 'Invalid local URL.' });
     const route = url.pathname;
-    if ((req.method === 'GET' && route === '/api/ai-providers') ||
-        (req.method === 'POST' && (route === '/api/ai-provider' || route === '/api/local-model'))) {
-      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before configuring a provider.' });
-      try {
-        if (req.method === 'GET') return json(res, 200, await ai.clis());
-        const legacy = route === '/api/local-model';
-        let body;
-        if (legacy) {
-          if (ai.selected && ai.selected.kind !== 'local') return json(res, 409, { error: 'Review the current provider in Ask & AI.' });
-          body = { ...Object.fromEntries(url.searchParams), kind: 'local', revision: ai.revision };
-        } else {
-          if (req.headers['content-type']?.split(';')[0] !== 'application/json') return json(res, 415, { error: 'Use a JSON provider configuration.' });
-          const length = integer(req.headers['content-length']);
-          if (!length || length > 16384) return json(res, 413, { error: 'The provider configuration exceeds the local request limit.' });
-          const chunks = [];
-          for await (const chunk of req) chunks.push(chunk);
-          try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* Invalid configuration. */ }
-          if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Enter a valid provider configuration.' });
-        }
-        const result = await ai.configure(body, server.address().port);
-        if (legacy && !result.models) {
-          const localModel = result.aiProvider ? { port: result.aiProvider.port, model: result.aiProvider.model } : null;
-          return json(res, 200, { localModel });
-        }
-        return json(res, 200, result);
-      } catch (error) { return json(res, error.status ?? 502, { error: error.message }); }
-    }
     if (req.method === 'POST' && route === '/api/api-diff-report') {
       if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before importing a report.' });
       const release = integer(url.searchParams.get('release'));
@@ -514,20 +478,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       startReplay();
       return json(res, 202, { accepted: true });
     }
-    const ask = req.method === 'POST' && route === '/api/ask';
-    const investigate = req.method === 'POST' && route === '/api/investigate';
-    const preview = req.method === 'GET' && route === '/api/investigation';
-    if ((investigate || preview) && new Set(url.searchParams.keys()).size !== url.searchParams.size) {
-      return json(res, 400, { error: 'Use a single value for each investigation option.' });
-    }
-    const handoff = preview && url.searchParams.get('handoff') === '1';
-    if ((investigate || handoff) && req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Refresh the workbench before opening this investigation.' });
-    if (handoff && ai.state().aiLocalOnly) return json(res, 403, { error: 'This workspace allows only inference on this computer.' });
     const editReview = req.method === 'POST' && route === '/api/review';
     const studio = req.method === 'POST' && route === '/api/studio';
     const studioReview = req.method === 'POST' && route === '/api/studio/review';
     const studioOpen = req.method === 'POST' && route === '/api/studio/open';
-    if (req.method !== 'GET' && !ask && !investigate && !editReview && !studio && !studioReview && !studioOpen) {
+    if (req.method !== 'GET' && !editReview && !studio && !studioReview && !studioOpen) {
       return json(res, 405, { error: 'Method is unavailable.' });
     }
     if (studioOpen && req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid IFS review token.' });
@@ -541,8 +496,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route === '/favicon.ico') return send(res, 204, 'image/png', '');
     if (route !== '/setup' && serveWorkbenchAsset(route, res)) return;
     if (route === '/api/state') {
-      return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), workbenchVersion: '1.5.0', ...ai.state(),
-        localAi: ai.selected?.kind === 'local', localModel: ai.selected?.kind === 'local' ? { port: ai.selected.port, model: ai.selected.model } : null,
+      return json(res, 200, { token, generation, progress, error: failure, comparison: Boolean(comparison), workbenchVersion: '1.5.0',
         snapshot, canCancel: Boolean(scanController && snapshot !== 'writing'), hasCache: Boolean(destination), persistentReview: Boolean(reviews?.persistent),
         upgradeStage: upgradeStage(config, indexes), generatorInstall: installing,
         canBrowseFolders: process.platform === 'win32',
@@ -551,9 +505,14 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
           kinds: [...new Set(index.files.map(f => f.kind))].sort() })) });
     }
     const options = Object.fromEntries(url.searchParams);
-    if ((investigate || preview) && integer(options.release) === undefined) return json(res, 400, { error: 'Select the indexed release.' });
-    if ((ask || route === '/api/artifact-evidence') && (options.ref !== undefined || options.locations !== undefined) &&
-        integer(options.release) === undefined) return json(res, 400, { error: 'Reopen the selection from its indexed release.' });
+    const contextRequest = route === '/api/assistant-context';
+    if (contextRequest) {
+      const allowed = ['release', 'generation', 'id', 'ref', 'execution', 'component', 'ticket', 'locations', 'layer', 'line', 'offset', 'limit'];
+      if (integer(options.release) === undefined || Object.keys(options).length !== url.searchParams.size ||
+          Object.keys(options).some(key => !allowed.includes(key))) {
+        return json(res, 400, { error: 'Select a valid context from an indexed release.' });
+      }
+    }
     const release = integer(options.release) ?? indexes.length - 1;
     const index = indexes[release];
     if (!index) {
@@ -598,65 +557,26 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       return id !== undefined && Boolean(index.files[id]);
     };
     let payload;
-    if (investigate || preview) {
-      const allowed = ['release','generation','id','ref','execution','ticket','locations','component','layer','files','folder',
-        ...(preview ? ['q','metadata','handoff'] : [])];
-      if (Object.keys(options).some(key => !allowed.includes(key)) ||
-          (options.metadata !== undefined && options.metadata !== '1') || (options.handoff !== undefined && options.handoff !== '1')) {
-        return json(res, 400, { error: 'Invalid investigation scope.' });
-      }
+    if (contextRequest) {
       const current = () => integer(options.generation) === generation && index === indexes[release];
-      if (!current()) return json(res, 409, { error: 'Refresh the investigation in the current index.' });
-      if (investigate && asking || preview && investigationPreviews >= 2) return json(res, 429, { error: 'Another investigation is running.' });
-      if (investigate && req.headers['content-type']?.split(';')[0] !== 'application/json') return json(res, 415, { error: 'Send the question as JSON.' });
-      if (investigate && (!integer(req.headers['content-length']) || integer(req.headers['content-length']) > 150000)) {
-        return json(res, 413, { error: 'The conversation exceeds the local request limit.' });
-      }
-      const provider = ai.selected, revision = ai.revision;
-      const abandoned = new AbortController(), cancel = () => abandoned.abort();
-      const local = preview ? !handoff && options.metadata !== '1' : !provider || provider.kind === 'local';
-      const signal = AbortSignal.any([abandoned.signal, investigationEpoch.signal, ...(investigate ? [ai.signal] : []),
-        AbortSignal.timeout(preview ? 90000 : local ? 150000 : 240000)]);
+      if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
+      const disconnected = new AbortController();
+      const cancel = () => disconnected.abort();
+      const signal = AbortSignal.any([disconnected.signal, contextEpoch.signal, AbortSignal.timeout(15000)]);
       res.once('close', cancel);
-      if (investigate) asking = true;
-      else investigationPreviews++;
       try {
-        let question = options.q || '', history = [];
-        if (investigate) {
-          const chunks = [];
-          for await (const chunk of req) chunks.push(chunk);
-          let body;
-          try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch {}
-          if (!body || typeof body.question !== 'string' || !body.question.trim()) return json(res, 400, { error: 'Enter an investigation question.' });
-          question = body.question.trim();
-          history = investigationHistory(body.history);
-          if (!local) history = history.filter(turn => turn.role === 'user');
-          if (provider || body.providerRevision !== undefined) ai.check(body.providerRevision);
-        }
-        if (question.length > 1200) return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
-        const retrieve = (criteria, query, turns) => buildInvestigation(index, criteria,
-          { question: query, history: turns, readSource: indexedSource, local, signal });
-        const initial = await retrieve(options, question, history);
+        const data = await buildAssistantContext(index, options, { release, readSource: indexedSource, signal });
         signal.throwIfAborted();
-        if (!current()) return json(res, 409, { error: 'The investigation index changed.' });
-        if (!preview) ai.check(revision);
-        const data = await runInvestigation({ provider: preview ? undefined : provider, question, history, signal, initial,
-          search: query => retrieve({ release }, query, []),
-          literalSearch: text => findRepositoryLiteral(index, text, { readSource: indexedSource, signal, local, scope: initial.scope }),
-          answer: preview ? () => ({}) : packet => askArtifact(provider, index, id, question, signal, packet.evidence, { ...packet, history }) });
-        if (!preview) ai.check(revision);
-        signal.throwIfAborted();
-        if (!current()) return json(res, 409, { error: 'The investigation index changed.' });
+        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
         return json(res, 200, data);
       } catch (error) {
         if (res.destroyed) return;
-        if (!current() || investigate && revision !== ai.revision) return json(res, 409, { error: 'The release or AI provider changed. Reopen the investigation.' });
-        if (signal.aborted) return json(res, 408, { error: 'The investigation timed out or was canceled.' });
-        return json(res, error.status ?? 502, { error: error.message });
+        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
+        if (signal.aborted) return json(res, 408, { error: 'Preparing the selection took too long. Try again.' });
+        if (error.status) return json(res, error.status, { error: error.message });
+        return json(res, 500, { error: 'Could not prepare this selection.' });
       } finally {
         res.off('close', cancel);
-        if (investigate) asking = false;
-        else investigationPreviews--;
       }
     }
     if (['/api/change-annotations', '/api/file-history', '/api/change-directory', '/api/contributors', '/api/release-history'].includes(route)) {
@@ -810,53 +730,6 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
         return json(res, 200, { saved: true });
       } catch { return json(res, 400, { error: 'Could not save the local review note.' }); }
     }
-    if (route === '/api/artifact-evidence' && indexed()) {
-      try {
-        const evidence = await selectedEvidence(index, id, options, indexedSource);
-        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the selection.' });
-        return json(res, 200, { evidence });
-      } catch (error) { return json(res, error.status ?? 500, { error: error.message }); }
-    }
-    if (ask && !ai.selected) return json(res, 409, { error: 'Choose an AI provider in Ask & AI before sending a question.' });
-    if (ask && ai.selected && indexed()) {
-      if (req.headers['x-ifs-token'] !== token) return json(res, 403, { error: 'Invalid Ask token.' });
-      if (asking) return json(res, 429, { error: 'The AI provider is answering another question.' });
-      const length = integer(req.headers['content-length']);
-      if (!length || length > 8192) return json(res, 413, { error: 'The question exceeds the local request limit.' });
-      const revision = ai.revision;
-      const settings = ai.selected;
-      const abandoned = new AbortController();
-      const cancel = () => abandoned.abort();
-      res.once('close', cancel);
-      asking = true;
-      try {
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        let question, providerRevision;
-        try { ({ question, providerRevision } = JSON.parse(Buffer.concat(chunks).toString())); } catch { /* Invalid request body. */ }
-        if (typeof question !== 'string' || !question.trim() || question.length > 1200) {
-          return json(res, 400, { error: 'Enter a question of at most 1,200 characters.' });
-        }
-        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
-        ai.check(revision);
-        if (providerRevision !== undefined || settings.kind !== 'local') ai.check(providerRevision);
-        const signal = AbortSignal.any([ai.signal, abandoned.signal, AbortSignal.timeout(settings.kind === 'local' ? 45000 : 120000)]);
-        const evidence = await selectedEvidence(index, id, options, indexedSource, question.trim());
-        signal.throwIfAborted();
-        if (!indexed()) return json(res, 409, { error: 'The index changed. Reopen the selection.' });
-        ai.check(revision);
-        const result = await askArtifact(settings, index, id, question.trim(), signal, evidence);
-        ai.check(revision);
-        if (integer(options.generation) !== generation) return json(res, 409, { error: 'The index changed. Reopen the artifact.' });
-        return json(res, 200, result);
-      } catch (error) {
-        if (revision !== ai.revision) return json(res, 409, { error: 'The AI provider changed. Review the selected destination and ask again.' });
-        return json(res, error.status ?? 502, { error: error.message });
-      } finally {
-        res.off('close', cancel);
-        asking = false;
-      }
-    }
     if (route === '/api/components') payload = componentSummary(index);
     if (route === '/api/component-directory') {
       if (!directories.has(index)) directories.set(index, componentDirectory(index, indexedSource)
@@ -993,7 +866,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     if (route === '/map' && (options.trail === undefined || (indexed() && options.ref === undefined && options.target === undefined)) &&
         (options.id === undefined || indexed()) &&
         (options.ref === undefined || integer(options.generation) === generation)) {
-      const html = renderIfsMap(index, release, generation, { ...options, id, target, ...ai.state(), localAi: ai.selected?.kind === 'local' });
+      const html = renderIfsMap(index, release, generation, { ...options, id, target });
       if (html) {
         res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
         if (options.export === '1') res.setHeader('Content-Disposition', 'attachment; filename="ifs-floorplan.html"');
