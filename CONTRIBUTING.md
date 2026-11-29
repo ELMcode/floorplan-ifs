@@ -1,14 +1,10 @@
-# Contributing to Floorplan
+# Contributing to Floorplan for IFS Cloud
 
 Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Reporting a bug
 
-[Open an issue](https://github.com/haydenschmitty/floorplan/issues/new/choose) and include:
-- what you asked Claude Code or Codex, and what happened;
-- the output it showed, especially lines starting with `✗` or `!`;
-- your project's languages and frameworks, and whether it's one repo or several;
-- your OS and Node version.
+[Open an issue](https://github.com/ELMcode/floorplan-ifs/issues/new/choose) with the steps, expected result and actual result. Include your OS, Node version and the IFS Cloud releases or artifact types involved.
 
 **Please don't paste private code, secrets, or screenshots of a map of a private project.** A description of the shape of the problem is usually enough.
 
@@ -21,20 +17,19 @@ Open an issue describing what you were trying to do and what got in the way. Plu
 ## Pull requests
 
 1. Read [Developing Floorplan](docs/development.md) for the layout and how to test a local copy.
-2. Branch from `main` with a name like `fix/<issue number>-short-name` or `feat/short-name`, and link the issue in the PR.
+2. Branch from `develop` with a name like `fix/<issue number>-short-name` or `feat/short-name`. Open the PR against `develop` and link the issue.
 3. Keep changes focused, and follow the guidelines there:
    - no dependencies;
    - plain language in anything the map shows;
    - never store or print secret values;
    - keep examples generic.
-4. Try your change on at least one real project, and say which kind in the PR. If you fixed something Floorplan detects wrongly, add a small sample to `tests/` that shows it.
+4. Use a small synthetic regression fixture for parser and indexing changes. Describe any additional test runs using aggregate results.
 5. If you changed behaviour people will notice, add a line to `CHANGELOG.md` under an "Unreleased" heading at the top.
-6. Before opening the PR, run:
+6. Before opening the PR, run the test suite. For changes to the plugin manifest, also run `claude plugin validate .` when Claude Code is available.
    ```bash
    npm test
-   claude plugin validate .
    ```
 
-Pull requests are merged with their commits and authorship kept, and you're credited in the changelog and release notes.
+Validated changes move from `develop` to the stable `main` branch by pull request. Keep original commit authorship when merging. The original Floorplan repository remains the upstream for updates to the shared plugin and viewer.
 
 By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).

@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Don't open a public issue.
+Use [GitHub private vulnerability reporting](https://github.com/ELMcode/floorplan-ifs/security/advisories/new) for security issues in this project.
 
 Helpful details:
 - what the problem is, and what someone could do with it;
@@ -19,6 +19,7 @@ You'll get a reply within a few days. Once a fix is out, you'll be credited unle
 
 In scope:
 - the map's local server (`serve.mjs`);
+- the IFS Cloud Workbench, its local server, and source readers;
 - anything that could leak secrets or source code;
 - anything that writes outside the project's `floorplan/` folder and `CLAUDE.local.md`.
 
@@ -26,4 +27,4 @@ Out of scope: issues in Claude Code itself, which go to [Anthropic](https://www.
 
 ## Supported versions
 
-Only the latest release gets security fixes.
+Security fixes are developed on `develop`. Supported release versions will be listed here when releases are published.

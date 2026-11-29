@@ -2,6 +2,8 @@
 
 Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenarios, inspect Core and Cust relationships, and replay release changes in a local browser. The IFS workbench and the original Floorplan plugin share the graph viewer and guided flows.
 
+Development takes place on `develop`. The `main` branch holds stable checkpoints. [Contributing](CONTRIBUTING.md) · [Upstream Floorplan](https://github.com/haydenschmitty/floorplan)
+
 ```powershell
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
