@@ -1307,11 +1307,14 @@ function csMinimalRoutes(code, at, idx) {
   const routers = Object.create(null);
   const groupAccess = Object.create(null);
   const budget = { left: 4 * code.length + 100000 };
+  // Avoid walking each statement when there is no access modifier to find anywhere in the file.
+  const hasAccessCalls = /\.\s*(?:AllowAnonymous|RequireAuthorization)\s*\(/.test(code);
+  const statementAccess = (from) => hasAccessCalls ? csChainAccess(csStatement(code, idx, from, budget)) : {};
   for (const m of all(CS_GROUP, code)) {
     // a prefix stops growing at 1,000 characters: `g = g.MapGroup("/a")` over and over would make each one longer
     const prefix = [routers[m[2]], m[3]].filter(Boolean).join('/').replace(/\/{2,}/g, '/');
     routers[m[1]] = prefix.length > 1000 ? routers[m[2]] : prefix;
-    const access = csChainAccess(csStatement(code, idx, m.index, budget));
+    const access = statementAccess(m.index);
     groupAccess[m[1]] = access.guard || access.anonymous ? access : groupAccess[m[2]] || {};
   }
   // `api.RequireAuthorization();` on its own line, after the group is made
@@ -1320,7 +1323,7 @@ function csMinimalRoutes(code, at, idx) {
   }
   const mappers = csMappers(code, idx);
   const endpoint = (m, method, path, handlerRef, decos = []) => {
-    const own = csChainAccess(csStatement(code, idx, m.index, budget));
+    const own = statementAccess(m.index);
     const auth = own.guard || own.anonymous ? own : groupAccess[m[1]] || {};
     const mapper = csMapperAt(mappers, m[1], m.index);
     return {
@@ -1328,12 +1331,15 @@ function csMinimalRoutes(code, at, idx) {
       framework: 'aspnet', caseInsensitive: true, auth: { ...auth, decos }, ...(mapper ? { mapper } : {}),
     };
   };
-  const routes = [
+  const routes = [];
+  for (const m of code.matchAll(CS_MAP)) {
     // MapMethods(pattern, methods, handler): the handler is the third argument
-    ...all(CS_MAP, code).map((m) => (m[2] === 'Methods' ? endpoint(m, 'ANY', m[3], m[5]) : endpoint(m, m[2].toUpperCase(), m[3], m[4]))),
+    routes.push(m[2] === 'Methods' ? endpoint(m, 'ANY', m[3], m[5]) : endpoint(m, m[2].toUpperCase(), m[3], m[4]));
+  }
+  for (const m of code.matchAll(CS_HUB)) {
     // a hub's [Authorize] sits on its class, usually in another file
-    ...all(CS_HUB, code).map((m) => endpoint(m, 'ANY', m[3], m[2], [m[2]])),
-  ];
+    routes.push(endpoint(m, 'ANY', m[3], m[2], [m[2]]));
+  }
   return { routes, routers: { ...routers }, mapperCalls: csMapperCalls(code, at, routers, groupAccess) };
 }
 

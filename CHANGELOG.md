@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reduce ASP.NET Core endpoint scan time on large files without chained authorization.
 - Export layer-aware review copies for installed IFS Developer Studio projects, including targets outside the standalone generator catalogue.
 - Trace newly ambiguous Core query columns back to existing Cust definitions and open surviving delivery evidence at its actual source line.
 - Flag new Core counterparts of existing Cust models and review CDB readiness separately for customers enabling Delivery Continuity.
