@@ -391,7 +391,7 @@ function setView(view) {
   $('dismissed-control').hidden = view !== 'issues';
   $('compare-control').hidden = view !== 'changes';
   $('search').placeholder = ({ issues: 'Search findings', changes: 'Search changes', objects: 'Search declarations',
-    screens: 'Search screens and API', components: 'Search component names or descriptions', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
+    screens: 'Search pages, models or service names', components: 'Search component names or descriptions', replay: 'Search upgrade evidence' })[view] ?? 'Search artifacts';
   $('layer').value = view === 'issues' ? findingsLayer() : '';
   $('layer').querySelector('[value="touched"]').hidden = view === 'changes' || view === 'replay';
   updateStatuses();
@@ -777,7 +777,10 @@ async function loadDetail(sectionId) {
   root.setAttribute('aria-busy', 'true');
   try {
     const data = await request(url('/api/artifact', { id, limit: 10, groupLinks: 1, ...state.offsets }, release));
-    const metadataTool = data.file.kind === 'projection' ? await import('/projection-metadata.mjs') : undefined;
+    const [metadataTool, apiGuide] = await Promise.all([
+      data.file.kind === 'projection' ? import('/projection-metadata.mjs') : undefined,
+      ['projection', 'entity'].includes(data.file.kind) ? import('/api-guide.mjs') : undefined,
+    ]);
     if (current !== state.detailRequest) return;
     const { file } = data;
     const heading = inspectorHeading(file.path.split('/').at(-1), file, release);
@@ -863,7 +866,15 @@ async function loadDetail(sectionId) {
       notePanel(id, release, data.reviewNote));
     const declarations = detailSection('Declarations', 'memberOffset', data.members, member);
     if (data.databaseRelations?.length) declarations.append(database);
-    root.replaceChildren(inspectorNavigation(), heading, actions, inspectionTabs([
+    const documentation = [];
+    if (apiGuide) {
+      const expected = { kind: file.kind, name: file.name + (file.kind === 'entity' ? 'Entity' : '') };
+      const site = state.apiService;
+      const initial = site?.release === release && site.kind === expected.kind &&
+        site.name.toLowerCase() === expected.name.toLowerCase() ? site : undefined;
+      documentation.push(apiGuide.serviceLookup({ el, anchor, button, expected, initial, release: state.info.releases[release] }));
+    }
+    root.replaceChildren(inspectorNavigation(), heading, actions, ...documentation, inspectionTabs([
       { name: 'Dependencies', count: data.outgoing.total, panel: detailSection('Dependencies', 'outOffset', data.outgoing, e => relationshipRow(e, 'outgoing', id, release)) },
       { name: 'Used by', count: data.incoming.total, panel: detailSection('Dependents', 'inOffset', data.incoming, e => relationshipRow(e, 'incoming', id, release)) },
       { name: 'Declarations', count: data.members.total, panel: declarations },

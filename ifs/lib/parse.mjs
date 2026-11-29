@@ -7,7 +7,7 @@ import { modelExtensions, sqlExtensions } from './artifact-kinds.mjs';
 
 const modelKinds = new Set(modelExtensions);
 const sqlKinds = new Set(sqlExtensions);
-const marbleKinds = new Set(['client', 'projection', 'fragment', 'bo', 'offline', 'app']);
+const marbleKinds = new Set(['client', 'projection', 'fragment', 'bo', 'offline', 'app', 'outbound']);
 const ident = '[A-Za-z][\\w$#]*';
 const xmlName = '[A-Za-z][\\w$#]*';
 const wrappers = { '[': ']', '{': '}', '(': ')', '<': '>' };
@@ -257,8 +257,9 @@ function readMarble(code, kind, add, members, raw) {
   if (kind === 'app') for (const m of code.matchAll(/^\s*clientmodel\s+([A-Za-z]\w*)\s*;/gim)) {
     add('client', m[1], m.index + m[0].toLowerCase().indexOf('clientmodel'));
   }
-  for (const m of code.matchAll(/^[ \t]*(entityset|singleton|entity|query|virtual|structure|action|function|parameter|enumeration|page|list|group|selector|command|initcontext|reference|array|aggregate|attribute|dialog|assistant)\s+([A-Za-z]\w*)([^;{\r\n]*)/gim)) {
+  for (const m of code.matchAll(/^[ \t]*(entityset|singleton|entity|query|virtual|structure|action|function|parameter|enumeration|page|list|group|selector|command|initcontext|reference|array|aggregate|attribute|dialog|assistant|method)\s+([A-Za-z]\w*)([^;{\r\n]*)/gim)) {
     const [type, name] = [m[1].toLowerCase(), m[2]];
+    if (type === 'method' && kind !== 'outbound') continue;
     const binding = /\b(for|using)\s+([A-Za-z]\w*)/i.exec(m[3]);
     const context = annotations(code, m.index);
     const annotation = /@(Override|Overtake)\b/i.exec(context);
@@ -333,6 +334,25 @@ function tag(code, name) {
   return new RegExp('<' + name + '>\\s*(' + xmlName + ')\\s*</' + name + '>', 'i').exec(code)?.[1];
 }
 
+function projectionApi(code) {
+  const api = {};
+  let depth = 0;
+  for (const token of code.matchAll(/^[ \t]*(category|apiclass|deprecated|businessobject)\s+([A-Za-z]\w*(?:\s*,\s*[A-Za-z]\w*)*)\s*(?=[;{])|[{}]/gim)) {
+    if (token[0] === '{') depth++;
+    else if (token[0] === '}') depth = Math.max(0, depth - 1);
+    else if (!depth) {
+      const value = token[2];
+      switch (token[1].toLowerCase()) {
+        case 'category': api.categories = value.split(/\s*,\s*/).map(owned); break;
+        case 'apiclass': api.apiClass = owned(value); break;
+        case 'deprecated': if (/^(true|false)$/i.test(value)) api.deprecated = /^true$/i.test(value); break;
+        case 'businessobject': api.businessObject = owned(value); break;
+      }
+    }
+  }
+  return Object.keys(api).length ? api : undefined;
+}
+
 export function parseArtifact(relative, kind, layer, bytes) {
   const raw = decode(bytes);
   const loc = locations(raw);
@@ -351,6 +371,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
   let component;
   let declaredLayer;
   let name;
+  let api;
   let packages = [];
   let nullLines;
   let relations = [];
@@ -397,6 +418,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
       const definition = new RegExp('^[ \\t]*' + keyword + '\\s+([A-Za-z]\\w*)\\s*;', 'im').exec(code);
       name = definition?.[1];
       if (definition) declaration = loc.at(definition.index);
+      if (kind === 'projection' && definition) api = projectionApi(code);
       readMarble(code, kind, add, members, raw);
     }
   }
@@ -415,6 +437,7 @@ export function parseArtifact(relative, kind, layer, bytes) {
   const record = { path: relative, kind, layer, component: component ? upper(component) : fallback,
     declaredLayer: owned(declaredLayer), name: owned(name) || fileName, line: declaration, bytes: bytes.length,
     lines: loc.lines, hash: digest(bytes), members, packages: packages.map(owned), relations: relations.map(owned) };
+  if (api) record.api = api;
   const model = extractOracleModel(raw, record);
   if (nullLines?.length) record.nullComparisons = nullLines;
   if (model) {

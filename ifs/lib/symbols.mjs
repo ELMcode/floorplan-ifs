@@ -35,6 +35,7 @@ export function searchSymbols(index, options = {}) {
   let total = 0;
   const routines = options.routines === '1';
   for (const file of files) {
+    if (options.artifactKind && options.artifactKind !== file.kind) continue;
     if (routines && !kindsWithPackages.has(file.kind)) continue;
     if (!inLayer(index, file, options.layer)) continue;
     if (qualified && file.name.toUpperCase() !== names[0] &&

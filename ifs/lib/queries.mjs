@@ -10,8 +10,8 @@ const codeKey = s => s.toUpperCase();
 const errorRules = new Set(['INCLUDE_CYCLE', 'CUST_INCLUDE_CYCLE', 'DUPLICATE_DEFINITION', 'MISSING_OVERRIDE', 'COLUMN_AMBIGUOUS']);
 export const inLayer = (index, file, layer) => !layer || layer === 'all' ||
   (layer === 'touched' ? index.touched[file.id] : file.layer === layer);
-const publicFile = ({ id, path, kind, layer, component, name, line, lines, bytes }) =>
-  ({ id, path, kind, layer, component, name, line, lines, bytes });
+const publicFile = ({ id, path, kind, layer, component, name, line, lines, bytes, api }) =>
+  ({ id, path, kind, layer, component, name, line, lines, bytes, ...(api && { api }) });
 
 function page(items, filters, fallback = 50) {
   const offset = bounded(filters.offset, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -20,15 +20,21 @@ function page(items, filters, fallback = 50) {
 }
 
 export function searchArtifacts(index, filters = {}) {
-  const q = (filters.q ?? '').trim().toLowerCase();
-  const { component, layer, kind } = filters;
+  const { component, layer, kind, apiCategory, apiClass, apiDeprecated } = filters;
+  const raw = (filters.q ?? '').trim().toLowerCase();
+  const service = kind === 'projection' ? /^([a-z]\w*)\.svc$/.exec(raw) : kind === 'entity' ? /^([a-z]\w*)entity\.svc$/.exec(raw) : null;
+  const q = service?.[1] ?? raw;
   const ordered = component ? (index.components.get(component.toUpperCase()) ?? []).map(id => index.files[id])
     .sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id) : index.ordered;
   const buckets = [[], [], [], [], []];
   for (const file of ordered) {
     if (!inLayer(index, file, layer) || (kind && kind !== file.kind)) continue;
+    if (apiCategory && !file.api?.categories?.some(value => value.toLowerCase() === apiCategory.toLowerCase())) continue;
+    if (apiClass && file.api?.apiClass?.toLowerCase() !== apiClass.toLowerCase()) continue;
+    if (apiDeprecated === '1' && file.api?.deprecated !== true) continue;
     if (!q) { buckets[0].push(file); continue; }
     const name = file.name.toLowerCase();
+    if (service && name !== q) continue;
     const basename = file.path.slice(file.path.lastIndexOf('/') + 1).toLowerCase();
     const rank = name === q || basename === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 :
       file.path.toLowerCase().includes(q) ? 3 : -1;

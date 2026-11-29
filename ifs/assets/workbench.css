@@ -338,6 +338,11 @@ h1, h2, h3, p { margin: 0; }
 .studio-report { margin-top: 12px; }
 .studio-report ul:empty { display: none; }
 .tool-disclosure > [aria-live]:not(:empty) { margin-top: 12px; }
+.api-catalog-tools { display: grid; gap: 8px; padding: 0 16px 12px; }
+.api-catalog-hint { padding: 0 16px 12px; color: var(--text-2); font-size: 12px; }
+.api-filters { margin: 0; }
+#detail .api-resources { margin-bottom: 16px; }
+.api-resources .tool-form > .btn { justify-self: start; }
 .tool-disclosure > [aria-live] p { margin-bottom: 8px; }
 .inspection-tools > section > p:not(:empty) { margin-bottom: 10px; }
 .inspection-tools .review-note details[open] > summary { margin-bottom: 12px; }

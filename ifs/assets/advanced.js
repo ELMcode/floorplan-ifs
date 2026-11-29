@@ -1,7 +1,12 @@
 'use strict';
 
 const objectKinds = ['page', 'entityset', 'singleton', 'command', 'action', 'function', 'procedure',
-  'generated-method', 'attribute', 'entity', 'relation', 'structure', 'query', 'virtual'];
+  'generated-method', 'attribute', 'entity', 'relation', 'structure', 'query', 'virtual', 'method'];
+const apiModelKinds = new Map([
+  ['projection', 'Projections'], ['entity', 'Entity models'], ['outbound', 'Outbound models'],
+]);
+const screenKinds = [...apiModelKinds, ['page', 'Pages'], ['entityset', 'Entity sets'],
+  ['singleton', 'Singletons'], ['action', 'Projection actions'], ['function', 'Projection functions']];
 
 const replayStatuses = { addressed: 'No longer reported after a Cust edit', 'still-reported': 'Still reported after a Cust edit',
   unchanged: 'Unchanged Cust', removed: 'Cust artifact removed', edited: 'Edited with related findings', ambiguous: 'Ambiguous artifact identity' };
@@ -23,9 +28,8 @@ function resultNavigation(data, size = 35) {
 }
 
 function objectKindControl(screen) {
-  const options = (screen ? ['page', 'entityset', 'singleton', 'action', 'function'] : [''].concat(objectKinds))
-    .map(kind => [kind, kind || 'All declarations']);
-  const initial = screen ? state.screenKind ?? 'page' : state.objectKind ?? '';
+  const options = screen ? screenKinds : [''].concat(objectKinds).map(kind => [kind, kind || 'All declarations']);
+  const initial = screen ? state.screenKind ?? 'projection' : state.objectKind ?? '';
   const { label, input } = choose(screen ? 'Browse' : 'Declaration', options, initial);
   input.addEventListener('change', () => {
     if (screen) state.screenKind = input.value;
@@ -35,7 +39,54 @@ function objectKindControl(screen) {
   });
   const optionsRow = el('div', undefined, 'pagination');
   optionsRow.append(label);
+  if (screen && initial === 'projection') {
+    const filters = el('div', undefined, 'controls api-filters');
+    for (const [key, title, values] of [
+      ['apiCategory', 'Source category', ['Users', 'Integration', 'ExternalB2B', 'NativeMobile']],
+      ['apiClass', 'Source API class', ['Premium', 'Standard', 'Discouraged']],
+    ]) {
+      const filter = choose(title, [['', 'All'], ...values.map(value => [value, value])], state[key] ?? '');
+      filter.input.addEventListener('change', () => { state[key] = filter.input.value; state.offset = 0; renderResults(); });
+      filters.append(filter.label);
+    }
+    const deprecated = el('input');
+    deprecated.type = 'checkbox';
+    deprecated.checked = Boolean(state.apiDeprecated);
+    deprecated.addEventListener('change', () => { state.apiDeprecated = deprecated.checked; state.offset = 0; renderResults(); });
+    const deprecatedLabel = el('label');
+    deprecatedLabel.append(deprecated, el('span', 'Deprecated only'));
+    filters.append(deprecatedLabel);
+    optionsRow.append(filters);
+  }
   return optionsRow;
+}
+
+function renderApiModels(data, kind, results) {
+  const columns = [kind === 'entity' ? 'Entity model' : kind === 'outbound' ? 'Outbound model' : 'Projection', 'Component', 'Layer'];
+  if (kind === 'projection') columns.push('Source category', 'Source API class');
+  const rows = data.items.map(file => {
+    const name = el('div');
+    name.append(button(file.name, () => selectArtifact(file.id), 'link'));
+    if (file.api?.deprecated) name.append(el('small', 'Deprecated in source'));
+    if (file.api?.businessObject) name.append(el('small', 'Business Object · ' + file.api.businessObject));
+    const cells = [name, file.component, statusLayer(file.layer)];
+    if (kind === 'projection') cells.push(file.api?.categories?.join(', ') || '—', file.api?.apiClass || '—');
+    return { cells };
+  });
+  const description = {
+    projection: 'Source declarations. Check API Explorer for deployed services, effective Core/Cust configuration and access.',
+    entity: 'Indexed entity models. Check API Explorer for generated Entity Services and their activation.',
+    outbound: 'Source models for outbound payloads. Check IFS Connect in your environment for routing and destinations.',
+  };
+  results.append(el('p', description[kind], 'api-catalog-hint'));
+  if (rows.length) results.append(fillTable(columns, rows));
+  else {
+    const service = state.apiService;
+    const exact = service?.release === state.release && service.kind === kind && $('search').value === service.name + '.svc';
+    results.append(el('p', exact ? 'No matching source model in this release. Check the selected release and the service in API Explorer.' :
+      'No indexed models match these filters.', 'empty'));
+  }
+  results.append(resultNavigation(data));
 }
 
 async function renderAdvanced(current) {
@@ -43,17 +94,43 @@ async function renderAdvanced(current) {
   if (state.view === 'replay') return renderReplay(current);
   if (state.view === 'routine') return renderRoutine(current);
   const screen = state.view === 'screens';
-  const kind = screen ? state.screenKind ?? 'page' : state.objectKind ?? '';
-  const data = await request(url('/api/symbols', { q: $('search').value, layer: $('layer').value, kind,
-    component: $('component').value, limit: 35, offset: state.offset }));
+  const kind = screen ? state.screenKind ?? 'projection' : state.objectKind ?? '';
+  const model = screen && apiModelKinds.has(kind);
+  const filters = { q: $('search').value, layer: $('layer').value, kind,
+    component: $('component').value, limit: 35, offset: state.offset };
+  if (screen && !model && kind !== 'page') filters.artifactKind = 'projection';
+  if (model && kind === 'projection') Object.assign(filters, { apiCategory: state.apiCategory, apiClass: state.apiClass,
+    apiDeprecated: state.apiDeprecated ? '1' : undefined });
+  const [data, guide] = await Promise.all([request(url(model ? '/api/search' : '/api/symbols', filters)),
+    screen ? import('/api-guide.mjs') : undefined]);
   if (current !== state.resultRequest) return;
   const results = $('results');
-  updateViewCount(data.total, screen ? 'entries' : 'declarations');
-  results.replaceChildren(objectKindControl(screen), fillTable(['Declaration', 'Artifact', 'Layer', 'Type'], data.items.map(item => {
+  const release = state.release;
+  updateViewCount(data.total, model ? apiModelKinds.get(kind).toLowerCase() : screen ? 'entries' : 'declarations');
+  results.replaceChildren(objectKindControl(screen));
+  if (guide) {
+    const resources = el('div', undefined, 'api-catalog-tools');
+    const locate = site => {
+      state.apiService = { ...site, release };
+      state.screenKind = site.kind;
+      state.apiCategory = state.apiClass = '';
+      state.apiDeprecated = false;
+      $('component').value = '';
+      $('layer').value = 'all';
+      $('search').value = site.name + '.svc';
+      state.offset = 0;
+      renderResults();
+    };
+    resources.append(guide.serviceLookup({ el, anchor, button, locate, initial: state.apiService?.release === release ? state.apiService : undefined }),
+      guide.apiResources(state.info.releases[release], { el, anchor }));
+    results.append(resources);
+  }
+  if (model) return renderApiModels(data, kind, results);
+  results.append(fillTable(['Declaration', 'Artifact', 'Layer', 'Type'], data.items.map(item => {
     const label = el('div');
     label.append(button(item.name, () => selectObject(item), 'link'));
     if (item.signature || item.inferred) label.append(el('small', (item.inferred ? 'Generated · ' : '') + (item.signature ?? '')));
-    const artifact = screen && item.kind !== 'page' ? item.artifact + '.svc/' + item.name : item.artifact + '.' + item.artifactKind;
+    const artifact = item.artifact + '.' + item.artifactKind;
     return { cells: [label, artifact, statusLayer(item.layer), item.kind] };
   })), resultNavigation(data));
 }
