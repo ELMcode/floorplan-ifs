@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -252,7 +252,9 @@ test('repository author coverage includes only the newest 100 commits on local H
       (1700000000 + i) + ' +0000\ndata ' + String(i).length + '\n' + i + '\n');
   }
   execFileSync('git', ['fast-import', '--quiet'], { cwd: core, input: commits.join('\n') + '\ndone\n', stdio: ['pipe', 'pipe', 'pipe'] });
-  const { roots } = await localReleaseHistory({ roots: { Core: core, Cust: cust } });
+  const alias = path.join(root, 'core-alias');
+  await symlink(core, alias, 'junction');
+  const { roots } = await localReleaseHistory({ roots: { Core: alias, Cust: cust } });
   assert.equal(roots[0].more, true);
   assert.equal(roots[0].commits.length, 100);
   assert.ok(roots[0].commits.every(c => c.author === 'Recent'));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +35,7 @@ test('the reveal action opens only the configured cache and requires the session
   assert.equal((await fetch(origin + '/api/reveal-cache?folder=another-folder', {
     method: 'POST', headers: { 'x-ifs-token': state.token },
   })).status, 202);
-  assert.deepEqual(opened, [cacheDir]);
+  assert.deepEqual(opened, [await realpath(cacheDir)]);
 });
 
 test('cancelling an index discards the partial scan and permits a fresh scan', async t => {
@@ -151,7 +151,7 @@ test('a dated release can export a local Studio copy without a standalone genera
 });
 
 test('stages an authenticated current review and launches only a separate source-free Studio guide', async t => {
-  const scratch = await mkdtemp(path.join(os.tmpdir(), 'floorplan-studio-open-test-'));
+  const scratch = await realpath(await mkdtemp(path.join(os.tmpdir(), 'floorplan-studio-open-test-')));
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const executable = path.join(scratch, 'test-studio.exe');
   const pe = Buffer.alloc(68);

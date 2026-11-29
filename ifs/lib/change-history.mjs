@@ -296,12 +296,16 @@ function commitFiles(paths, prefix, byPath, component) {
     files: [...indexed, ...unindexed].slice(0, 25) };
 }
 
-async function localCommits(index, layer, filename, limit, component, signal) {
-  const root = index.roots[layer];
+async function localCommits(index, layer, filePath, limit, component, signal) {
+  const configured = index.roots[layer];
   try {
+    const root = await realpath(configured);
+    const filename = filePath && path.join(root, filePath);
     const repository = await repositoryFor(root, filename);
     if (!repository) return { status: 'no-repository', commits: [] };
-    const git = await gitExecutable(Object.values(index.roots));
+    const protectedRoots = await Promise.all(Object.values(index.roots).map(location =>
+      location === configured ? root : realpath(location).catch(() => location)));
+    const git = await gitExecutable(protectedRoots);
     if (!git) return { status: 'unavailable', commits: [] };
     const env = {};
     for (const key of ['Path', 'SystemRoot', 'WINDIR', 'LANG']) {
@@ -351,8 +355,8 @@ async function localCommits(index, layer, filename, limit, component, signal) {
 }
 
 export function localFileHistory(index, id, signal) {
-  const file = index.files[id], root = index.roots[file.layer];
-  return localCommits(index, file.layer, path.join(root, file.path), 25, undefined, signal);
+  const file = index.files[id];
+  return localCommits(index, file.layer, file.path, 25, undefined, signal);
 }
 
 export async function localReleaseHistory(index, { layer: selected, component } = {}, signal) {

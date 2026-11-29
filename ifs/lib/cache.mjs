@@ -26,9 +26,12 @@ async function canonicalParent(directory) {
 }
 
 export async function cacheDirectory(directory, roots) {
-  const destination = await canonicalParent(path.resolve(directory));
+  const [destination, sources] = await Promise.all([
+    canonicalParent(path.resolve(directory)),
+    Promise.all(roots.map(root => canonicalParent(path.resolve(root)))),
+  ]);
   const rejectInside = candidate => {
-    if (roots.some(root => contains(root, candidate) || contains(candidate, root))) {
+    if (sources.some(root => contains(root, candidate) || contains(candidate, root))) {
       throw Object.assign(new Error('The index cache must be outside the IFS input trees.'), { code: 'CACHE_OVERLAP' });
     }
   };

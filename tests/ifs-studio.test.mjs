@@ -54,7 +54,7 @@ process.stdin.on('data', chunk => {
 });`;
 
 async function setup(t, mode = 'success') {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-studio-test-'));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ifs-studio-test-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const tempRoot = path.join(root, 'scratch');
   const java = path.join(root, process.platform === 'win32' ? 'java.exe' : 'java');

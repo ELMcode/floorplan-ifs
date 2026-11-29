@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -28,7 +28,7 @@ test('the Workbench provides context for a release and an exact object without a
   assert.equal(response.status, 200);
   assert.match(response.headers.get('cache-control'), /no-store/);
   const context = await response.json();
-  assert.deepEqual(context.roots.map(r => [r.layer, r.path]).sort(), [['Core', core], ['Cust', cust]]);
+  assert.deepEqual(context.roots.map(r => [r.layer, r.path]).sort(), [['Core', await realpath(core)], ['Cust', await realpath(cust)]]);
   assert.deepEqual(context.anchors, []);
   const { items } = await fetch(endpoint('/api/symbols', { q: 'Describe_' })).then(r => r.json());
   const object = items.find(item => item.name === 'Describe_' && item.layer === 'Core');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { indexRelease } from '../ifs/lib/index.mjs';
 import { compareReleases, impact, searchArtifacts, shortestPath } from '../ifs/lib/queries.mjs';
+import { cacheDirectory } from '../ifs/lib/cache.mjs';
 
 async function fixture(t, files) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'floorplan-ifs-'));
@@ -19,6 +20,15 @@ async function fixture(t, files) {
 
 const model = (type, name, component, contents, layer = 'Core') =>
   [type + ' ' + name + ';', 'component ' + component + ';', 'layer ' + layer + ';', contents].join('\n');
+
+test('cache overlap is rejected before creating directories through a source alias', async t => {
+  const workspace = await fixture(t, { 'sources/deploy.ini': '[Connections]\n' });
+  const source = path.join(workspace, 'sources');
+  const alias = path.join(workspace, 'short');
+  await symlink(source, alias, 'junction');
+  await assert.rejects(cacheDirectory(path.join(alias, 'cache', 'nested'), [alias]), { code: 'CACHE_OVERLAP' });
+  assert.deepEqual(await readdir(source), ['deploy.ini']);
+});
 
 test('IFS graph preserves Core/Cust visibility, qualified evidence and unresolved names', async (t) => {
   const core = await fixture(t, {
