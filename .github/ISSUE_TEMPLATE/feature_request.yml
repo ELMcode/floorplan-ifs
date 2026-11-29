@@ -1,5 +1,5 @@
 name: Feature idea
-description: Something that would make the map more useful
+description: Suggest an improvement to the IFS Workbench or Floorplan viewer
 labels: [enhancement]
 body:
   - type: textarea
@@ -19,6 +19,7 @@ body:
     attributes:
       label: Who's it for?
       options:
-        - People who built an app but don't read code
-        - Developers
-        - Both
+        - IFS developers
+        - IFS consultants or technical architects
+        - Floorplan plugin users
+        - Other

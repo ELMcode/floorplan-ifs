@@ -4,4 +4,4 @@ Treat contributors with respect. Keep reviews focused on the work, explain decis
 
 Harassment, discrimination, threats, personal attacks, and sharing someone else's private information without permission are unacceptable in the project's issues, pull requests, and discussions.
 
-Use GitHub's private reporting tools for misconduct. Maintainers may remove harmful content or limit participation to keep the project usable for everyone. [Reporting abuse or spam on GitHub](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies)
+Use GitHub's private reporting tools for misconduct. Maintainers may remove harmful content or limit participation to keep the project usable for everyone. [GitHub Acceptable Use Policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies)

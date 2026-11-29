@@ -1,5 +1,5 @@
 name: Bug report
-description: Something went wrong making, updating or using a map
+description: Report a reproducible problem in the IFS Workbench or Floorplan viewer
 labels: [bug]
 body:
   - type: markdown
@@ -11,33 +11,34 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What you asked Claude, what you expected, and what happened instead.
+      description: Describe the steps, the expected result, and what actually happened.
     validations:
       required: true
   - type: textarea
     id: output
     attributes:
       label: Output
-      description: Anything Claude or the scripts printed, especially lines starting with ✗ or !
+      description: Include relevant error messages from a synthetic reproduction.
       render: text
   - type: input
     id: project
     attributes:
-      label: Your project
-      description: Languages and frameworks, and whether it's one repo, a monorepo or several repos side by side
-      placeholder: e.g. Next.js frontend + Flask API, two repos
+      label: Source scope
+      description: Which IFS release, layer and artifact types are involved?
+      placeholder: e.g. 25R2, Core and Cust, projection and PL/SQL
   - type: dropdown
     id: where
     attributes:
-      label: Where were you using Claude Code?
+      label: Where did the problem occur?
       options:
-        - Desktop app (Code tab)
-        - CLI in a terminal
-        - IDE extension
+        - IFS Workbench
+        - Dependency map
+        - Local CLI
+        - Floorplan plugin
         - Other
   - type: input
     id: versions
     attributes:
       label: Versions
       description: Floorplan version, Node version (`node --version`), and your OS
-      placeholder: Floorplan 0.1.0, Node 22, Windows 11
+      placeholder: Workbench 1.5.0, Node 22, Windows 11

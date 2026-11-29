@@ -4,7 +4,7 @@
 
 ## How I tested it
 
-<!-- Which kind of project did you try it on? (languages, frameworks, one repo or several) -->
+<!-- Which tests or synthetic fixtures did you run? For IFS changes, include the relevant release and artifact types. -->
 
 ## Checklist
 
@@ -13,5 +13,5 @@
 - [ ] No secret values stored or printed
 - [ ] No details of a real private project in code, comments, docs or screenshots
 - [ ] `npm test` passes
-- [ ] `claude plugin validate .` passes
+- [ ] Plugin manifest validation passes, if the manifest changed
 - [ ] `CHANGELOG.md` updated, if people will notice the change
