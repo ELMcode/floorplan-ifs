@@ -673,7 +673,7 @@ dialog header div { flex: 1; }
   .masthead { flex-wrap: wrap; min-height: 56px; gap: 2px 8px; }
   .masthead .brand { gap: 6px; }
   .brand-separator, .brand-context, .release-control > span { display: none; }
-  .mast-actions { gap: 2px; }
+  .mast-actions { flex-wrap: wrap; gap: 4px 6px; }
   .mast-actions .engine-control { padding-inline: 8px; }
   .release-control select { min-width: 65px; max-width: 93px; padding-inline: 5px; }
   .hero { flex-direction: column; gap: 12px; margin-bottom: 16px; }

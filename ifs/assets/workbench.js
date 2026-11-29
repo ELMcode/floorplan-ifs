@@ -1224,7 +1224,7 @@ document.addEventListener('keydown', event => {
 });
 function copyContextButton(selection) {
   const generation = state.generation;
-  const control = button('Copy context', () => window.ifsAssistantContext.open({
+  const control = button('Copy context for AI', () => window.ifsAssistantContext.open({
     release: state.release, generation, ...(typeof selection === 'function' ? selection() : selection)
   }));
   control.setAttribute('aria-haspopup', 'dialog');

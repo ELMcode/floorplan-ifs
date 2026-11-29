@@ -87,9 +87,9 @@ try {
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L29$/ }).waitFor();
   await results.getByRole('button', { name: 'Previous matches' }).click();
   await results.getByRole('button', { name: /Sample-Cust\.plsql · L4$/ }).waitFor();
-  await results.getByRole('button', { name: 'Copy context' }).click();
-  const drawer = page.getByRole('dialog', { name: 'Copy context for an assistant' });
-  await drawer.getByRole('button', { name: 'Copy context', exact: true }).waitFor();
+  await results.getByRole('button', { name: 'Copy context for AI' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Copy context for AI' });
+  await drawer.getByRole('button', { name: 'Copy to clipboard', exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('#ac-text')?.value.includes('QA-234'));
   assert.match(await drawer.getByLabel('Clipboard preview').inputValue(), /QA-234/);
   assert.equal(await tab.getAttribute('aria-pressed'), 'true');
@@ -103,7 +103,7 @@ try {
   await results.getByText(/1 matching comment for QA-123.*Scan complete/).waitFor();
   assert.equal(await page.locator('#view-count').textContent(), '1 matching comment');
   assert.equal(await results.getByText(/Other0 QA-1234/).count(), 0);
-  await results.getByRole('button', { name: 'Copy context' }).click();
+  await results.getByRole('button', { name: 'Copy context for AI' }).click();
   await page.waitForFunction(() => document.querySelector('#ac-text')?.value.includes('QA-123'));
   assert.match(await drawer.getByLabel('Clipboard preview').inputValue(), /Sample-Cust\.plsql:3/);
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
@@ -230,7 +230,7 @@ try {
   await results.getByText('ticket: QA-111', { exact: true }).waitFor();
   await results.getByRole('button', { name: 'Open ticket QA-111' }).click();
   await results.getByText(/1 matching comment for QA-111.*Scan complete/).waitFor();
-  await results.getByRole('button', { name: 'Copy context' }).waitFor();
+  await results.getByRole('button', { name: 'Copy context for AI' }).waitFor();
   await page.getByRole('button', { name: 'Explore', exact: true }).click();
   await page.locator('#search').fill('Sample');
   await page.getByRole('button', { name: filename, exact: true }).click();

@@ -559,7 +559,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     let payload;
     if (contextRequest) {
       const current = () => integer(options.generation) === generation && index === indexes[release];
-      if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
+      if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context for AI.' });
       const disconnected = new AbortController();
       const cancel = () => disconnected.abort();
       const signal = AbortSignal.any([disconnected.signal, contextEpoch.signal, AbortSignal.timeout(15000)]);
@@ -567,11 +567,11 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
       try {
         const data = await buildAssistantContext(index, options, { release, readSource: indexedSource, signal });
         signal.throwIfAborted();
-        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
+        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context for AI.' });
         return json(res, 200, data);
       } catch (error) {
         if (res.destroyed) return;
-        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context.' });
+        if (!current()) return json(res, 409, { error: 'The source index changed. Reopen Copy context for AI.' });
         if (signal.aborted) return json(res, 408, { error: 'Preparing the selection took too long. Try again.' });
         if (error.status) return json(res, error.status, { error: error.message });
         return json(res, 500, { error: 'Could not prepare this selection.' });

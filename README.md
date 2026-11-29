@@ -6,7 +6,7 @@ Explore IFS Cloud component, file and object dependencies, trace PL/SQL scenario
 npm.cmd run ifs -- --config '..\ifs-workspace.local.json'
 ```
 
-Use **Copy context** from the Workbench or a live IFS map to prepare text for your own investigation. Choose the Core and Cust roots, review indexed dependency locations, and add a question if needed. Copy the reviewed text to paste into your preferred coding tool. Existing Dependency Map JSON files open under **Open saved graph**. [Copy context guide](docs/ifs-workbench.md#copy-context) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
+Use **Copy context for AI** from the Workbench or a live IFS map to prepare text for your own investigation. Choose the Core and Cust roots, review indexed dependency locations, and add a question if needed. Copy the reviewed text to paste into your preferred coding tool. Existing Dependency Map JSON files open under **Open saved graph**. [Copy context guide](docs/ifs-workbench.md#copy-context) · [Feature coverage](docs/ifs-parity.md) · [Graph exchange](docs/ifs-graph-exchange.md) · [Initial validation](docs/ifs-validation.md) · [Architecture](docs/ifs-design.md)
 
 For Windows, the guided workspace picker supports one release, a three-folder pre-upgrade assessment, and post-delivery replay. The MSI installs the workbench for the current user. A standalone query executable can answer local CLI and assistant requests without installing the workbench. [Windows packages and rebuild instructions](docs/ifs-windows-distribution.md)
 

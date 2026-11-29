@@ -1276,7 +1276,7 @@ function canvasMenu() {
   ];
 }
 function contextMenuAction(ids, label) {
-  if (ifsItemLabel) return ext.exportContext && { label: 'Copy context', icon: 'copy', run: () => ext.exportContext(ids) };
+  if (ifsItemLabel) return ext.exportContext && { label: 'Copy context for AI', icon: 'copy', run: () => ext.exportContext(ids) };
   if (!EXPORTED) return { label, icon: 'spark', run: () => openAskContext(ids) };
   return HOST_ASK ? { label, icon: 'spark', run: () => askHost(ids) } : null;
 }

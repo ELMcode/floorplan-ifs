@@ -25,7 +25,7 @@ Asking questions on the map runs Claude Code or Codex, which talk to Anthropic o
 
 ### The IFS workbench
 
-The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. **Copy context** prepares a local preview that can include absolute repository paths and source locations. You choose when to write it to the clipboard and where to paste it. Access to the repositories follows the permissions of the tool that receives the text. [Copy context guide](ifs-workbench.md#copy-context)
+The standalone workbench lives in `ifs/` and is started explicitly with `npm run ifs`. It reads the selected source trees and serves its own assets on `127.0.0.1`. It can save parsed records to an optional cache directory outside those trees. **Copy context for AI** prepares a local preview that can include absolute repository paths and source locations. You choose when to write it to the clipboard and where to paste it. Access to the repositories follows the permissions of the tool that receives the text. [Copy context guide](ifs-workbench.md#copy-context)
 
 ### The programs it runs
 

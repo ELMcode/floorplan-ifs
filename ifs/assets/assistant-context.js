@@ -199,7 +199,7 @@
     dialog.setAttribute('aria-labelledby', 'ac-title');
     dialog.innerHTML = `
       <header class="ac-header">
-        <div><h2 id="ac-title">Copy context for an assistant</h2><p data-ac="subject">Paste references into the assistant you use for this repository.</p></div>
+        <div><h2 id="ac-title">Copy context for AI</h2><p data-ac="subject">Paste the copied references into your preferred AI assistant.</p></div>
         <button type="button" class="btn" data-ac="close" autofocus>Close</button>
       </header>
       <div class="ac-main">
@@ -226,7 +226,7 @@
       </div>
       <footer class="ac-footer">
         <p class="ac-feedback" data-ac="feedback" role="status"></p>
-        <button type="button" class="btn primary" data-ac="copy" disabled>Copy context</button>
+        <button type="button" class="btn primary" data-ac="copy" disabled>Copy to clipboard</button>
       </footer>`;
     const find = name => dialog.querySelector('[data-ac="' + name + '"]');
     const preview = find('preview');

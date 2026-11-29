@@ -49,16 +49,16 @@ try {
   });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
-  const dialog = page.getByRole('dialog', { name: 'Copy context for an assistant' });
+  const dialog = page.getByRole('dialog', { name: 'Copy context for AI' });
   const preview = dialog.getByLabel('Clipboard preview');
-  const copy = dialog.getByRole('button', { name: 'Copy context', exact: true });
+  const copy = dialog.getByRole('button', { name: 'Copy to clipboard', exact: true });
   async function ready() {
     await dialog.waitFor();
     await page.waitForFunction(() => document.querySelector('#ac-text')?.value.length > 0);
   }
 
   await page.goto(address('/', { view: 'objects', object: selected.ref, execution: 'effective' }));
-  const opener = page.locator('#detail').getByRole('button', { name: 'Copy context', exact: true });
+  const opener = page.locator('#detail').getByRole('button', { name: 'Copy context for AI', exact: true });
   await opener.click();
   await ready();
   const initial = await preview.inputValue();
@@ -90,20 +90,20 @@ try {
 
   await page.goto(address('/map', { ref: selected.ref, execution: 'effective' }) + '#s=n%3Aobject-0');
   assert.equal(await page.locator('#ask-form').isVisible(), false);
-  await page.getByRole('button', { name: 'Copy context', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Copy context for AI', exact: true }).first().click();
   await ready();
   assert.match(await preview.inputValue(), /Orders\.plsql:3/);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 390, height: 760 });
   await page.goto(address('/map', { id: selected.id, level: 'objects', mode: 'continuous' }));
-  await page.getByRole('button', { name: 'Copy context', exact: true }).click();
+  await page.getByRole('button', { name: 'Copy context for AI', exact: true }).click();
   await ready();
   assert.match(await preview.inputValue(), /Orders\.plsql/);
   assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true);
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
-  console.log('Copy context, dependency paging, layer choices, scope, clipboard, and both IFS maps passed.');
+  console.log('Context copy, dependency paging, layer choices, scope, clipboard, and both IFS maps passed.');
 } finally {
   await browser?.close();
   app.server.closeAllConnections(); app.server.close();

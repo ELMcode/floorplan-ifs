@@ -86,11 +86,11 @@ node ifs/query.mjs --port 47917 findings --layer touched
 
 ## Copy context
 
-Open **Copy context** in the Workbench or on a live IFS map. Start from the workspace or from the ticket, file, or object you want to investigate. Under **Git repository paths**, choose which Core and Cust roots to include for each relevant release. The preview lists the checked roots by absolute path. It identifies selected locations by layer, root-relative file path and source line when available.
+Open **Copy context for AI** in the Workbench or on a live IFS map. Start from the workspace or from the ticket, file, or object you want to investigate. Under **Git repository paths**, choose which Core and Cust roots to include for each relevant release. The preview lists the checked roots by absolute path. It identifies selected locations by layer, root-relative file path and source line when available.
 
 Select **Incoming references** to include callers and other dependents, or **Outgoing references** to include dependencies. You can include both directions. Use **Load more references** to add pages of indexed evidence when available. **Explore selected repositories** is enabled by default and asks the receiving tool to search the chosen roots. Clear it to focus on the listed locations. Use **Question (optional)** to add what you want it to investigate.
 
-Review the **Clipboard preview** and select **Copy context** to put the text on your clipboard. Paste it into the coding tool or assistant session you want to use.
+Review the **Clipboard preview** and select **Copy to clipboard** to put the text on your clipboard. Paste it into the coding tool or assistant session you want to use.
 
 The dependency list comes from the local index. It can omit unsupported, unresolved or unindexed references, and the preview shows coverage limits where available. The requested investigation scope guides the receiving tool. Its own workspace settings and permissions determine what it can read. Review the paths, evidence and question before sharing them. Saved offline HTML maps remain navigable from their embedded graph. [Privacy and security](privacy-and-security.md)
 

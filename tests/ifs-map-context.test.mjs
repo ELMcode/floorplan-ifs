@@ -25,9 +25,9 @@ function viewer() {
   return { contexts, state, buttons, flow, copyContext };
 }
 
-test('map Copy context opens the panel with the release, selected component, file or exact object occurrence', () => {
+test('map Copy context for AI opens the panel with the release, selected component, file or exact object occurrence', () => {
   const { contexts, state, buttons, copyContext } = viewer();
-  buttons.get('Copy context')();
+  buttons.get('Copy context for AI')();
   assert.deepEqual(contexts.pop(), { release: 0, generation: 3, label: 'Fixture release' });
   state.selected = 'n:component-DEMO';
   copyContext();

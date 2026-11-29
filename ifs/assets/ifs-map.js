@@ -97,7 +97,7 @@
     if (scope.page > 0) map.addHeaderButton({ label: 'Previous files', icon: 'left', onClick: () => visit(new URL(current), scope.page - 1) });
     if (scope.page < scope.lastPage) map.addHeaderButton({ label: 'Next files', icon: 'right', onClick: () => visit(new URL(current), scope.page + 1) });
   }
-  map.addHeaderButton({ label: 'Copy context', icon: 'copy', title: 'Copy references for the current map selection',
+  map.addHeaderButton({ label: 'Copy context for AI', icon: 'copy', title: 'Prepare map references for your AI assistant',
     onClick: () => copyMapContext() });
   map.addHeaderButton({ label: 'Export', svg: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>', title: 'Download an offline copy of this graph', onClick() {
     const local = new URL(location.href); local.searchParams.set('export', '1'); local.hash = '';
@@ -130,7 +130,7 @@
       (next ? '<a class="btn primary" data-ifs-drill></a>' : '') +
       (file !== undefined ? '<button class="btn ' + (next ? 'soft' : 'primary') + '" data-ifs-source>View source</button>' +
         '<button class="btn soft" data-ifs-editor>Open in VS Code</button><button class="btn soft" data-ifs-walk>Follow file links</button>' : '') +
-      '<button class="btn soft" data-ifs-context aria-haspopup="dialog">Copy context</button><button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
+      '<button class="btn soft" data-ifs-context aria-haspopup="dialog">Copy context for AI</button><button class="btn soft" data-ifs-detail>Open in IFS Workbench</button></div><p role="status" data-ifs-source-status></p></div>',
       bind(el) {
         if (next) {
           const link = el.querySelector('[data-ifs-drill]');

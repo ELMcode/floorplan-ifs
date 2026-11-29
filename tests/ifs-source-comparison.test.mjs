@@ -40,7 +40,7 @@ function dialogModel(request) {
     state: { release: 1, generation: 19, sourceRequest: 0 },
     $: id => nodes[id], el, request, URLSearchParams,
     anchor: (title, href) => Object.assign(el('a', title), { href }),
-    copyContextButton: selection => Object.assign(el('button', 'Copy context'), { selection }),
+    copyContextButton: selection => Object.assign(el('button', 'Copy context for AI'), { selection }),
   });
   vm.runInContext(workbench.slice(workbench.indexOf('function option('), workbench.indexOf('async function request('))
     + comparison + workbench.slice(workbench.indexOf('async function showSource('), workbench.indexOf('function setTrace(')), context);
