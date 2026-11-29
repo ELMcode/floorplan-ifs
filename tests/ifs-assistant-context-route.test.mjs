@@ -37,6 +37,13 @@ test('the Workbench provides context for a release and an exact object without a
   const payload = await selected.json();
   assert.ok(payload.anchors.some(item => item.path === 'Sample.plsql' && item.line === object.line));
   assert.doesNotMatch(JSON.stringify(payload), /NOT_A_CONTEXT_EXCERPT/);
+  const brief = await fetch(endpoint('/api/assistant-context', { ref: object.ref, brief: '1' }));
+  assert.equal(brief.status, 200);
+  const summary = await brief.json();
+  assert.deepEqual(summary.anchors, payload.anchors);
+  assert.deepEqual(summary.coverage.byDirection, { incoming: 1, outgoing: 0 });
+  assert.equal((await fetch(endpoint('/api/assistant-context', { brief: '1', offset: 0 }))).status, 400);
+  assert.equal((await fetch(endpoint('/api/assistant-context', { brief: 'true' }))).status, 400);
   assert.equal((await fetch(endpoint('/api/assistant-context', { generation: state.generation - 1 }))).status, 409);
   assert.equal((await fetch(endpoint('/api/assistant-context', { file: '../forged' }))).status, 400);
   assert.equal((await fetch(endpoint('/api/assistant-context', {}) + '&release=0')).status, 400);

@@ -65,15 +65,16 @@ try {
   assert.match(initial, /Orders\.plsql:3/);
   assert.match(initial, /Indexed incoming references/);
   assert.match(initial, /Indexed outgoing references/);
+  assert.match(initial, /8 of 62 included/);
+  assert.equal(initial.split('\n').filter(line => /^- Core · .* → /.test(line)).length, 9);
+  assert.equal(await dialog.getByRole('button', { name: /Load more|Include all/ }).count(), 0);
+  await dialog.getByText('9 of 63 indexed references in the preview.', { exact: true }).waitFor();
   assert.ok(initial.includes(core) && initial.includes(cust));
   assert.ok(!initial.includes(marker) && !initial.includes('\nQuestion\n'));
   if (process.env.FLOORPLAN_CONTEXT_SCREENSHOT) await page.screenshot({ path: process.env.FLOORPLAN_CONTEXT_SCREENSHOT });
-  const more = dialog.getByRole('button', { name: 'Load more references' });
-  await more.click();
-  await more.waitFor({ state: 'hidden' });
-  assert.match(await preview.inputValue(), /Orders\.plsql:66/);
   await dialog.getByRole('checkbox', { name: 'Cust', exact: true }).uncheck();
   await dialog.getByRole('checkbox', { name: 'Incoming references' }).uncheck();
+  await dialog.getByText('8 of 62 indexed references in the preview.', { exact: true }).waitFor();
   await dialog.getByRole('checkbox', { name: 'Explore selected repositories' }).uncheck();
   await dialog.getByLabel('Question (optional)').fill('Review the effective routine.');
   const tailored = await preview.inputValue();
@@ -103,7 +104,7 @@ try {
   assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true);
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
-  console.log('Context copy, dependency paging, layer choices, scope, clipboard, and both IFS maps passed.');
+  console.log('Concise context, coverage, layer choices, scope, clipboard, and both IFS maps passed.');
 } finally {
   await browser?.close();
   app.server.closeAllConnections(); app.server.close();

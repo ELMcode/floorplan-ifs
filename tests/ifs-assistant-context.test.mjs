@@ -58,6 +58,9 @@ test('repository context includes only configured roots and scope metadata, whil
   assert.deepEqual(next.coverage, { total: 3, truncated: false });
   assert.match(next.references[0].label, /MISSING.*unresolved in index/);
   assert.equal(next.references[0].related, undefined);
+  const brief = await buildAssistantContext(index, { component: 'sales', brief: '1' }, { readSource });
+  assert.deepEqual(brief.coverage, { total: 3, truncated: false, byDirection: { incoming: 0, outgoing: 3 } });
+  assert.equal(brief.references.length, 3);
   assert.equal(next.references[1].path, 'sales/Orders.plsql');
   assert.equal(next.references[1].related.path, 'stock/StockTask.plsql');
   const reverse = await buildAssistantContext(index, { component: 'STOCK' }, { readSource });

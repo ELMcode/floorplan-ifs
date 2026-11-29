@@ -88,7 +88,7 @@ node ifs/query.mjs --port 47917 findings --layer touched
 
 Open **Copy context for AI** in the Workbench or on a live IFS map. Start from the workspace or from the ticket, file, or object you want to investigate. Under **Git repository paths**, choose which Core and Cust roots to include for each relevant release. The preview lists the checked roots by absolute path. It identifies selected locations by layer, root-relative file path and source line when available.
 
-Select **Incoming references** to include callers and other dependents, or **Outgoing references** to include dependencies. You can include both directions. Use **Load more references** to add pages of indexed evidence when available. **Explore selected repositories** is enabled by default and asks the receiving tool to search the chosen roots. Clear it to focus on the listed locations. Use **Question (optional)** to add what you want it to investigate.
+Select **Incoming references** to include callers and other dependents, or **Outgoing references** to include dependencies. The preview includes up to eight references per direction and selection, prioritizing different caller files and dependency targets. It shows the included count and the index total for the enabled directions. **Explore selected repositories** is enabled by default and asks the receiving tool to use the shown locations as starting points and search the chosen roots. Clear it to focus on the listed locations. Use **Question (optional)** to add what you want it to investigate.
 
 Review the **Clipboard preview** and select **Copy to clipboard** to put the text on your clipboard. Paste it into the coding tool or assistant session you want to use.
 

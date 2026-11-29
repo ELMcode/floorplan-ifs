@@ -507,7 +507,7 @@ export function createWorkbench(config, { server = http.createServer(), onProgre
     const options = Object.fromEntries(url.searchParams);
     const contextRequest = route === '/api/assistant-context';
     if (contextRequest) {
-      const allowed = ['release', 'generation', 'id', 'ref', 'execution', 'component', 'ticket', 'locations', 'layer', 'line', 'offset', 'limit'];
+      const allowed = ['release', 'generation', 'id', 'ref', 'execution', 'component', 'ticket', 'locations', 'layer', 'line', 'offset', 'limit', 'brief'];
       if (integer(options.release) === undefined || Object.keys(options).length !== url.searchParams.size ||
           Object.keys(options).some(key => !allowed.includes(key))) {
         return json(res, 400, { error: 'Select a valid context from an indexed release.' });

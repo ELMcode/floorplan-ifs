@@ -11,6 +11,7 @@ const defaultLimit = 24;
 const maxLimit = 60;
 const maxTicketLocations = 12;
 const maxDescriptorAnchors = 8;
+const briefDirectionLimit = 8;
 const nonnegativeInteger = value => (typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value)) &&
   Number.isSafeInteger(Number(value)) && Number(value) >= 0;
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
@@ -181,6 +182,33 @@ async function page(rows, offset, limit, signal) {
   return { items, total, ...(next < total && { nextOffset: next }) };
 }
 
+async function briefReferences(rows, signal) {
+  const byDirection = { incoming: 0, outgoing: 0 };
+  const examples = { incoming: [], outgoing: [] };
+  const alternatives = { incoming: [], outgoing: [] };
+  const seen = { incoming: new Set(), outgoing: new Set() };
+  let total = 0;
+  for (const row of rows) {
+    signal.throwIfAborted();
+    const { direction } = row;
+    byDirection[direction]++;
+    const selected = examples[direction];
+    if (selected.length < briefDirectionLimit) {
+      // Lead with distinct caller files and dependency destinations, then fill from other call sites.
+      const neighbor = direction === 'incoming' ? row : row.related ?? row;
+      const key = JSON.stringify([neighbor.layer, neighbor.path, direction === 'outgoing' && neighbor.label]);
+      if (!seen[direction].has(key)) {
+        seen[direction].add(key);
+        selected.push(row);
+      } else if (alternatives[direction].length < briefDirectionLimit) alternatives[direction].push(row);
+    }
+    if (++total % 512 === 0) await yieldTask(undefined, { signal });
+  }
+  const items = Object.keys(byDirection).flatMap(direction =>
+    examples[direction].concat(alternatives[direction]).slice(0, briefDirectionLimit));
+  return { items, total, byDirection };
+}
+
 export async function buildAssistantContext(index, options = {}, { release = 0, readSource = readVerifiedSource,
   signal = new AbortController().signal } = {}) {
   signal.throwIfAborted();
@@ -196,6 +224,10 @@ export async function buildAssistantContext(index, options = {}, { release = 0, 
     invalid('Select a valid ticket and source layer.');
   }
   if (ticket === undefined && locations !== undefined) invalid('Select a ticket for the source locations.');
+  const brief = options.brief === '1';
+  if (options.brief !== undefined && (!brief || options.offset !== undefined || options.limit !== undefined)) {
+    invalid('Request a brief context or select a context page.');
+  }
   const offset = options.offset === undefined ? 0 : Number(options.offset);
   const limit = options.limit === undefined ? defaultLimit : Math.min(Number(options.limit), maxLimit);
   if (!nonnegativeInteger(offset) || options.offset !== undefined && !nonnegativeInteger(options.offset) ||
@@ -249,8 +281,10 @@ export async function buildAssistantContext(index, options = {}, { release = 0, 
   }
 
   const ticketScope = selection.kind === 'ticket';
-  const { items, total, nextOffset } = await page(ticketScope ? anchors : references, offset, limit, signal);
-  const coverage = { total, truncated: incomplete || nextOffset !== undefined,
-    ...(nextOffset !== undefined && { nextOffset }), ...(notes.length && { note: notes.join(' ') }) };
+  const { items, total, nextOffset, byDirection } = brief && !ticketScope ? await briefReferences(references, signal) :
+    await page(ticketScope ? anchors : references, offset, brief ? maxTicketLocations : limit, signal);
+  const coverage = { total, truncated: incomplete || (brief ? items.length < total : nextOffset !== undefined),
+    ...(!brief && nextOffset !== undefined && { nextOffset }), ...(byDirection && { byDirection }),
+    ...(notes.length && { note: notes.join(' ') }) };
   return { selection, roots, anchors: ticketScope ? items : anchors.filter(Boolean), references: ticketScope ? [] : items, coverage };
 }
